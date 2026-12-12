@@ -240,6 +240,30 @@ public partial class TransferOrchestratorTests
     }
 
     [Fact]
+    public async Task UploadTracks_YotoDisconnectedDuringTheRun_StopsBeforeTheNextTrackWithAClearMessage()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var mapping = Mapping(transfer.Id, "ino-1:ch0", 0);
+        _db.TrackMappings.Add(mapping);
+        await _db.SaveChangesAsync();
+        await using (var settings = _dbFixture.NewContext())
+        {
+            // Disconnected from Settings: another request, another context.
+            var stored = await settings.UserConnections.SingleAsync(u => u.Id == user.Id);
+            await Services.YotoTokens.DisconnectAsync(settings, stored, CancellationToken.None);
+        }
+
+        var act = () => _sut.UploadTracksAsync(
+            "token", [mapping], new Dictionary<int, string> { [0] = _tempChapterFile }, transfer, CancellationToken.None);
+
+        await act.Should().ThrowAsync<Services.YotoNotConnectedException>()
+            .WithMessage("Yoto is not connected. Connect Yoto in Settings, then try again.");
+        _yotoService.Verify(s => s.UploadAndTranscodeAsync(
+            It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
+            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task UploadTracks_ExtractedChapter_IsUploadedFromItsFileAsMp4AndTheStreamIsClosed()
     {
         var (user, transfer) = await SeedTransferAsync();

@@ -31,6 +31,17 @@ public class AuthController(
     private const string SsoBrowserCookiePath = "/api/auth/abs/sso";
     private const int SsoBrowserNonceBytes = 32;
     private const string SetupPath = "/setup";
+    private const string YotoReturnCookieName = "ays_yoto_return";
+    private const string YotoReturnCookiePath = "/api/auth/yoto";
+    private static readonly TimeSpan YotoAuthorizationLifetime = TimeSpan.FromMinutes(10);
+
+    // The pages a Yoto authorization may return to. A key, not a path, so the callback can never
+    // be made to redirect somewhere else.
+    private static readonly Dictionary<string, string> YotoReturnPages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["settings"] = "/settings",
+        ["cards"] = "/cards",
+    };
     private static readonly TimeSpan SsoFlowLifetime = TimeSpan.FromMinutes(5);
 
     // --- Audiobookshelf Auth ---
@@ -315,8 +326,12 @@ public class AuthController(
 
     // --- Yoto OAuth Authorization Code Flow ---
 
+    /// <param name="returnTo">
+    /// The page to come back to when Yoto is done: <c>settings</c> or <c>cards</c>. Anything else,
+    /// or nothing, comes back to Setup.
+    /// </param>
     [HttpGet("yoto/authorize")]
-    public async Task<IActionResult> AuthorizeYoto(CancellationToken ct)
+    public async Task<IActionResult> AuthorizeYoto([FromQuery] string? returnTo, CancellationToken ct)
     {
         var userConnectionId = CurrentUserConnectionId;
         var user = await db.UserConnections.FindAsync([userConnectionId], ct);
@@ -331,6 +346,25 @@ public class AuthController(
         user.YotoPkceVerifier = authorization.CodeVerifier;
         await db.SaveChangesAsync(ct);
 
+        // A cookie rather than part of the state: Yoto echoes the state, and the nonce in it may
+        // hold any character, so there is no safe place to append the page.
+        if (returnTo is not null && YotoReturnPages.ContainsKey(returnTo))
+        {
+            Response.Cookies.Append(YotoReturnCookieName, returnTo.ToLowerInvariant(), new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = Request.IsHttps,
+                // Lax: the browser comes back from Yoto on a cross-site navigation.
+                SameSite = SameSiteMode.Lax,
+                MaxAge = YotoAuthorizationLifetime,
+                Path = YotoReturnCookiePath,
+            });
+        }
+        else
+        {
+            Response.Cookies.Delete(YotoReturnCookieName, new CookieOptions { Path = YotoReturnCookiePath });
+        }
+
         return Ok(new { authUrl = authorization.AuthorizationUrl });
     }
 
@@ -344,12 +378,14 @@ public class AuthController(
         [FromQuery] string? error, [FromQuery(Name = "error_description")] string? errorDescription,
         CancellationToken ct)
     {
+        var returnPage = TakeYotoReturnPage();
+
         // Yoto redirects back with error/error_description instead of a code when it refuses the grant.
         if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state))
         {
             logger.LogWarning("Yoto authorization failed: {Error} {Description}", error, errorDescription);
             var message = errorDescription ?? error ?? "Yoto did not return an authorization code";
-            return Redirect($"/setup?yotoError={Uri.EscapeDataString(message)}");
+            return Redirect($"{returnPage ?? SetupPath}?yotoError={Uri.EscapeDataString(message)}");
         }
 
         // Parse state = "{userConnectionId}:{nonce}"
@@ -376,7 +412,33 @@ public class AuthController(
 
         logger.LogInformation("User {Username} connected to Yoto via auth code flow", user.Username);
 
-        return Redirect(SetupPath);
+        return Redirect(returnPage is null ? SetupPath : $"{returnPage}?yoto=connected");
+    }
+
+    /// <summary>The page the authorization started from, read once: a later callback goes to Setup.</summary>
+    private string? TakeYotoReturnPage()
+    {
+        Request.Cookies.TryGetValue(YotoReturnCookieName, out var key);
+        if (key is null) return null;
+        Response.Cookies.Delete(YotoReturnCookieName, new CookieOptions { Path = YotoReturnCookiePath });
+        return YotoReturnPages.GetValueOrDefault(key);
+    }
+
+    /// <summary>
+    /// Forgets the person's Yoto tokens. Cards already on Yoto stay there, and transfers and card
+    /// sets are kept; a transfer that is running fails at its next Yoto step.
+    /// </summary>
+    [HttpPost("yoto/disconnect")]
+    public async Task<IActionResult> DisconnectYoto(CancellationToken ct)
+    {
+        var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
+        if (user is null) return NotFound();
+
+        await YotoTokens.DisconnectAsync(db, user, ct);
+
+        logger.LogInformation("User {Username} disconnected Yoto", user.Username);
+
+        return Ok(MapConnectionStatus(user, User.IsInRole("Admin")));
     }
 
     // --- User Settings (Phase 3) ---

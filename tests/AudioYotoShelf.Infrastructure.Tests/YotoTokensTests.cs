@@ -4,6 +4,7 @@ using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
 using AudioYotoShelf.Infrastructure.Tests.Fixtures;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
 
@@ -103,5 +104,73 @@ public class YotoTokensTests : IDisposable
         await using var other = _fixture.NewContext();
         var stored = await other.UserConnections.FindAsync(user.Id);
         (stored!.YotoAccessToken, stored.YotoRefreshToken).Should().Be(("access-new", "refresh-new"));
+    }
+
+    [Fact]
+    public async Task Disconnect_ClearsTheTokensAndAnyAuthorizationInFlight()
+    {
+        var user = await SeedUserAsync(DateTimeOffset.UtcNow.AddHours(1));
+        user.YotoDeviceCode = "nonce";
+        user.YotoPkceVerifier = "verifier";
+
+        await YotoTokens.DisconnectAsync(_fixture.DbContext, user, CancellationToken.None);
+
+        await using var other = _fixture.NewContext();
+        var stored = await other.UserConnections.FindAsync(user.Id);
+        (stored!.YotoAccessToken, stored.YotoRefreshToken, stored.YotoTokenExpiresAt, stored.YotoDeviceCode, stored.YotoPkceVerifier)
+            .Should().Be((null, null, null, null, null));
+    }
+
+    [Fact]
+    public async Task EnsureValid_DisconnectedElsewhere_ThrowsNotConnectedWithoutCallingYoto()
+    {
+        // A transfer holds the person it loaded at the start; the disconnect happens in another request.
+        var user = await SeedUserAsync(DateTimeOffset.UtcNow.AddHours(1));
+        await DisconnectElsewhereAsync(user.Id);
+
+        var act = () => EnsureValidAsync(new Mock<IYotoService>(MockBehavior.Strict).Object, user);
+
+        await act.Should().ThrowAsync<YotoNotConnectedException>().WithMessage(YotoTokens.NotConnectedMessage);
+    }
+
+    [Fact]
+    public async Task EnsureValid_DisconnectedElsewhere_DoesNotWriteTheOldTokensBack()
+    {
+        var user = await SeedUserAsync(DateTimeOffset.UtcNow.AddMinutes(1));
+        await DisconnectElsewhereAsync(user.Id);
+
+        try { await EnsureValidAsync(ServiceReturning(new("access-new", "refresh-new", "Bearer", 3600)).Object, user); }
+        catch (YotoNotConnectedException) { }
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await using var other = _fixture.NewContext();
+        (await other.UserConnections.FindAsync(user.Id))!.YotoRefreshToken.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnsureValid_TokensRotatedElsewhere_UsesTheStoredOnes()
+    {
+        var user = await SeedUserAsync(DateTimeOffset.UtcNow.AddMinutes(1));
+        await using (var other = _fixture.NewContext())
+        {
+            var stored = await other.UserConnections.SingleAsync(u => u.Id == user.Id);
+            stored.YotoAccessToken = "access-rotated";
+            stored.YotoRefreshToken = "refresh-rotated";
+            stored.YotoTokenExpiresAt = DateTimeOffset.UtcNow.AddHours(1);
+            await other.SaveChangesAsync();
+        }
+
+        var token = await EnsureValidAsync(new Mock<IYotoService>(MockBehavior.Strict).Object, user);
+
+        token.Should().Be("access-rotated");
+        user.YotoRefreshToken.Should().Be("refresh-rotated");
+        _fixture.DbContext.Entry(user).State.Should().Be(Microsoft.EntityFrameworkCore.EntityState.Unchanged);
+    }
+
+    private async Task DisconnectElsewhereAsync(Guid userId)
+    {
+        await using var other = _fixture.NewContext();
+        var stored = await other.UserConnections.SingleAsync(u => u.Id == userId);
+        await YotoTokens.DisconnectAsync(other, stored, CancellationToken.None);
     }
 }

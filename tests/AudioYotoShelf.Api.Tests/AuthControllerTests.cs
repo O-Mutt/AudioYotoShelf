@@ -940,7 +940,7 @@ public class AuthControllerTests : IDisposable
     {
         var rig = CreateRig(Settings(), user: PrincipalFor(Guid.NewGuid()));
 
-        (await rig.Controller.AuthorizeYoto(CancellationToken.None)).Should().BeOfType<NotFoundResult>();
+        (await rig.Controller.AuthorizeYoto(null, CancellationToken.None)).Should().BeOfType<NotFoundResult>();
     }
 
     [Fact]
@@ -957,7 +957,7 @@ public class AuthControllerTests : IDisposable
         var rig = CreateRig(Settings(), yoto.Object, PrincipalFor(user.Id));
         UseHost(rig.Controller);
 
-        var result = await rig.Controller.AuthorizeYoto(CancellationToken.None);
+        var result = await rig.Controller.AuthorizeYoto(null, CancellationToken.None);
 
         var saved = FreshDb().UserConnections.Single();
         var nonce = saved.YotoDeviceCode;
@@ -1045,6 +1045,179 @@ public class AuthControllerTests : IDisposable
         var result = await rig.Controller.YotoCallback("code-1", $"{user.Id}:expected-nonce", null, null, CancellationToken.None);
 
         result.Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    // =========================================================================
+    // Yoto OAuth: coming back to the page the person started from
+    // =========================================================================
+
+    private const string YotoReturnCookieName = "ays_yoto_return";
+
+    private ConnectRig AuthorizeRig(UserConnection user)
+    {
+        var yoto = new Mock<IYotoService>();
+        yoto.Setup(y => y.StartAuthorization(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new YotoAuthorizationStart("https://login.yoto.example/authorize", "verifier-1"));
+        var rig = CreateRig(Settings(), yoto.Object, PrincipalFor(user.Id));
+        UseHost(rig.Controller);
+        return rig;
+    }
+
+    private async Task<UserConnection> AddUserAwaitingYoto(string nonce = "nonce-1")
+    {
+        var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
+        user.YotoTokenExpiresAt = null;
+        user.YotoDeviceCode = nonce;
+        user.YotoPkceVerifier = "verifier-1";
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+        return user;
+    }
+
+    private ConnectRig CallbackRig(string? returnCookie)
+    {
+        var yoto = new Mock<IYotoService>();
+        yoto.Setup(y => y.ExchangeAuthCodeAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new YotoTokenResponse("access-1", "refresh-1", "Bearer", 3600));
+        var rig = CreateRig(Settings(), yoto.Object);
+        UseHost(rig.Controller);
+        if (returnCookie is not null)
+            rig.Controller.Request.Headers.Cookie = $"{YotoReturnCookieName}={returnCookie}";
+        return rig;
+    }
+
+    [Theory]
+    [InlineData("settings")]
+    [InlineData("Cards")]
+    public async Task AuthorizeYoto_KnownReturnPage_IsRememberedInACookieForTheCallback(string returnTo)
+    {
+        var user = TestData.CreateUserConnection();
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+        var rig = AuthorizeRig(user);
+
+        await rig.Controller.AuthorizeYoto(returnTo, CancellationToken.None);
+
+        var setCookie = rig.Controller.Response.Headers.SetCookie.ToString();
+        setCookie.Should().Contain($"{YotoReturnCookieName}={returnTo.ToLowerInvariant()}")
+            .And.Contain("path=/api/auth/yoto").And.Contain("httponly").And.Contain("samesite=lax");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://attacker.example")]
+    [InlineData("/library")]
+    public async Task AuthorizeYoto_NoOrUnknownReturnPage_ClearsTheCookie(string? returnTo)
+    {
+        var user = TestData.CreateUserConnection();
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+        var rig = AuthorizeRig(user);
+
+        await rig.Controller.AuthorizeYoto(returnTo, CancellationToken.None);
+
+        var setCookie = rig.Controller.Response.Headers.SetCookie.ToString();
+        setCookie.Should().Contain($"{YotoReturnCookieName}=;").And.Contain("expires=Thu, 01 Jan 1970");
+    }
+
+    [Theory]
+    [InlineData("settings", "/settings?yoto=connected")]
+    [InlineData("cards", "/cards?yoto=connected")]
+    [InlineData(null, "/setup")]
+    [InlineData("https%3A%2F%2Fattacker.example", "/setup")]
+    public async Task YotoCallback_Success_ReturnsToThePageItStartedFrom(string? returnCookie, string expected)
+    {
+        var user = await AddUserAwaitingYoto();
+        var rig = CallbackRig(returnCookie);
+
+        var result = await rig.Controller.YotoCallback("code-1", $"{user.Id}:nonce-1", null, null, CancellationToken.None);
+
+        result.Should().BeOfType<RedirectResult>().Which.Url.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("settings", "/settings?yotoError=access%20denied")]
+    [InlineData(null, "/setup?yotoError=access%20denied")]
+    public async Task YotoCallback_Refused_ShowsTheErrorOnThePageItStartedFrom(string? returnCookie, string expected)
+    {
+        var rig = CallbackRig(returnCookie);
+
+        var result = await rig.Controller.YotoCallback(null, "state", "access_denied", "access denied", CancellationToken.None);
+
+        result.Should().BeOfType<RedirectResult>().Which.Url.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task YotoCallback_ReturnCookie_IsUsedOnce()
+    {
+        var user = await AddUserAwaitingYoto();
+        var rig = CallbackRig("settings");
+
+        await rig.Controller.YotoCallback("code-1", $"{user.Id}:nonce-1", null, null, CancellationToken.None);
+
+        rig.Controller.Response.Headers.SetCookie.ToString()
+            .Should().Contain($"{YotoReturnCookieName}=;").And.Contain("path=/api/auth/yoto");
+    }
+
+    // =========================================================================
+    // Yoto disconnect: forgets the tokens, keeps everything else
+    // =========================================================================
+
+    [Fact]
+    public async Task DisconnectYoto_ClearsTheTokensAndAnyAuthorizationInFlight_AndReportsNotConnected()
+    {
+        var user = TestData.CreateUserConnection();
+        user.YotoDeviceCode = "nonce-1";
+        user.YotoPkceVerifier = "verifier-1";
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+        var rig = CreateRig(Settings(), new Mock<IYotoService>(MockBehavior.Strict).Object, PrincipalFor(user.Id));
+
+        var result = await rig.Controller.DisconnectYoto(CancellationToken.None);
+
+        var status = Json(result.Should().BeOfType<OkObjectResult>().Subject.Value);
+        status.GetProperty("YotoConnected").GetBoolean().Should().BeFalse();
+        status.GetProperty("AbsConnected").GetBoolean().Should().BeTrue();
+        var saved = FreshDb().UserConnections.Single();
+        saved.YotoAccessToken.Should().BeNull();
+        saved.YotoRefreshToken.Should().BeNull();
+        saved.YotoTokenExpiresAt.Should().BeNull();
+        saved.YotoDeviceCode.Should().BeNull();
+        saved.YotoPkceVerifier.Should().BeNull();
+        saved.AudiobookshelfToken.Should().Be("abs-test-token");
+    }
+
+    [Fact]
+    public async Task DisconnectYoto_KeepsTransfersAndOtherPeoplesTokens()
+    {
+        var user = TestData.CreateUserConnection();
+        var other = TestData.CreateUserConnection(username: "bob");
+        _db.UserConnections.AddRange(user, other);
+        _db.CardTransfers.Add(new CardTransfer
+        {
+            UserConnectionId = user.Id,
+            AbsLibraryItemId = "item-1",
+            BookTitle = "Book",
+            AgeSuggestionReason = "test",
+            YotoCardId = "card-1",
+            Status = Core.Enums.TransferStatus.Completed,
+        });
+        await _db.SaveChangesAsync();
+        var rig = CreateRig(Settings(), user: PrincipalFor(user.Id));
+
+        await rig.Controller.DisconnectYoto(CancellationToken.None);
+
+        var db = FreshDb();
+        db.CardTransfers.Single().YotoCardId.Should().Be("card-1");
+        db.UserConnections.Single(u => u.Username == "bob").YotoRefreshToken.Should().Be("yoto-refresh-token");
+    }
+
+    [Fact]
+    public async Task DisconnectYoto_UnknownUser_Returns404()
+    {
+        var rig = CreateRig(Settings(), user: PrincipalFor(Guid.NewGuid()));
+
+        (await rig.Controller.DisconnectYoto(CancellationToken.None)).Should().BeOfType<NotFoundResult>();
     }
 
     // =========================================================================

@@ -618,7 +618,7 @@ public partial class PlaylistTransferOrchestratorTests
 
         var act = () => _sut.TransferPlaylistAsync(playlistId);
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("No valid Yoto connection");
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage(YotoTokens.NotConnectedMessage);
     }
 
     // --- Cover art
