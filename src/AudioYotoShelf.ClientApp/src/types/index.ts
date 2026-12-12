@@ -14,6 +14,12 @@ export interface ConnectionStatus {
   hangfireDashboardEnabled: boolean
 }
 
+/** A page the Yoto sign-in can return to, instead of Setup. */
+export type YotoReturnPage = 'settings' | 'cards'
+
+/** Why the server refused a Yoto call: Yoto was never connected or was disconnected, or its session ended. */
+export type YotoRefusalCode = 'yoto_not_connected' | 'yoto_session_expired'
+
 // --- Admin analytics ---
 
 export interface AdminOverview {

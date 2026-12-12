@@ -157,6 +157,27 @@ public class AuthIntegrationTests(IntegrationTestFactory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task YotoDisconnect_WithoutSession_Returns401()
+    {
+        var resp = await factory.CreateClient().PostAsync("/api/auth/yoto/disconnect", null);
+        resp.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task YotoDisconnect_SignedIn_ReportsYotoNotConnectedAndKeepsTheSession()
+    {
+        var client = await ConnectAsync("yoto-disconnecter");
+
+        var resp = await client.PostAsync("/api/auth/yoto/disconnect", null);
+
+        resp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("yotoConnected").GetBoolean().Should().BeFalse();
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/auth/status");
+        status.GetProperty("absConnected").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
     public async Task HealthLive_Returns200()
     {
         var resp = await factory.CreateClient().GetAsync("/health/live");

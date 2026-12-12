@@ -19,6 +19,7 @@ import type {
   PackingMode,
   SeriesCardStatus,
   TransferResponse,
+  YotoReturnPage,
 } from '@/types'
 
 declare module 'axios' {
@@ -57,8 +58,16 @@ export const authApi = {
     return api.post<{ valid: boolean }>('/auth/abs/validate')
   },
 
-  getYotoAuthUrl() {
-    return api.get<{ authUrl: string }>('/auth/yoto/authorize')
+  /** `returnTo` is the page Yoto sends the browser back to; without it, Setup. */
+  getYotoAuthUrl(returnTo?: YotoReturnPage) {
+    return api.get<{ authUrl: string }>('/auth/yoto/authorize', {
+      params: returnTo ? { returnTo } : undefined,
+    })
+  },
+
+  /** Forgets the stored Yoto tokens. Cards already on Yoto stay there. */
+  disconnectYoto() {
+    return api.post<ConnectionStatus>('/auth/yoto/disconnect')
   },
 
   getConnectionStatus() {

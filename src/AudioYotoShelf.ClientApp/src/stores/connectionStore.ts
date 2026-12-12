@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '@/services/api'
 import { readStorage, removeStorage, writeStorage } from '@/utils/safeStorage'
-import type { AbsConnectRequest, ConnectionStatus } from '@/types'
+import type { AbsConnectRequest, ConnectionStatus, YotoReturnPage } from '@/types'
 
 const STORAGE_KEY = 'ays_user_connection_id'
 
@@ -72,13 +72,16 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
-  /** Start Yoto OAuth authorization code flow (full page redirect) */
-  async function startYotoAuth() {
+  /**
+   * Start Yoto OAuth authorization code flow (full page redirect). Yoto sends the browser back to
+   * `returnTo`, or to Setup without one.
+   */
+  async function startYotoAuth(returnTo?: YotoReturnPage) {
     if (!userConnectionId.value) return
     isLoading.value = true
     error.value = null
     try {
-      const { data } = await authApi.getYotoAuthUrl()
+      const { data } = await authApi.getYotoAuthUrl(returnTo)
       window.location.href = data.authUrl
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to start Yoto authorization'
@@ -95,6 +98,12 @@ export const useConnectionStore = defineStore('connection', () => {
   }) {
     if (!userConnectionId.value) throw new Error('Not connected')
     const { data } = await authApi.updateSettings(settings)
+    status.value = data
+  }
+
+  /** Forget the Yoto tokens; Audiobookshelf stays connected. Throws when the server refuses. */
+  async function disconnectYoto() {
+    const { data } = await authApi.disconnectYoto()
     status.value = data
   }
 
@@ -122,6 +131,7 @@ export const useConnectionStore = defineStore('connection', () => {
     refreshStatus: loadStatus,
     connectToAbs,
     startYotoAuth,
+    disconnectYoto,
     updateSettings,
     logout,
   }

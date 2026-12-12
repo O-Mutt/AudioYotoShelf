@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import LoadingState from '@/components/common/LoadingState.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
@@ -11,6 +11,7 @@ const MAX_AGE = 18
 
 const connectionStore = useConnectionStore()
 const router = useRouter()
+const route = useRoute()
 const { confirm } = useConfirm()
 const toast = useToast()
 
@@ -66,8 +67,65 @@ async function saveAges() {
   }
 }
 
-function goToSetup() {
-  router.push('/setup')
+// Set when Yoto sends the browser back here after a refused sign-in (?yotoError=).
+const yotoReturnError = ref<string | null>(null)
+const isOpeningYoto = ref(false)
+const isDisconnectingYoto = ref(false)
+const connectYotoButton = ref<HTMLButtonElement | null>(null)
+const yotoError = computed(() => yotoReturnError.value ?? connectionStore.error)
+
+onMounted(() => {
+  const { yoto, yotoError: returned, ...rest } = route.query
+  if (yoto === undefined && returned === undefined) return
+  if (yoto === 'connected') toast.success('Yoto connected')
+  if (typeof returned === 'string') yotoReturnError.value = `Yoto sign-in failed: ${returned}`
+  // Drop the result from the address, so a reload does not say it again.
+  router.replace({ query: rest })
+})
+
+async function startYotoAuth() {
+  yotoReturnError.value = null
+  isOpeningYoto.value = true
+  await connectionStore.startYotoAuth('settings')
+  // The store stays loading only while the browser is leaving for Yoto; a failure clears it, and
+  // then the button must come back.
+  isOpeningYoto.value = connectionStore.isLoading
+}
+
+async function disconnectYoto() {
+  const ok = await confirm({
+    title: 'Disconnect Yoto',
+    message:
+      'Disconnect your Yoto account? Cards already on Yoto stay there. A transfer that is running stops at its next Yoto step.',
+    confirmText: 'Disconnect',
+    variant: 'danger',
+  })
+  if (!ok) return
+  isDisconnectingYoto.value = true
+  try {
+    await connectionStore.disconnectYoto()
+    toast.success('Yoto disconnected')
+    // The Disconnect button is gone, so focus would fall back to <body>.
+    await nextTick()
+    connectYotoButton.value?.focus()
+  } catch {
+    toast.error('Could not disconnect Yoto. Try again.')
+  } finally {
+    isDisconnectingYoto.value = false
+  }
+}
+
+async function changeAbsAccount() {
+  const ok = await confirm({
+    title: 'Change Audiobookshelf account',
+    message:
+      'Log out and sign in with another Audiobookshelf account? The server URL stays filled in.',
+    confirmText: 'Change account',
+  })
+  if (!ok) return
+  const absUrl = connectionStore.status?.audiobookshelfUrl
+  connectionStore.logout()
+  router.push({ path: '/setup', query: absUrl ? { absUrl } : {} })
 }
 
 async function logout() {
@@ -93,102 +151,155 @@ async function logout() {
       <!-- Connection Status -->
       <div class="card">
         <h2 class="text-lg font-semibold mb-4">Connections</h2>
-        <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <div>
-              <p class="font-medium text-gray-700">Audiobookshelf</p>
-              <p class="text-sm text-gray-500">
-                {{
+        <div class="divide-y divide-gray-100">
+          <div data-test="abs-row" class="pb-4">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="font-medium text-gray-700">Audiobookshelf</p>
+                <p class="text-sm text-gray-500 break-all">
+                  {{
+                    connectionStore.isAbsConnected
+                      ? connectionStore.status?.audiobookshelfUrl
+                      : 'Not connected'
+                  }}
+                </p>
+              </div>
+              <span
+                data-test="abs-badge"
+                class="inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
+                :class="
                   connectionStore.isAbsConnected
-                    ? connectionStore.status?.audiobookshelfUrl
-                    : 'Not connected'
-                }}
-              </p>
+                    ? 'bg-yoto-green/15 text-green-700'
+                    : 'bg-yoto-red/10 text-yoto-red'
+                "
+              >
+                <svg
+                  v-if="connectionStore.isAbsConnected"
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="2"
+                  stroke="currentColor"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                </svg>
+                <svg
+                  v-else
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="2"
+                  stroke="currentColor"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
+                </svg>
+                {{ connectionStore.isAbsConnected ? 'Connected' : 'Disconnected' }}
+              </span>
             </div>
-            <span
-              data-test="abs-badge"
-              class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
-              :class="
-                connectionStore.isAbsConnected
-                  ? 'bg-yoto-green/15 text-green-700'
-                  : 'bg-yoto-red/10 text-yoto-red'
-              "
-            >
-              <svg
-                v-if="connectionStore.isAbsConnected"
-                aria-hidden="true"
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke-width="2"
-                stroke="currentColor"
+            <div class="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                data-test="abs-change-account"
+                class="btn-secondary"
+                @click="changeAbsAccount"
               >
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-              </svg>
-              <svg
-                v-else
-                aria-hidden="true"
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke-width="2"
-                stroke="currentColor"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
-              </svg>
-              {{ connectionStore.isAbsConnected ? 'Connected' : 'Disconnected' }}
-            </span>
+                Change account
+              </button>
+            </div>
           </div>
 
-          <div class="flex items-center justify-between">
-            <div>
-              <p class="font-medium text-gray-700">Yoto</p>
-              <p class="text-sm text-gray-500">
-                {{ connectionStore.isYotoConnected ? 'Signed in to Yoto' : 'Optional' }}
-              </p>
+          <div data-test="yoto-row" class="pt-4">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="font-medium text-gray-700">Yoto</p>
+                <p class="text-sm text-gray-500">
+                  {{ connectionStore.isYotoConnected ? 'Signed in to Yoto' : 'Optional' }}
+                </p>
+              </div>
+              <!-- Yoto is optional, so not being connected is a state, not a failure. -->
+              <span
+                data-test="yoto-badge"
+                class="inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
+                :class="
+                  connectionStore.isYotoConnected
+                    ? 'bg-yoto-green/15 text-green-700'
+                    : 'bg-gray-100 text-gray-700'
+                "
+              >
+                <svg
+                  v-if="connectionStore.isYotoConnected"
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="2"
+                  stroke="currentColor"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                </svg>
+                <svg
+                  v-else
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="2"
+                  stroke="currentColor"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
+                </svg>
+                {{ connectionStore.isYotoConnected ? 'Connected' : 'Not connected' }}
+              </span>
             </div>
-            <!-- Yoto is optional, so not being connected is a state, not a failure. -->
-            <span
-              data-test="yoto-badge"
-              class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
-              :class="
-                connectionStore.isYotoConnected
-                  ? 'bg-yoto-green/15 text-green-700'
-                  : 'bg-gray-100 text-gray-700'
-              "
-            >
-              <svg
-                v-if="connectionStore.isYotoConnected"
-                aria-hidden="true"
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke-width="2"
-                stroke="currentColor"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-              </svg>
-              <svg
+            <div class="mt-3 flex flex-wrap gap-2">
+              <template v-if="connectionStore.isYotoConnected">
+                <button
+                  type="button"
+                  data-test="yoto-reconnect"
+                  class="btn-secondary"
+                  :disabled="isOpeningYoto || isDisconnectingYoto"
+                  @click="startYotoAuth"
+                >
+                  {{ isOpeningYoto ? 'Opening Yoto…' : 'Reconnect' }}
+                </button>
+                <button
+                  type="button"
+                  data-test="yoto-disconnect"
+                  class="btn-secondary text-yoto-red"
+                  :disabled="isOpeningYoto || isDisconnectingYoto"
+                  @click="disconnectYoto"
+                >
+                  {{ isDisconnectingYoto ? 'Disconnecting…' : 'Disconnect' }}
+                </button>
+              </template>
+              <button
                 v-else
-                aria-hidden="true"
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke-width="2"
-                stroke="currentColor"
+                ref="connectYotoButton"
+                type="button"
+                data-test="yoto-connect"
+                class="btn-primary"
+                :disabled="isOpeningYoto"
+                @click="startYotoAuth"
               >
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
-              </svg>
-              {{ connectionStore.isYotoConnected ? 'Connected' : 'Not connected' }}
-            </span>
+                {{ isOpeningYoto ? 'Opening Yoto…' : 'Connect Yoto' }}
+              </button>
+            </div>
+            <p
+              v-if="yotoError"
+              data-test="yoto-error"
+              role="alert"
+              class="mt-3 text-sm text-yoto-red"
+            >
+              {{ yotoError }}
+            </p>
           </div>
         </div>
-
-        <button @click="goToSetup" class="btn-secondary mt-4">Manage Connections</button>
       </div>
 
       <!-- Default Age Range -->

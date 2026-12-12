@@ -110,6 +110,8 @@ public class PlaylistTransferOrchestrator(
                 // Cards are sized by Yoto's stored audio, not the source, so one book's downloads can
                 // run to several GB. Dropping them once the book is uploaded keeps peak disk use to
                 // the largest single book instead of the whole playlist.
+                // Each book takes minutes at Yoto, so a disconnect is noticed before the next one.
+                await YotoTokens.ThrowIfDisconnectedAsync(db, user.Id, ct);
                 var bookTemp = new List<string>();
                 YotoChapter chapter;
                 try
@@ -130,6 +132,7 @@ public class PlaylistTransferOrchestrator(
 
             _bookPrefix = "";
             ReportStep("creating the Yoto card");
+            yotoToken = await YotoTokens.EnsureValidAsync(db, yotoService, user, logger, ct);
             var content = new YotoCardContent(
                 Chapters: chapters.ToArray(),
                 Config: new YotoCardConfig(AllowSkip: true, AllowFastForward: true, AllowRewind: true),
@@ -515,7 +518,7 @@ public class PlaylistTransferOrchestrator(
         if (!user.HasValidAbsConnection)
             throw new InvalidOperationException("No valid Audiobookshelf connection");
         if (!user.HasValidYotoConnection)
-            throw new InvalidOperationException("No valid Yoto connection");
+            throw new YotoNotConnectedException();
     }
 
     /// <summary>

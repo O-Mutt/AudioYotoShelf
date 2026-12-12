@@ -7,18 +7,28 @@ import { useConnectionStore } from '@/stores/connectionStore'
 import type { ConnectionStatus } from '@/types'
 import SettingsView from '@/views/SettingsView.vue'
 
-const push = vi.hoisted(() => vi.fn())
+const { push, replace, route } = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  route: { query: {} as Record<string, string> },
+}))
 
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
+  useRoute: () => route,
 }))
 
 vi.mock('@/services/api', () => ({
   authApi: {
     updateSettings: vi.fn(),
     logout: vi.fn(() => Promise.resolve({ data: {} })),
+    getYotoAuthUrl: vi.fn(),
+    disconnectYoto: vi.fn(),
   },
 }))
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
 function status(overrides: Partial<ConnectionStatus> = {}): ConnectionStatus {
   return {
@@ -50,6 +60,7 @@ describe('SettingsView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    route.query = {}
   })
 
   afterEach(() => {
@@ -135,6 +146,182 @@ describe('SettingsView', () => {
       const { wrapper } = await mountWithStatus()
 
       expect(wrapper.html()).not.toContain('text-gray-400')
+    })
+  })
+
+  describe('Yoto connection', () => {
+    it('offers Reconnect and Disconnect when connected, as 44px buttons', async () => {
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: true }))
+
+      const reconnect = wrapper.find('[data-test="yoto-reconnect"]')
+      const disconnect = wrapper.find('[data-test="yoto-disconnect"]')
+      expect(reconnect.text()).toBe('Reconnect')
+      expect(disconnect.text()).toBe('Disconnect')
+      for (const button of [reconnect, disconnect])
+        expect(button.classes()).toContain('btn-secondary')
+      expect(disconnect.classes()).toContain('text-yoto-red')
+      expect(wrapper.find('[data-test="yoto-connect"]').exists()).toBe(false)
+    })
+
+    it('offers Connect Yoto when not connected', async () => {
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
+
+      const connect = wrapper.find('[data-test="yoto-connect"]')
+      expect(connect.text()).toBe('Connect Yoto')
+      expect(connect.classes()).toContain('btn-primary')
+      expect(wrapper.find('[data-test="yoto-reconnect"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="yoto-disconnect"]').exists()).toBe(false)
+    })
+
+    it('no longer sends the person to Setup to manage connections', async () => {
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: true }))
+
+      expect(wrapper.text()).not.toContain('Manage Connections')
+    })
+
+    it.each([
+      ['yoto-reconnect', true],
+      ['yoto-connect', false],
+    ])('%s starts Yoto sign-in in one step, returning to Settings', async (id, yotoConnected) => {
+      vi.mocked(authApi.getYotoAuthUrl).mockReturnValue(new Promise(() => {}))
+      const { wrapper } = await mountWithStatus(status({ yotoConnected }))
+
+      await wrapper.find(`[data-test="${id}"]`).trigger('click')
+      await flushPromises()
+
+      expect(authApi.getYotoAuthUrl).toHaveBeenCalledWith('settings')
+      expect(useConfirm().isOpen.value).toBe(false)
+      const button = wrapper.find(`[data-test="${id}"]`)
+      expect(button.text()).toBe('Opening Yoto…')
+      expect(button.attributes('disabled')).toBeDefined()
+    })
+
+    it('shows why Yoto could not be opened and brings the button back', async () => {
+      vi.mocked(authApi.getYotoAuthUrl).mockRejectedValue(new Error('Network Error'))
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: true }))
+
+      await wrapper.find('[data-test="yoto-reconnect"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe('Network Error')
+      expect(wrapper.find('[data-test="yoto-error"]').attributes('role')).toBe('alert')
+      expect(wrapper.find('[data-test="yoto-reconnect"]').text()).toBe('Reconnect')
+    })
+
+    it('asks before disconnecting, as a danger, and says cards on Yoto stay there', async () => {
+      const { wrapper, store } = await mountWithStatus(status({ yotoConnected: true }))
+
+      await wrapper.find('[data-test="yoto-disconnect"]').trigger('click')
+      const dialog = useConfirm()
+      expect(dialog.isOpen.value).toBe(true)
+      expect(dialog.options.value.title).toBe('Disconnect Yoto')
+      expect(dialog.options.value.variant).toBe('danger')
+      expect(dialog.options.value.confirmText).toBe('Disconnect')
+      expect(dialog.options.value.message).toContain('Cards already on Yoto stay there')
+
+      dialog.handleCancel()
+      await flushPromises()
+
+      expect(authApi.disconnectYoto).not.toHaveBeenCalled()
+      expect(store.isYotoConnected).toBe(true)
+    })
+
+    it('disconnects once confirmed, shows Connect Yoto and moves focus to it', async () => {
+      vi.mocked(authApi.disconnectYoto).mockResolvedValue({
+        data: status({ yotoConnected: false }),
+      } as Awaited<ReturnType<typeof authApi.disconnectYoto>>)
+      const { wrapper, store } = await mountWithStatus(status({ yotoConnected: true }))
+      document.body.appendChild(wrapper.element)
+
+      await wrapper.find('[data-test="yoto-disconnect"]').trigger('click')
+      useConfirm().handleConfirm()
+      await flushPromises()
+
+      expect(authApi.disconnectYoto).toHaveBeenCalledOnce()
+      expect(store.isYotoConnected).toBe(false)
+      expect(store.isAbsConnected).toBe(true)
+      expect(wrapper.find('[data-test="yoto-badge"]').text()).toBe('Not connected')
+      expect(toast.success).toHaveBeenCalledWith('Yoto disconnected')
+      expect(document.activeElement).toBe(wrapper.find('[data-test="yoto-connect"]').element)
+      wrapper.element.remove()
+    })
+
+    it('says so when the disconnect fails and keeps Yoto shown as connected', async () => {
+      vi.mocked(authApi.disconnectYoto).mockRejectedValue(new Error('boom'))
+      const { wrapper, store } = await mountWithStatus(status({ yotoConnected: true }))
+
+      await wrapper.find('[data-test="yoto-disconnect"]').trigger('click')
+      useConfirm().handleConfirm()
+      await flushPromises()
+
+      expect(toast.error).toHaveBeenCalledWith('Could not disconnect Yoto. Try again.')
+      expect(store.isYotoConnected).toBe(true)
+      expect(wrapper.find('[data-test="yoto-disconnect"]').text()).toBe('Disconnect')
+    })
+
+    it('says Yoto is connected after coming back from Yoto, and clears the address', async () => {
+      route.query = { yoto: 'connected', other: 'kept' }
+      await mountWithStatus(status({ yotoConnected: true }))
+
+      expect(toast.success).toHaveBeenCalledWith('Yoto connected')
+      expect(replace).toHaveBeenCalledWith({ query: { other: 'kept' } })
+    })
+
+    it('shows the reason Yoto refused the sign-in after coming back', async () => {
+      route.query = { yotoError: 'access denied' }
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'Yoto sign-in failed: access denied',
+      )
+      expect(replace).toHaveBeenCalledWith({ query: {} })
+    })
+
+    it('leaves the address alone on an ordinary visit', async () => {
+      await mountWithStatus()
+
+      expect(replace).not.toHaveBeenCalled()
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Audiobookshelf account', () => {
+    it('offers Change account as a 44px secondary button', async () => {
+      const { wrapper } = await mountWithStatus()
+
+      const button = wrapper.find('[data-test="abs-change-account"]')
+      expect(button.text()).toBe('Change account')
+      expect(button.classes()).toContain('btn-secondary')
+    })
+
+    it('stays signed in when the person cancels', async () => {
+      const { wrapper, store } = await mountWithStatus()
+
+      await wrapper.find('[data-test="abs-change-account"]').trigger('click')
+      expect(useConfirm().options.value.title).toBe('Change Audiobookshelf account')
+      useConfirm().handleCancel()
+      await flushPromises()
+
+      expect(authApi.logout).not.toHaveBeenCalled()
+      expect(store.status).not.toBeNull()
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it('logs out and opens Setup with the server URL kept', async () => {
+      const { wrapper, store } = await mountWithStatus(
+        status({ audiobookshelfUrl: 'https://abs.example.com' }),
+      )
+
+      await wrapper.find('[data-test="abs-change-account"]').trigger('click')
+      useConfirm().handleConfirm()
+      await flushPromises()
+
+      expect(authApi.logout).toHaveBeenCalled()
+      expect(store.status).toBeNull()
+      expect(push).toHaveBeenCalledWith({
+        path: '/setup',
+        query: { absUrl: 'https://abs.example.com' },
+      })
     })
   })
 

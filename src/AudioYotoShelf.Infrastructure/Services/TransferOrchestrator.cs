@@ -160,6 +160,9 @@ public class TransferOrchestrator(
             await UploadTracksAsync(yotoAccessToken, trackMappings, chapterPaths, transfer, ct);
 
             await UpdateStatus(transfer, TransferStatus.GeneratingIcons, 70, ct);
+            // Again before each Yoto step: the upload can outlast the token, and a disconnect
+            // during it has to stop the run here rather than create the card.
+            yotoAccessToken = await EnsureYotoTokenAsync(user, ct);
             var chapterIcons = await GenerateIconsAsync(yotoAccessToken, user, media, trackMappings, ct);
 
             string? coverUrl = null;
@@ -180,6 +183,7 @@ public class TransferOrchestrator(
             }
 
             await UpdateStatus(transfer, TransferStatus.CreatingCard, 85, ct);
+            yotoAccessToken = await EnsureYotoTokenAsync(user, ct);
             var cardId = await CreateYotoCardAsync(
                 yotoAccessToken, transfer, metadata, trackMappings, chapterIcons, coverUrl, ct);
 
@@ -642,6 +646,8 @@ public class TransferOrchestrator(
 
             try
             {
+                // Each track takes minutes at Yoto, so a disconnect is noticed before the next one.
+                await YotoTokens.ThrowIfDisconnectedAsync(db, transfer.UserConnectionId, ct);
                 var result = await yotoService.UploadAndTranscodeAsync(
                     yotoAccessToken, audioStream, contentLength, contentType,
                     new InlineProgress<int>(p =>
@@ -859,7 +865,7 @@ public class TransferOrchestrator(
         if (!user.HasValidAbsConnection)
             throw new InvalidOperationException("No valid Audiobookshelf connection");
         if (!user.HasValidYotoConnection)
-            throw new InvalidOperationException("No valid Yoto connection");
+            throw new YotoNotConnectedException();
     }
 
     private Task<string> EnsureYotoTokenAsync(UserConnection user, CancellationToken ct) =>
