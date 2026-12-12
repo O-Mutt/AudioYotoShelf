@@ -208,7 +208,7 @@ describe('CardsView', () => {
 
     await toggles(wrapper)[0]!.trigger('click')
     expect(wrapper.find('[data-test="card-detail"] [role="status"]').text()).toBe(
-      'Loading details...',
+      'Loading details…',
     )
 
     pending.resolve({ data: detail('a', []) })
@@ -248,6 +248,89 @@ describe('CardsView', () => {
     expect(wrapper.find('[data-test="card-name"]').text()).toBe('Bluey')
     expect(options.value.message).toContain('"Bluey"')
     handleCancel()
+  })
+
+  it('marks a card made here with the shared info badge', async () => {
+    api.getCards.mockResolvedValue({
+      data: [summary('a', { title: 'Bluey', fromAudioYotoShelf: true }), summary('b')],
+    } as never)
+    const wrapper = await mountView()
+
+    const badges = wrapper.findAll('[data-test="card-source-badge"]')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]!.text()).toBe('AudioYotoShelf')
+    expect(badges[0]!.attributes('data-tone')).toBe('info')
+    expect(badges[0]!.classes()).toContain('text-yoto-blue-dark')
+    expect(badges[0]!.classes()).not.toContain('text-yoto-blue')
+  })
+
+  it('shows chapter icons at 24px, pixelated, without growing the row', async () => {
+    api.getCards.mockResolvedValue({ data: [summary('a', { title: 'Bluey' })] } as never)
+    const withIcon = detail('a', ['Chapter One'])
+    withIcon.content!.chapters![0]!.display = { icon16x16: 'data:image/png;base64,AAAA' }
+    api.getCard.mockResolvedValue({ data: withIcon } as never)
+    const wrapper = await mountView()
+
+    await toggles(wrapper)[0]!.trigger('click')
+    await flushPromises()
+
+    const icon = wrapper.find('[data-test="chapter-icon"]')
+    expect(icon.classes()).toEqual(
+      expect.arrayContaining(['w-6', 'h-6', '-my-0.5', 'image-pixelated']),
+    )
+  })
+
+  describe('focus after a delete', () => {
+    async function deleteCard(ids: string[], remove: string) {
+      api.getCards.mockResolvedValue({
+        data: ids.map((id) => summary(id, { title: `Card ${id}` })),
+      } as never)
+      api.getCard.mockImplementation(
+        (id: string) => Promise.resolve({ data: detail(id, []) }) as never,
+      )
+      api.deleteCard.mockResolvedValue({} as never)
+      const wrapper = mount(CardsView, {
+        attachTo: document.body,
+        global: { stubs: { 'router-link': RouterLinkStub } },
+      })
+      await flushPromises()
+      const { handleConfirm } = useConfirm()
+
+      await toggles(wrapper)[ids.indexOf(remove)]!.trigger('click')
+      await flushPromises()
+      const button = wrapper.find('[data-test="delete-card"]')
+      ;(button.element as HTMLButtonElement).focus()
+      await button.trigger('click')
+      handleConfirm()
+      await flushPromises()
+
+      expect(api.deleteCard).toHaveBeenCalledWith(remove)
+      expect(document.activeElement).not.toBe(document.body)
+      return wrapper
+    }
+
+    it('moves to the next card', async () => {
+      const wrapper = await deleteCard(['a', 'b', 'c'], 'b')
+
+      expect(toggles(wrapper).map((t) => t.text())).toEqual(['Card a', 'Card c'])
+      expect(document.activeElement?.id).toBe('card-toggle-c')
+    })
+
+    it('moves to the previous card when the last one is deleted', async () => {
+      const wrapper = await deleteCard(['a', 'b'], 'b')
+
+      expect(toggles(wrapper)).toHaveLength(1)
+      expect(document.activeElement?.id).toBe('card-toggle-a')
+    })
+
+    it('moves to the page heading when no cards are left', async () => {
+      const wrapper = await deleteCard(['a'], 'a')
+
+      expect(wrapper.find('[data-test="cards-empty"]').exists()).toBe(true)
+      const heading = wrapper.find('[data-test="cards-heading"]')
+      expect(heading.attributes('tabindex')).toBe('-1')
+      expect(document.activeElement).toBe(heading.element)
+    })
   })
 
   it('wraps the meta row and spells out chapters', async () => {
