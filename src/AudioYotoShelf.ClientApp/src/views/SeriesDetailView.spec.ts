@@ -192,6 +192,15 @@ describe('SeriesDetailView', () => {
     expect(wrapper.get('h1').text()).toBe('Harry Potter')
   })
 
+  it('asks the API not to toast a failed load, because the page shows its own error', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    await mountSeries()
+
+    expect(vi.mocked(libraryApi.getSeriesDetail).mock.calls[0]!.at(-1)).toEqual({
+      silentErrors: true,
+    })
+  })
+
   it('does not use gray-400 text', async () => {
     vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
     const { wrapper } = await mountSeries()

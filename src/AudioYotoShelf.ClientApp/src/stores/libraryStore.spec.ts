@@ -127,4 +127,18 @@ describe('libraryStore', () => {
 
     expect(lib.currentBookDetail).toBeNull()
   })
+
+  it('asks the API not to toast a failed series or book load, which the views show inline', async () => {
+    useConnectionStore().setUserConnectionId('conn-1')
+    vi.mocked(libraryApi.getSeries).mockResolvedValue({ data: { results: [], total: 0 } } as never)
+    vi.mocked(libraryApi.getBookDetail).mockResolvedValue({ data: {} } as never)
+    const lib = useLibraryStore()
+    lib.selectedLibraryId = 'lib-1'
+
+    await lib.loadSeries(2, 50)
+    await lib.loadBookDetail('b1')
+
+    expect(libraryApi.getSeries).toHaveBeenCalledWith('lib-1', 2, 50, { silentErrors: true })
+    expect(libraryApi.getBookDetail).toHaveBeenCalledWith('b1', { silentErrors: true })
+  })
 })

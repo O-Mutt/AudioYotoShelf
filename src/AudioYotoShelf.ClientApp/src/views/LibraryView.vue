@@ -63,18 +63,23 @@ watch(
   },
 )
 
+// Returns false when there is nothing more to load here: the libraries failed, there is no
+// library, or loadLibraries picked a new one and the selectedLibraryId watcher loads it.
+async function loadLibrariesFirst(): Promise<boolean> {
+  const pickedBefore = libraryStore.selectedLibraryId
+  await libraryStore.loadLibraries()
+  if (libraryStore.error || !libraryStore.selectedLibraryId) return false
+  return libraryStore.selectedLibraryId === pickedBefore
+}
+
 async function loadPage() {
-  if (libraryStore.libraries.length === 0) {
-    await libraryStore.loadLibraries()
-    if (libraryStore.error) return
-  }
+  if (libraryStore.libraries.length === 0 && !(await loadLibrariesFirst())) return
   if (libraryStore.viewMode === 'series') await libraryStore.loadSeries(libraryStore.seriesPage)
   else await libraryStore.loadItems(libraryStore.currentPage)
 }
 
 onMounted(async () => {
-  await libraryStore.loadLibraries()
-  if (libraryStore.error || !libraryStore.selectedLibraryId) return
+  if (!(await loadLibrariesFirst())) return
   if (libraryStore.viewMode === 'series') await libraryStore.loadSeries()
   else await libraryStore.loadItems()
 })

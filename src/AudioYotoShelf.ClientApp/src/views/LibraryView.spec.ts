@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { cardSetApi, libraryApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
@@ -81,6 +81,10 @@ describe('LibraryView', () => {
     vi.mocked(cardSetApi.limits).mockResolvedValue({ data: null } as never)
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   describe('books', () => {
     it('makes each book card a link to the book, named by its title', async () => {
       const { wrapper, router } = await mountLibrary()
@@ -123,6 +127,9 @@ describe('LibraryView', () => {
       expect(wrapper.find('select#library-sort').exists()).toBe(true)
       expect(wrapper.find('button[aria-label="Sort ascending"]').exists()).toBe(true)
 
+      // Typing starts the store's 300 ms search debounce. Fake timers keep it from firing during
+      // a later test and adding to that test's request count.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       await search.setValue('goblet')
       const clear = wrapper.get('button[aria-label="Clear search"]')
       expect(clear.get('svg').attributes('aria-hidden')).toBe('true')
@@ -175,6 +182,7 @@ describe('LibraryView', () => {
       await flushPromises()
 
       expect(wrapper.find('[data-testid="book-card-b1"]').exists()).toBe(true)
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
     })
 
     it('names the books page-size select', async () => {
@@ -190,6 +198,111 @@ describe('LibraryView', () => {
       const { wrapper } = await mountLibrary()
 
       expect(wrapper.html()).not.toContain('text-gray-400')
+    })
+  })
+
+  describe('requests', () => {
+    beforeEach(() => {
+      vi.mocked(libraryApi.getLibraries).mockResolvedValue({
+        data: [
+          { id: 'lib-1', name: 'My Books', mediaType: 'book' },
+          { id: 'lib-2', name: 'Other Books', mediaType: 'book' },
+        ],
+      } as never)
+    })
+
+    it('loads the books once on the first visit', async () => {
+      await mountLibrary()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      expect(libraryApi.getSeries).not.toHaveBeenCalled()
+    })
+
+    it('loads the series once on the first visit in series view', async () => {
+      localStorage.setItem('ays:library:viewMode', 'series')
+      await mountLibrary()
+
+      expect(libraryApi.getSeries).toHaveBeenCalledOnce()
+      expect(libraryApi.getLibraryItems).not.toHaveBeenCalled()
+    })
+
+    it('loads the books once when coming back with a library already picked', async () => {
+      const { wrapper } = await mountLibrary()
+      wrapper.unmount()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await mountLibrary()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+    })
+
+    it('loads once for a library change, a view change and a page change', async () => {
+      vi.mocked(libraryApi.getLibraryItems).mockResolvedValue({
+        data: { results: BOOKS, total: 500, limit: 100, page: 0 },
+      } as never)
+      const { wrapper } = await mountLibrary()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await wrapper.get('select[aria-label="Library"]').setValue('lib-2')
+      await flushPromises()
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.calls[0]![0]).toBe('lib-2')
+
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Next')!
+        .trigger('click')
+      await flushPromises()
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Series')!
+        .trigger('click')
+      await flushPromises()
+      expect(libraryApi.getSeries).toHaveBeenCalledOnce()
+    })
+
+    it('loads once for a library change while a search is active', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await wrapper.get('select[aria-label="Library"]').setValue('lib-2')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      const [libraryId, , , , search] = vi.mocked(libraryApi.getLibraryItems).mock.calls[0]!
+      expect(libraryId).toBe('lib-2')
+      expect(search).toBeUndefined()
+    })
+
+    it('loads once for a library change while a search is still waiting to run', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      await wrapper.get('select[aria-label="Library"]').setValue('lib-2')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.calls[0]![0]).toBe('lib-2')
+    })
+
+    it('asks the API not to toast a failed load, because the page shows its own error', async () => {
+      await mountLibrary()
+
+      expect(libraryApi.getLibraries).toHaveBeenCalledWith({ silentErrors: true })
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.calls[0]!.at(-1)).toEqual({
+        silentErrors: true,
+      })
     })
   })
 

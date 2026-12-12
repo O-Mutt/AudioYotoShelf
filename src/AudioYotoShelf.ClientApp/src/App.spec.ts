@@ -2,7 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { authApi } from '@/services/api'
+import api, { authApi } from '@/services/api'
+import { useToast } from '@/composables/useToast'
 import App from '@/App.vue'
 
 vi.mock('@/services/api', () => ({
@@ -63,5 +64,46 @@ describe('App', () => {
     await flushPromises()
 
     expect(router.currentRoute.value.name).toBe('setup')
+  })
+
+  describe('server error toast', () => {
+    async function mountAndGetErrorHandler() {
+      mount(App, {
+        global: {
+          plugins: [createTestRouter('/setup')],
+          stubs: { AppNav: true, ToastContainer: true, ConfirmDialog: true },
+        },
+      })
+      await flushPromises()
+      const [, onError] = vi.mocked(api.interceptors.response.use).mock.calls.at(-1)!
+      return onError as (error: unknown) => Promise<never>
+    }
+
+    const serverError = (config: Record<string, unknown>) => ({
+      config: { url: '/libraries', ...config },
+      response: { status: 500 },
+    })
+
+    beforeEach(() => {
+      useToast().toasts.value = []
+    })
+
+    it('toasts a 5xx', async () => {
+      const onError = await mountAndGetErrorHandler()
+
+      await expect(onError(serverError({}))).rejects.toBeDefined()
+
+      expect(useToast().toasts.value.map((t) => t.message)).toEqual([
+        'Server error. Please try again later.',
+      ])
+    })
+
+    it('does not toast a 5xx for a request whose page shows its own error', async () => {
+      const onError = await mountAndGetErrorHandler()
+
+      await expect(onError(serverError({ silentErrors: true }))).rejects.toBeDefined()
+
+      expect(useToast().toasts.value).toEqual([])
+    })
   })
 })

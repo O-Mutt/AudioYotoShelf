@@ -26,7 +26,7 @@ api.interceptors.response.use(
       connectionStore.logout()
       router.push('/setup')
       toast.error('Session expired. Please reconnect.')
-    } else if (error.response?.status >= 500) {
+    } else if (error.response?.status >= 500 && !error.config?.silentErrors) {
       toast.error('Server error. Please try again later.')
     }
     return Promise.reject(error)
