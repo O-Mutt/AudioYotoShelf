@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminApi } from '@/services/api'
 import AdminView from '@/views/AdminView.vue'
-import type { AdminOverview } from '@/types'
+import type { AdminOverview, AdminUser, UsagePoint } from '@/types'
 
 vi.mock('@/services/api', () => ({
   adminApi: {
@@ -10,10 +10,6 @@ vi.mock('@/services/api', () => ({
     getUsers: vi.fn(),
     getUsage: vi.fn(),
   },
-}))
-
-vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({ error: vi.fn(), success: vi.fn() }),
 }))
 
 function overview(overrides: Partial<AdminOverview> = {}): AdminOverview {
@@ -37,24 +33,91 @@ function overview(overrides: Partial<AdminOverview> = {}): AdminOverview {
   }
 }
 
+function user(overrides: Partial<AdminUser> = {}): AdminUser {
+  return {
+    id: 'u1',
+    username: 'alice',
+    isAdmin: false,
+    absConnected: true,
+    yotoConnected: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    lastLoginAt: null,
+    loginCount: 3,
+    transferCount: 2,
+    ...overrides,
+  }
+}
+
+function days(points: Array<[number, number]>): UsagePoint[] {
+  return points.map(([logins, transfers], i) => ({
+    date: `2026-12-${String(i + 1).padStart(2, '0')}`,
+    logins,
+    transfers,
+  }))
+}
+
+function mockApi({
+  o = overview(),
+  u = [] as AdminUser[],
+  g = [] as UsagePoint[],
+}: { o?: AdminOverview; u?: AdminUser[]; g?: UsagePoint[] } = {}) {
+  vi.mocked(adminApi.getOverview).mockResolvedValue({ data: o } as never)
+  vi.mocked(adminApi.getUsers).mockResolvedValue({ data: u } as never)
+  vi.mocked(adminApi.getUsage).mockResolvedValue({ data: g } as never)
+}
+
 describe('AdminView', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('renders overview metrics from the admin API', async () => {
-    vi.mocked(adminApi.getOverview).mockResolvedValue({ data: overview() } as never)
-    vi.mocked(adminApi.getUsers).mockResolvedValue({ data: [] } as never)
-    vi.mocked(adminApi.getUsage).mockResolvedValue({ data: [] } as never)
+  it('shows one loading status until the first load settles', async () => {
+    mockApi()
+    const wrapper = mount(AdminView)
+
+    expect(wrapper.find('[role="status"]').text()).toContain('Loading usage')
+
+    await flushPromises()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('renders each overview metric as a term and its value', async () => {
+    mockApi()
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const pairs = wrapper
+      .findAll('dl > div')
+      .map((tile) => [tile.find('dt').text(), tile.find('dd').text()])
+    expect(pairs).toContainEqual(['Total users', '7'])
+    expect(pairs).toContainEqual(['Transfer success', '80%'])
+    expect(wrapper.text()).toContain('No users yet')
+  })
+
+  it('keeps the users table when the usage request fails, and Try again reloads only usage', async () => {
+    mockApi({ u: [user()] })
+    vi.mocked(adminApi.getUsage).mockRejectedValueOnce(new Error('boom'))
 
     const wrapper = mount(AdminView)
     await flushPromises()
 
+    const usage = wrapper.find('[data-test="usage"]')
+    expect(usage.find('[data-test="load-error"]').text()).toContain(
+      'Could not load the last 14 days.',
+    )
+    expect(wrapper.find('[data-test="users"] table').text()).toContain('alice')
     expect(wrapper.text()).toContain('Total users')
-    expect(wrapper.text()).toContain('7')
-    expect(wrapper.text()).toContain('80%')
-    expect(wrapper.text()).toContain('No users yet')
+
+    vi.mocked(adminApi.getUsage).mockResolvedValueOnce({ data: days([[2, 1]]) } as never)
+    await usage.find('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(adminApi.getUsage).toHaveBeenCalledTimes(2)
+    expect(adminApi.getOverview).toHaveBeenCalledTimes(1)
+    expect(adminApi.getUsers).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="usage-chart"]').exists()).toBe(true)
   })
 
-  it('shows an error toast when the API call fails', async () => {
+  it('shows an error per failed part and never a blank page', async () => {
     vi.mocked(adminApi.getOverview).mockRejectedValue(new Error('boom'))
     vi.mocked(adminApi.getUsers).mockRejectedValue(new Error('boom'))
     vi.mocked(adminApi.getUsage).mockRejectedValue(new Error('boom'))
@@ -62,7 +125,103 @@ describe('AdminView', () => {
     const wrapper = mount(AdminView)
     await flushPromises()
 
-    // Overview never populated, so the metric cards never render.
+    const errors = wrapper.findAll('[data-test="load-error"]')
+    expect(errors.map((e) => e.text())).toEqual([
+      expect.stringContaining('Could not load the usage totals.'),
+      expect.stringContaining('Could not load the last 14 days.'),
+      expect.stringContaining('Could not load the users.'),
+    ])
+    expect(errors.every((e) => e.attributes('role') === 'alert')).toBe(true)
+  })
+
+  it('reloads the overview on Try again', async () => {
+    mockApi()
+    vi.mocked(adminApi.getOverview).mockRejectedValueOnce(new Error('boom'))
+
+    const wrapper = mount(AdminView)
+    await flushPromises()
     expect(wrapper.text()).not.toContain('Total users')
+
+    await wrapper.find('[data-test="overview"] [data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(adminApi.getOverview).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Total users')
+  })
+
+  it('shows an empty state instead of the chart when every day is zero', async () => {
+    mockApi({
+      g: days([
+        [0, 0],
+        [0, 0],
+        [0, 0],
+      ]),
+    })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="usage-empty"]').text()).toBe(
+      'No logins or transfers in the last 14 days',
+    )
+    expect(wrapper.find('[data-test="usage-chart"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="usage-table"]').exists()).toBe(false)
+  })
+
+  it('sums the chart up in its label and lists each day in a hidden table', async () => {
+    mockApi({
+      g: days([
+        [10, 3],
+        [21, 5],
+        [0, 1],
+      ]),
+    })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const chart = wrapper.find('[data-test="usage-chart"]')
+    expect(chart.attributes('role')).toBe('img')
+    expect(chart.attributes('aria-label')).toBe('Last 14 days: 31 logins, 9 transfers')
+
+    const table = wrapper.find('[data-test="usage-table"]')
+    expect(table.classes()).toContain('sr-only')
+    const rows = table.findAll('tbody tr')
+    expect(rows).toHaveLength(3)
+    expect(rows[1].findAll('td').map((c) => c.text())).toEqual(['21', '5'])
+  })
+
+  it('uses the singular for one login or one transfer', async () => {
+    mockApi({ g: days([[1, 1]]) })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="usage-chart"]').attributes('aria-label')).toBe(
+      'Last 14 days: 1 login, 1 transfer',
+    )
+  })
+
+  it('states each connection in text, not only in colour', async () => {
+    mockApi({ u: [user({ absConnected: true, yotoConnected: false })] })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const [abs, yoto] = wrapper.findAll('[data-test="connection"]')
+    expect(abs.text()).toBe('ABS connected')
+    expect(abs.find('svg').attributes('aria-hidden')).toBe('true')
+    expect(abs.classes()).toContain('text-green-700')
+    expect(yoto.text()).toBe('Yoto not connected')
+    expect(yoto.classes()).toContain('text-gray-500')
+  })
+
+  it('labels the users table and its column headers', async () => {
+    mockApi({ u: [user({ isAdmin: true })] })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const table = wrapper.find('[data-test="users"] table')
+    expect(table.find('caption').text()).toBe('Users')
+    const headers = table.findAll('thead th')
+    expect(headers).toHaveLength(5)
+    expect(headers.every((th) => th.attributes('scope') === 'col')).toBe(true)
+    expect(wrapper.find('[data-test="users-scroll"]').classes()).toContain('overflow-x-auto')
   })
 })
