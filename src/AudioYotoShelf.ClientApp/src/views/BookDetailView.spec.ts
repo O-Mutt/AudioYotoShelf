@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, createWebHistory } from 'vue-router'
 import { libraryApi, transferApi } from '@/services/api'
 import { useToast } from '@/composables/useToast'
 import { useConnectionStore } from '@/stores/connectionStore'
@@ -113,6 +113,31 @@ async function mountBook(detail: BookDetailResponse = bookDetail()) {
   return mountView()
 }
 
+/** Mounts the page after visiting `from` in a web history, as the browser would. */
+async function mountAfter(from: string | null) {
+  window.history.replaceState(null, '', '/')
+  vi.mocked(libraryApi.getBookDetail).mockResolvedValue({ data: bookDetail() } as never)
+  const Blank = { template: '<div />' }
+  const router = createRouter({
+    history: createWebHistory(),
+    routes: [
+      { path: '/', component: Blank },
+      { path: '/library', name: 'library', component: Blank },
+      { path: '/setup', name: 'setup', component: Blank },
+      { path: '/book/:itemId', name: 'book-detail', component: Blank },
+      { path: '/series/:seriesId', name: 'series-detail', component: Blank },
+    ],
+  })
+  await router.push(from ?? '/book/item-1')
+  if (from) await router.push('/book/item-1')
+  const wrapper = mount(BookDetailView, {
+    props: { itemId: 'item-1' },
+    global: { plugins: [router] },
+  })
+  await flushPromises()
+  return { wrapper, router }
+}
+
 describe('BookDetailView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -185,7 +210,7 @@ describe('BookDetailView', () => {
     vi.mocked(libraryApi.getBookDetail).mockReturnValue(new Promise(() => {}))
     const wrapper = await mountView()
 
-    expect(wrapper.get('[role="status"]').text()).toContain('Loading book...')
+    expect(wrapper.get('[role="status"]').text()).toContain('Loading book…')
   })
 
   it('links back to the Library and to each series the book is in', async () => {
@@ -201,6 +226,62 @@ describe('BookDetailView', () => {
     expect(wrapper.get('[data-test="series-chip-hp"]').classes()).toContain('text-yoto-blue-dark')
   })
 
+  describe('back link', () => {
+    it('goes back to the series the book was opened from, by its name', async () => {
+      const { wrapper, router } = await mountAfter('/series/hp?libraryId=lib-1')
+
+      const back = wrapper.get('[data-test="back-to-library"]')
+      expect(back.text()).toBe('← Back to Harry Potter')
+      expect(back.attributes('href')).toBe('/series/hp?libraryId=lib-1')
+      expect(back.classes()).toContain('min-h-11')
+
+      await back.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/series/hp?libraryId=lib-1')
+    })
+
+    it('says "Back to series" for a series the book does not name', async () => {
+      const { wrapper } = await mountAfter('/series/other')
+
+      const back = wrapper.get('[data-test="back-to-library"]')
+      expect(back.text()).toBe('← Back to series')
+      expect(back.attributes('href')).toBe('/series/other')
+    })
+
+    it('goes back to the Library when the book was opened from the Library', async () => {
+      const { wrapper } = await mountAfter('/library')
+
+      const back = wrapper.get('[data-test="back-to-library"]')
+      expect(back.text()).toBe('← Back to Library')
+      expect(back.attributes('href')).toBe('/library')
+    })
+
+    it('goes back to the Library on a direct load', async () => {
+      const { wrapper } = await mountAfter(null)
+
+      const back = wrapper.get('[data-test="back-to-library"]')
+      expect(back.text()).toBe('← Back to Library')
+      expect(back.attributes('href')).toBe('/library')
+    })
+  })
+
+  it('lets a long title break at 375px, and gives the series chips 44px', async () => {
+    const wrapper = await mountBook()
+
+    expect(wrapper.get('h1').classes()).toContain('break-words')
+    expect(wrapper.get('[data-test="series-chip-hp"]').classes()).toContain('min-h-11')
+  })
+
+  it('writes the button states in sentence case with an ellipsis', async () => {
+    const wrapper = await mountBook(
+      bookDetail({
+        existingTransfer: { id: 't1', status: 'UploadingToYoto', yotoCardId: null },
+      } as never),
+    )
+
+    expect(wrapper.get('button.btn-primary').text()).toBe('Transfer in progress…')
+  })
+
   it('stacks the cover above the details below sm', async () => {
     const wrapper = await mountBook()
 
@@ -208,6 +289,28 @@ describe('BookDetailView', () => {
     expect(header.className).toContain('flex-col')
     expect(header.className).toContain('sm:flex-row')
     expect(wrapper.get('[data-test="book-cover"]').classes()).toContain('w-32')
+  })
+
+  it('stacks the sliders on a phone, with 44px tracks that read their value in years', async () => {
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    const min = wrapper.get('[data-test="min-age"]')
+    const max = wrapper.get('[data-test="max-age"]')
+    expect(min.element.parentElement!.parentElement!.className).toContain(
+      'grid-cols-1 sm:grid-cols-2',
+    )
+    expect(min.classes()).toContain('h-11')
+    expect(max.classes()).toContain('h-11')
+    expect(min.attributes('aria-valuetext')).toBe('8 years')
+    expect(max.attributes('aria-valuetext')).toBe('12 years')
+
+    await min.setValue('1')
+    expect(min.attributes('aria-valuetext')).toBe('1 year')
+
+    const reset = wrapper.get('[data-test="reset-age"]')
+    expect(reset.classes()).toContain('min-h-11')
+    await reset.trigger('click')
+    expect(min.attributes('aria-valuetext')).toBe('8 years')
   })
 
   it('ties the age labels to their sliders', async () => {
@@ -259,10 +362,11 @@ describe('BookDetailView', () => {
   })
 
   it.each([
-    ['Completed', 'On a Yoto card', 'bg-green-100'],
-    ['Pending', 'Transfer queued', 'bg-amber-100'],
-    ['UploadingToYoto', 'Transfer in progress', 'bg-amber-100'],
-    ['Failed', 'Last transfer failed', 'bg-red-100'],
+    ['Completed', 'On a Yoto card', 'success'],
+    ['Pending', 'Transfer queued', 'warning'],
+    ['UploadingToYoto', 'Transfer in progress', 'info'],
+    ['Failed', 'Last transfer failed', 'danger'],
+    ['Cancelled', 'Last transfer cancelled', 'neutral'],
   ])('labels a %s transfer "%s"', async (status, label, tone) => {
     const wrapper = await mountBook(
       bookDetail({
@@ -270,8 +374,46 @@ describe('BookDetailView', () => {
       } as never),
     )
 
-    const badge = wrapper.findAll('span').find((s) => s.text() === label)!
-    expect(badge.classes()).toContain(tone)
+    const badge = wrapper.get('[data-test="existing-transfer"]')
+    expect(badge.text()).toBe(label)
+    expect(badge.attributes('data-tone')).toBe(tone)
+  })
+
+  it('labels the live transfer badge in words, not the raw status name', async () => {
+    signalR.updates.set('t1', {
+      transferId: 't1',
+      status: 'DownloadingAudio',
+      progressPercent: 10,
+      currentStep: null,
+      errorMessage: null,
+    } satisfies Partial<TransferProgressUpdate>)
+    const wrapper = await mountBook(
+      bookDetail({
+        existingTransfer: { id: 't1', status: 'DownloadingAudio', yotoCardId: null },
+      } as never),
+    )
+
+    const badge = wrapper.get('[data-test="live-status"]')
+    expect(badge.text()).toBe('Transfer in progress')
+    expect(badge.attributes('data-tone')).toBe('info')
+    expect(wrapper.text()).not.toContain('DownloadingAudio')
+    expect(wrapper.get('[role="progressbar"] > div').classes()).toContain(
+      'motion-reduce:transition-none',
+    )
+  })
+
+  it('uses no red-100, blue-100 or green-100 badge, and no red-600 or red-700 text', async () => {
+    vi.mocked(transferApi.transferBook).mockRejectedValue(tooBig())
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+    await wrapper.find('button.btn-primary').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="min-age"]').setValue('12')
+
+    expect(wrapper.find('[data-test="transfer-refusal"]').classes()).toEqual(
+      expect.arrayContaining(['text-yoto-red', 'bg-yoto-red/5']),
+    )
+    expect(wrapper.find('[data-test="age-error"]').exists()).toBe(true)
+    expect(wrapper.html()).not.toMatch(/bg-(red|blue|green)-100|text-red-[67]\d\d|bg-red-50/)
   })
 
   it('announces live transfer progress', async () => {

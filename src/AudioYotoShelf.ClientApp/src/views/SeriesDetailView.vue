@@ -97,12 +97,12 @@ async function transferSeries() {
     <RouterLink
       :to="{ name: 'library' }"
       data-test="back-to-library"
-      class="inline-flex items-center gap-1 mb-4 text-sm font-medium text-yoto-blue hover:underline"
+      class="inline-flex items-center gap-1 min-h-11 mb-2 text-sm font-medium text-yoto-blue hover:underline"
     >
       <span aria-hidden="true">&larr;</span> Back to Library
     </RouterLink>
 
-    <LoadingState v-if="isLoading" label="Loading series..." />
+    <LoadingState v-if="isLoading" label="Loading series…" />
 
     <div v-else-if="isNotFound" data-test="series-not-found" class="text-center py-12">
       <h1 class="text-lg font-medium text-gray-700">Series not found</h1>
@@ -122,6 +122,13 @@ async function transferSeries() {
         <p class="text-gray-500 mt-1">
           {{ bookCountLabel }} · {{ formatDuration(seriesDetail.totalDuration) }}
         </p>
+        <p
+          v-if="seriesDetail.description"
+          data-test="series-description"
+          class="text-gray-600 text-sm mt-3"
+        >
+          {{ seriesDetail.description }}
+        </p>
       </div>
 
       <CardPlanPanel
@@ -132,12 +139,13 @@ async function transferSeries() {
       >
         <template #secondary-actions>
           <button
+            type="button"
             @click="transferSeries"
             :disabled="isTransferring || !connectionStore.isYotoConnected"
             class="btn-secondary min-h-11"
             title="Send each book to a card of its own"
           >
-            {{ isTransferring ? 'Queueing...' : 'One card per book' }}
+            {{ isTransferring ? 'Queueing…' : 'One card per book' }}
           </button>
         </template>
       </CardPlanPanel>
@@ -147,13 +155,9 @@ async function transferSeries() {
         data-test="transfer-message"
         :role="isTransferError ? 'alert' : 'status'"
         class="text-sm"
-        :class="isTransferError ? 'text-red-700' : 'text-green-700'"
+        :class="isTransferError ? 'text-yoto-red' : 'text-green-700'"
       >
         {{ transferMessage }}
-      </p>
-
-      <p v-if="seriesDetail.description" class="text-gray-600 text-sm">
-        {{ seriesDetail.description }}
       </p>
 
       <!-- Books in series -->
