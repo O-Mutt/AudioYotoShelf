@@ -1,4 +1,4 @@
-import axios from 'axios'
+import axios, { type AxiosRequestConfig } from 'axios'
 import type {
   AbsConnectOptions,
   AbsConnectRequest,
@@ -20,6 +20,15 @@ import type {
   SeriesCardStatus,
   TransferResponse,
 } from '@/types'
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** The caller shows its own error for a failed request, so the global handler does not toast a 5xx. */
+    silentErrors?: boolean
+  }
+}
+
+export type RequestOptions = Pick<AxiosRequestConfig, 'silentErrors'>
 
 const api = axios.create({
   baseURL: '/api',
@@ -69,8 +78,8 @@ export const authApi = {
 // --- Libraries ---
 
 export const libraryApi = {
-  getLibraries() {
-    return api.get<AbsLibrary[]>('/libraries')
+  getLibraries(options?: RequestOptions) {
+    return api.get<AbsLibrary[]>('/libraries', options)
   },
 
   getLibraryItems(
@@ -81,8 +90,10 @@ export const libraryApi = {
     search?: string,
     sort?: string,
     sortDesc = false,
+    options?: RequestOptions,
   ) {
     return api.get<AbsLibraryItemsResponse>(`/libraries/library/${libraryId}/items`, {
+      ...options,
       params: {
         page,
         limit,
@@ -94,18 +105,20 @@ export const libraryApi = {
     })
   },
 
-  getBookDetail(itemId: string) {
-    return api.get<BookDetailResponse>(`/libraries/items/${itemId}`)
+  getBookDetail(itemId: string, options?: RequestOptions) {
+    return api.get<BookDetailResponse>(`/libraries/items/${itemId}`, options)
   },
 
-  getSeries(libraryId: string, page = 0, limit = 20) {
+  getSeries(libraryId: string, page = 0, limit = 20, options?: RequestOptions) {
     return api.get<AbsSeriesResponse>(`/libraries/library/${libraryId}/series`, {
+      ...options,
       params: { page, limit },
     })
   },
 
-  getSeriesDetail(seriesId: string, libraryId?: string) {
+  getSeriesDetail(seriesId: string, libraryId?: string, options?: RequestOptions) {
     return api.get<AbsSeriesItem>(`/libraries/series/${seriesId}`, {
+      ...options,
       params: { libraryId: libraryId || undefined },
     })
   },

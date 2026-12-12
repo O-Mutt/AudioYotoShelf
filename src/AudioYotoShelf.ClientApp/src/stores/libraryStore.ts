@@ -33,6 +33,8 @@ export const useLibraryStore = defineStore('library', () => {
   // Each load catches its own failure and keeps the reason here instead of throwing, so a view
   // shows it inline with a "Try again" and keeps its header and filters usable.
   const error = ref<string | null>(null)
+  // The views show `error` inline, so a 5xx from these loads should not also toast.
+  const SHOWS_OWN_ERROR = { silentErrors: true } as const
 
   // Persist the books/series toggle so it survives a refresh.
   const VIEW_MODE_KEY = 'ays:library:viewMode'
@@ -69,10 +71,14 @@ export const useLibraryStore = defineStore('library', () => {
     }, 300)
   }
 
-  // Watch search query changes → debounced reload
-  watch(searchQuery, () => {
-    debouncedSearch()
-  })
+  function cancelSearchReload() {
+    if (searchTimeout) clearTimeout(searchTimeout)
+    searchTimeout = null
+  }
+
+  // Watch search query changes → debounced reload. Sync, so selectLibrary can cancel the reload
+  // its own clear starts.
+  watch(searchQuery, debouncedSearch, { flush: 'sync' })
 
   // Watch sort/page-size changes → immediate reload
   watch([sortField, sortDesc, pageSize], () => {
@@ -92,7 +98,7 @@ export const useLibraryStore = defineStore('library', () => {
     isLoading.value = true
     error.value = null
     try {
-      const { data } = await libraryApi.getLibraries()
+      const { data } = await libraryApi.getLibraries(SHOWS_OWN_ERROR)
       libraries.value = data
 
       // Coming back from a detail page keeps the library the person picked.
@@ -122,6 +128,7 @@ export const useLibraryStore = defineStore('library', () => {
         searchQuery.value.trim() || undefined,
         sortField.value,
         sortDesc.value,
+        SHOWS_OWN_ERROR,
       )
       items.value = data.results
       totalItems.value = data.total
@@ -138,7 +145,12 @@ export const useLibraryStore = defineStore('library', () => {
     isLoading.value = true
     error.value = null
     try {
-      const { data } = await libraryApi.getSeries(selectedLibraryId.value, page, limit)
+      const { data } = await libraryApi.getSeries(
+        selectedLibraryId.value,
+        page,
+        limit,
+        SHOWS_OWN_ERROR,
+      )
       series.value = data.results
       totalSeries.value = data.total
       seriesPage.value = page
@@ -154,7 +166,7 @@ export const useLibraryStore = defineStore('library', () => {
     isLoading.value = true
     error.value = null
     try {
-      const { data } = await libraryApi.getBookDetail(itemId)
+      const { data } = await libraryApi.getBookDetail(itemId, SHOWS_OWN_ERROR)
       currentBookDetail.value = data
     } catch (err: unknown) {
       // Drop the previous book so its details are not shown under this book's address.
@@ -177,6 +189,9 @@ export const useLibraryStore = defineStore('library', () => {
     currentPage.value = 0
     seriesPage.value = 0
     searchQuery.value = ''
+    // The selectedLibraryId watcher in LibraryView loads the new library; a search reload as well
+    // would send a second request.
+    cancelSearchReload()
   }
 
   function clearSearch() {
