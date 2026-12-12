@@ -46,7 +46,7 @@ vi.mock('@/composables/useSignalR', async () => {
 })
 
 vi.mock('@/services/api', () => ({
-  transferApi: { getTransfers: vi.fn(), clearCompleted: vi.fn() },
+  transferApi: { getTransfers: vi.fn(), clearCompleted: vi.fn(), retryTransfer: vi.fn() },
   cardSetApi: { sends: vi.fn() },
   authApi: { getConnectionStatus: vi.fn(), logout: vi.fn() },
 }))
@@ -85,12 +85,22 @@ function transfer(status: TransferStatus, uploadedTracks = 1, trackCount = 3): T
   } as TransferResponse
 }
 
+// Renders its slot and its target, so a test can read both.
+const RouterLinkStub = {
+  props: ['to'],
+  template: '<a :data-to="JSON.stringify(to)"><slot /></a>',
+}
+
+function mountView() {
+  return mount(TransfersView, { global: { stubs: { 'router-link': RouterLinkStub } } })
+}
+
 async function mountWith(t: TransferResponse | null, sets: CardSetSend[] = [], olderCount = 0) {
   vi.mocked(transferApi.getTransfers).mockResolvedValue({
     data: { results: t ? [t] : [], total: t ? 1 : 0 },
   } as never)
   vi.mocked(cardSetApi.sends).mockResolvedValue({ data: { sets, olderCount } } as never)
-  const wrapper = mount(TransfersView, { global: { stubs: { 'router-link': true } } })
+  const wrapper = mountView()
   await flushPromises()
   return wrapper
 }
@@ -399,5 +409,325 @@ describe('TransfersView card sets', () => {
     const wrapper = await mountWith(null, [cardSet('Complete')])
 
     expect(wrapper.find('[data-test="older-card-sets"]').exists()).toBe(false)
+  })
+})
+
+const TITLE = "Harry Potter and the Philosopher's Stone"
+
+function announcement(wrapper: Awaited<ReturnType<typeof mountWith>>): string {
+  return wrapper.find('[data-test="live-announcement"]').text()
+}
+
+describe('TransfersView actions', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+  })
+
+  it('names the book on Retry and Delete, and makes each 44px tall', async () => {
+    const wrapper = await mountWith(transfer('Failed'))
+
+    const retry = wrapper.find('[data-test="retry-transfer"]')
+    const remove = wrapper.find('[data-test="delete-transfer"]')
+    expect(retry.attributes('aria-label')).toBe(`Retry ${TITLE}`)
+    expect(remove.attributes('aria-label')).toBe(`Delete ${TITLE}`)
+    expect(retry.classes()).toContain('min-h-11')
+    expect(remove.classes()).toContain('min-h-11')
+    expect(retry.classes()).toContain('hover:text-yoto-blue-dark')
+    expect(remove.classes()).toContain('text-gray-600')
+  })
+
+  it('names the book on Cancel for a running transfer', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    const cancel = wrapper.find('[data-test="cancel-transfer"]')
+    expect(cancel.attributes('aria-label')).toBe(`Cancel ${TITLE}`)
+    expect(cancel.classes()).toContain('min-h-11')
+  })
+
+  it('names the book on Clear, in a green dark enough to read', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+
+    const clear = wrapper.find('[data-test="clear-transfer"]')
+    expect(clear.attributes('aria-label')).toBe(`Clear ${TITLE}`)
+    expect(clear.classes()).toContain('min-h-11')
+    expect(clear.classes()).toContain('text-green-700')
+    expect(wrapper.find('[data-test="clear-completed"]').classes()).toContain('text-green-700')
+  })
+})
+
+describe('TransfersView progress and announcements', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+    ;(signalR.progressUpdates as unknown as { value: Map<string, unknown> }).value = new Map()
+    ;(signalR.cardSetUpdate as unknown as { value: unknown }).value = null
+  })
+
+  it('exposes the progress value and the book to assistive technology', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    const bar = wrapper.find('[data-test="transfer-progress"]')
+    expect(bar.attributes('role')).toBe('progressbar')
+    expect(bar.attributes('aria-valuenow')).toBe('21')
+    expect(bar.attributes('aria-valuemin')).toBe('0')
+    expect(bar.attributes('aria-valuemax')).toBe('100')
+    expect(bar.attributes('aria-label')).toBe(`Sending ${TITLE} to Yoto`)
+
+    pushLiveUpdate({ progressPercent: 64 })
+    await flushPromises()
+    expect(bar.attributes('aria-valuenow')).toBe('64')
+  })
+
+  it('has one polite live region for the page', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    const regions = wrapper.findAll('[aria-live]')
+    expect(regions).toHaveLength(1)
+    expect(regions[0].attributes('aria-live')).toBe('polite')
+    expect(regions[0].classes()).toContain('sr-only')
+  })
+
+  it('does not announce a percent change', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    pushLiveUpdate({ progressPercent: 30, currentStep: 'Uploading track 1/3…' })
+    await flushPromises()
+    pushLiveUpdate({ progressPercent: 60, currentStep: 'Uploading track 2/3…' })
+    await flushPromises()
+
+    expect(announcement(wrapper)).toBe('')
+  })
+
+  it('announces a transfer that completes', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    pushLiveUpdate({ status: 'Completed', progressPercent: 100 })
+    await flushPromises()
+
+    expect(announcement(wrapper)).toBe(`${TITLE} is on Yoto`)
+  })
+
+  it('announces a transfer that fails', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    pushLiveUpdate({ status: 'Failed', errorMessage: 'Yoto said no' })
+    await flushPromises()
+
+    expect(announcement(wrapper)).toBe(`${TITLE} failed`)
+  })
+
+  it('announces a card that fails in a set', async () => {
+    const wrapper = await mountWith(null, [cardSet('Sending')])
+
+    ;(signalR.cardSetUpdate as unknown as { value: CardSetProgressUpdate }).value = {
+      cardSetId: SET_ID,
+      playlistId: 'card-1',
+      cardIndex: 0,
+      status: 'Failed',
+      errorMessage: 'Yoto said no',
+    }
+    await flushPromises()
+
+    expect(announcement(wrapper)).toBe('PAW Patrol · Books 1–5 failed')
+  })
+
+  it('announces a set once its last card is on Yoto, not each card before', async () => {
+    const wrapper = await mountWith(null, [cardSet('Sending')])
+    const push = (playlistId: string) => {
+      ;(signalR.cardSetUpdate as unknown as { value: CardSetProgressUpdate }).value = {
+        cardSetId: SET_ID,
+        playlistId,
+        cardIndex: 0,
+        status: 'Transferred',
+        errorMessage: null,
+      }
+    }
+
+    push('card-1')
+    await flushPromises()
+    expect(announcement(wrapper)).toBe('')
+
+    push('card-2')
+    await flushPromises()
+    expect(announcement(wrapper)).toBe('PAW Patrol is on Yoto')
+  })
+
+  it('stops the activity dots pulsing with reduced motion, and hides them from screen readers', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'), [cardSet('Sending')])
+
+    const dots = wrapper.findAll('[data-test="activity-dot"]')
+    expect(dots).toHaveLength(2)
+    for (const dot of dots) {
+      expect(dot.classes()).toContain('motion-reduce:animate-none')
+      expect(dot.attributes('aria-hidden')).toBe('true')
+    }
+  })
+})
+
+describe('TransfersView filter, loading, empty and error states', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+  })
+
+  it('labels the status filter and lists every status a transfer can show', async () => {
+    const wrapper = await mountWith(null)
+
+    const select = wrapper.find('select')
+    const label = wrapper.find(`label[for="${select.attributes('id')}"]`)
+    expect(label.text()).toBe('Status')
+    const options = select.findAll('option').map((o) => o.text())
+    expect(options).toEqual([
+      'All Statuses',
+      'Pending',
+      'Downloading',
+      'Uploading & transcoding',
+      'Transcoding',
+      'Generating icons',
+      'Creating card',
+      'Completed',
+      'Failed',
+      'Cancelled',
+    ])
+  })
+
+  it('shows a spinner, and no card sets, until the first load ends', async () => {
+    let finish: (v: unknown) => void = () => {}
+    vi.mocked(transferApi.getTransfers).mockReturnValue(
+      new Promise((resolve) => (finish = resolve)) as never,
+    )
+    vi.mocked(cardSetApi.sends).mockResolvedValue({
+      data: { sets: [cardSet('Sending')], olderCount: 0 },
+    } as never)
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('[role="status"]').text()).toContain('Loading transfers...')
+    expect(wrapper.find('[data-test="card-sets"]').exists()).toBe(false)
+
+    finish({ data: { results: [], total: 0 } })
+    await flushPromises()
+
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="card-sets"]').exists()).toBe(true)
+  })
+
+  it('shows an inline error with Try again when the load fails, and reloads from it', async () => {
+    vi.mocked(transferApi.getTransfers).mockRejectedValueOnce(new Error('Network Error'))
+    vi.mocked(cardSetApi.sends).mockResolvedValue({ data: { sets: [], olderCount: 0 } } as never)
+    const wrapper = mountView()
+    await flushPromises()
+
+    const error = wrapper.find('[data-test="load-error"]')
+    expect(error.attributes('role')).toBe('alert')
+    expect(error.text()).toContain('Could not load transfers: Network Error')
+    expect(wrapper.text()).not.toContain('No transfers yet')
+
+    vi.mocked(transferApi.getTransfers).mockResolvedValue({
+      data: { results: [transfer('Completed')], total: 1 },
+    } as never)
+    await wrapper.find('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(TITLE)
+  })
+
+  it('keeps the list when a background refresh fails', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+    vi.mocked(transferApi.getTransfers).mockRejectedValueOnce(new Error('Network Error'))
+
+    ;(signalR.listChangedAt as unknown as { value: number }).value = Date.now()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(TITLE)
+  })
+
+  it('links the empty page to the Library', async () => {
+    const wrapper = await mountWith(null)
+
+    const empty = wrapper.find('[data-test="transfers-empty"]')
+    expect(empty.text()).toContain('No transfers yet')
+    const link = empty.find('[data-test="browse-library"]')
+    expect(link.text()).toBe('Browse your library')
+    expect(JSON.parse(link.attributes('data-to')!)).toEqual({ name: 'library' })
+    expect(empty.find('[data-test="reset-filter"]').exists()).toBe(false)
+  })
+
+  it('says a filter matched nothing, and resets it to all statuses', async () => {
+    const wrapper = await mountWith(null)
+
+    await wrapper.find('select').setValue('Failed')
+    await flushPromises()
+
+    const empty = wrapper.find('[data-test="transfers-empty"]')
+    expect(empty.text()).toContain('No transfers are failed.')
+    expect(empty.text()).not.toContain('No transfers yet')
+
+    await empty.find('[data-test="reset-filter"]').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('')
+    expect(transferApi.getTransfers).toHaveBeenLastCalledWith(0, 20, undefined)
+    expect(wrapper.text()).toContain('No transfers yet')
+  })
+})
+
+describe('TransfersView details', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+  })
+
+  it('colours a transcoding badge amber, as the rest of the app does', async () => {
+    const wrapper = await mountWith(transfer('AwaitingTranscode'))
+
+    expect(wrapper.find('[data-test="transfer-status"]').classes()).toEqual(
+      expect.arrayContaining(['bg-amber-100', 'text-amber-700']),
+    )
+  })
+
+  it('shows the whole Yoto card ID', async () => {
+    const wrapper = await mountWith({ ...transfer('Completed'), yotoCardId: 'hLH5Vabcdef123' })
+
+    const id = wrapper.find('[data-test="transfer-card-id"]')
+    expect(id.text()).toBe('Yoto card hLH5Vabcdef123')
+    expect(id.find('.sr-only').text()).toBe('Yoto card')
+  })
+
+  it('shows the series name as text, not in link blue', async () => {
+    const wrapper = await mountWith({
+      ...transfer('Completed'),
+      seriesName: 'Harry Potter',
+      seriesSequence: 1,
+    })
+
+    const series = wrapper.find('[data-test="transfer-series"]')
+    expect(series.text()).toBe('Harry Potter #1')
+    expect(series.classes()).not.toContain('text-yoto-blue')
+  })
+
+  it('links to the book by route name, with the arrow hidden from screen readers', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+
+    const link = wrapper.findAll('a').find((a) => a.text().startsWith('View in library'))!
+    expect(JSON.parse(link.attributes('data-to')!)).toEqual({
+      name: 'book-detail',
+      params: { itemId: 'item-1' },
+    })
+    expect(link.find('[aria-hidden="true"]').text()).toBe('→')
+  })
+
+  it('uses no text lighter than gray-500', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'), [cardSet('Sending')])
+    await wrapper.find('[data-test="card-set"] button').trigger('click')
+
+    expect(wrapper.html()).not.toMatch(/text-gray-[34]00/)
   })
 })

@@ -1,12 +1,21 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useSignalR } from '@/composables/useSignalR'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import TransferTracks from '@/components/transfers/TransferTracks.vue'
+import LoadingState from '@/components/common/LoadingState.vue'
+import LoadError from '@/components/common/LoadError.vue'
 import { cardSetApi, transferApi } from '@/services/api'
 import { cardSetQueryFor, timeAgo } from '@/utils/cardSetSends'
+import { errorMessage } from '@/utils/errors'
+import {
+  isActiveTransfer as isActive,
+  TRANSFER_STATUS_OPTIONS,
+  transferStatusClasses as statusColor,
+  transferStatusLabel as statusLabel,
+} from '@/utils/transferStatus'
 import type {
   CardSetSend,
   CardSetStatus,
@@ -33,7 +42,12 @@ const transfers = ref<TransferResponse[]>([])
 const totalTransfers = ref(0)
 const currentPage = ref(0)
 const isLoading = ref(true)
+// The card sets wait for the first load too, so they do not show above a spinner.
+const hasLoaded = ref(false)
+const loadError = ref<string | null>(null)
 const filterStatus = ref<TransferStatus | ''>('')
+// Read by the page's one polite live region. Only ends are announced, never a percent.
+const announcement = ref('')
 
 // Series card sets send as playlists, not CardTransfers, so they are read and shown separately.
 const cardSets = ref<CardSetSend[]>([])
@@ -54,6 +68,7 @@ onMounted(async () => {
   // Connect up front so we receive list-changed broadcasts even with no active transfers.
   await connect()
   await Promise.all([loadTransfers(), loadCardSets()])
+  hasLoaded.value = true
   nowTimer = setInterval(() => {
     now.value = Date.now()
   }, 10_000)
@@ -61,7 +76,8 @@ onMounted(async () => {
 
 // A transfer or a card set send was queued or ended (possibly from another page) — refresh both.
 watch(listChangedAt, () => {
-  void loadTransfers(currentPage.value)
+  // A refresh nobody asked for keeps the list on screen instead of flashing the spinner.
+  void loadTransfers(currentPage.value, { quiet: true })
   void loadCardSets()
 })
 
@@ -75,9 +91,13 @@ watch(cardSetUpdate, (update) => {
   const set = cardSets.value.find((s) => s.id === update.cardSetId)
   const card = set?.cards.find((c) => c.playlistId === update.playlistId)
   if (!set || !card) return
+  const wasDone = set.cards.every((c) => c.status === 'Transferred')
+  const cardWasFailed = card.status === 'Failed'
   card.status = update.status
   card.errorMessage = update.errorMessage
   set.sentCount = set.cards.filter((c) => c.status === 'Transferred').length
+  if (update.status === 'Failed' && !cardWasFailed) void announce(`${card.title} failed`)
+  else if (!wasDone && set.sentCount === set.cards.length) void announce(`${set.name} is on Yoto`)
   set.lastActivityAt = new Date().toISOString()
   now.value = Date.now()
 })
@@ -87,12 +107,32 @@ function onFilterChange() {
   void loadCardSets()
 }
 
+function resetFilter() {
+  filterStatus.value = ''
+  onFilterChange()
+}
+
+const filterLabel = computed(() =>
+  filterStatus.value ? statusLabel(filterStatus.value).toLowerCase() : '',
+)
+
+async function announce(message: string) {
+  // Clearing first makes a screen reader read a message again even when the text repeats.
+  announcement.value = ''
+  await nextTick()
+  announcement.value = message
+}
+
 watch(
   progressUpdates,
   (updates) => {
     for (const [id, update] of updates) {
       const transfer = transfers.value.find((t) => t.id === id)
       if (transfer) {
+        if (update.status !== transfer.status) {
+          if (update.status === 'Completed') void announce(`${transfer.bookTitle} is on Yoto`)
+          else if (update.status === 'Failed') void announce(`${transfer.bookTitle} failed`)
+        }
         transfer.status = update.status
         transfer.progressPercent = update.progressPercent
         transfer.errorMessage = update.errorMessage
@@ -105,9 +145,12 @@ watch(
   { deep: true },
 )
 
-async function loadTransfers(page = 0) {
+async function loadTransfers(page = 0, { quiet = false } = {}) {
   if (!connectionStore.userConnectionId) return
-  isLoading.value = true
+  if (!quiet) {
+    isLoading.value = true
+    loadError.value = null
+  }
   try {
     const { data } = await transferApi.getTransfers(page, 20, filterStatus.value || undefined)
     transfers.value = data.results
@@ -118,9 +161,17 @@ async function loadTransfers(page = 0) {
     for (const t of transfers.value.filter((t) => isActive(t.status))) {
       await joinTransfer(t.id)
     }
+  } catch (err: unknown) {
+    // A quiet refresh that fails keeps the list it has; the next list change tries again.
+    if (!quiet) loadError.value = `Could not load transfers: ${errorMessage(err)}`
   } finally {
-    isLoading.value = false
+    if (!quiet) isLoading.value = false
   }
+}
+
+function reload() {
+  void loadTransfers(currentPage.value)
+  void loadCardSets()
 }
 
 async function loadCardSets() {
@@ -204,7 +255,7 @@ function cardStatusLabel(status: PlaylistStatus): string {
 
 function cardStatusColor(status: PlaylistStatus): string {
   const map: Record<PlaylistStatus, string> = {
-    Draft: 'text-gray-400',
+    Draft: 'text-gray-500',
     Queued: 'text-gray-600',
     Transferring: 'text-blue-700',
     Transferred: 'text-green-700',
@@ -300,10 +351,6 @@ async function handleClear(transferId: string, title: string) {
   }
 }
 
-function isActive(status: TransferStatus): boolean {
-  return !['Completed', 'Failed', 'Cancelled'].includes(status)
-}
-
 function canRetry(status: TransferStatus): boolean {
   return status === 'Failed' || status === 'Cancelled'
 }
@@ -314,37 +361,6 @@ function canClear(status: TransferStatus): boolean {
 
 function canDelete(status: TransferStatus): boolean {
   return status === 'Failed' || status === 'Cancelled'
-}
-
-function statusColor(status: TransferStatus): string {
-  const map: Record<TransferStatus, string> = {
-    Pending: 'bg-gray-100 text-gray-600',
-    DownloadingAudio: 'bg-blue-100 text-blue-700',
-    UploadingToYoto: 'bg-blue-100 text-blue-700',
-    AwaitingTranscode: 'bg-yellow-100 text-yellow-700',
-    GeneratingIcons: 'bg-purple-100 text-purple-700',
-    CreatingCard: 'bg-indigo-100 text-indigo-700',
-    Completed: 'bg-green-100 text-green-700',
-    Failed: 'bg-red-100 text-red-700',
-    Cancelled: 'bg-gray-100 text-gray-500',
-  }
-  return map[status] ?? 'bg-gray-100 text-gray-600'
-}
-
-function statusLabel(status: TransferStatus): string {
-  const map: Record<TransferStatus, string> = {
-    Pending: 'Pending',
-    DownloadingAudio: 'Downloading',
-    // Sending each file takes seconds; the minutes are Yoto transcoding it, so say both.
-    UploadingToYoto: 'Uploading & transcoding',
-    AwaitingTranscode: 'Transcoding',
-    GeneratingIcons: 'Generating Icons',
-    CreatingCard: 'Creating Card',
-    Completed: 'Completed',
-    Failed: 'Failed',
-    Cancelled: 'Cancelled',
-  }
-  return map[status] ?? status
 }
 
 function timeSinceUpdate(transferId: string): string | null {
@@ -368,19 +384,24 @@ function formatDate(iso: string): string {
 
 <template>
   <div class="space-y-6">
+    <p class="sr-only" aria-live="polite" data-test="live-announcement">{{ announcement }}</p>
+
     <div class="flex items-center justify-between gap-3 flex-wrap">
       <h1 class="text-2xl font-bold text-gray-900">Transfers</h1>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 flex-wrap">
         <button
           v-if="hasCompleted"
+          type="button"
+          data-test="clear-completed"
           @click="handleClearAllCompleted"
-          class="text-sm text-green-600 hover:text-green-700 font-medium inline-flex items-center gap-1"
+          class="inline-flex min-h-11 items-center gap-1 rounded px-2 text-sm font-medium text-green-700 hover:text-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
             class="h-4 w-4"
             viewBox="0 0 20 20"
             fill="currentColor"
+            aria-hidden="true"
           >
             <path
               fill-rule="evenodd"
@@ -390,21 +411,32 @@ function formatDate(iso: string): string {
           </svg>
           Clear completed
         </button>
-        <select v-model="filterStatus" @change="onFilterChange" class="input-field w-auto">
-          <option value="">All Statuses</option>
-          <option value="Pending">Pending</option>
-          <option value="DownloadingAudio">Downloading</option>
-          <option value="UploadingToYoto">Uploading &amp; transcoding</option>
-          <option value="AwaitingTranscode">Transcoding</option>
-          <option value="Completed">Completed</option>
-          <option value="Failed">Failed</option>
-          <option value="Cancelled">Cancelled</option>
-        </select>
+        <div class="flex items-center gap-2">
+          <label for="transfer-status-filter" class="text-sm font-medium text-gray-700">
+            Status
+          </label>
+          <select
+            id="transfer-status-filter"
+            v-model="filterStatus"
+            data-test="status-filter"
+            @change="onFilterChange"
+            class="input-field w-auto"
+          >
+            <option value="">All Statuses</option>
+            <option
+              v-for="option in TRANSFER_STATUS_OPTIONS"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+        </div>
       </div>
     </div>
 
     <section
-      v-if="cardSets.length > 0 || olderSetCount > 0"
+      v-if="hasLoaded && !loadError && (cardSets.length > 0 || olderSetCount > 0)"
       data-test="card-sets"
       class="space-y-3"
     >
@@ -420,7 +452,9 @@ function formatDate(iso: string): string {
             <div class="flex items-center gap-2 flex-wrap">
               <span
                 v-if="set.status === 'Sending'"
-                class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse flex-shrink-0"
+                data-test="activity-dot"
+                aria-hidden="true"
+                class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
               />
               <h3 class="font-medium text-gray-900 truncate">{{ set.name }}</h3>
               <span
@@ -431,7 +465,7 @@ function formatDate(iso: string): string {
                 {{ setStatusLabel(set.status) }}
               </span>
             </div>
-            <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400 mt-2">
+            <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
               <span data-test="card-set-count">
                 {{ set.sentCount }} of {{ set.cardCount }}
                 {{ set.cardCount === 1 ? 'card' : 'cards' }} sent
@@ -449,7 +483,7 @@ function formatDate(iso: string): string {
             }"
             class="text-xs text-yoto-blue hover:underline flex-shrink-0"
           >
-            View series →
+            View series <span aria-hidden="true">→</span>
           </router-link>
         </div>
 
@@ -463,7 +497,7 @@ function formatDate(iso: string): string {
             <div class="flex items-center justify-between gap-3 text-sm">
               <span class="text-gray-900 truncate">{{ card.title }}</span>
               <span class="flex items-center gap-3 flex-shrink-0 text-xs">
-                <span v-if="card.yotoCardId" class="text-gray-400 font-mono">
+                <span v-if="card.yotoCardId" class="text-gray-500 font-mono">
                   {{ card.yotoCardId }}
                 </span>
                 <span
@@ -481,7 +515,7 @@ function formatDate(iso: string): string {
             <p
               v-if="card.status === 'Failed' && card.errorMessage"
               data-test="card-error"
-              class="mt-1 text-sm text-red-600 bg-red-50 rounded p-2"
+              class="mt-1 text-sm text-red-700 bg-red-50 rounded p-2"
             >
               {{ card.errorMessage }}
             </p>
@@ -503,19 +537,40 @@ function formatDate(iso: string): string {
       </button>
     </section>
 
-    <div v-if="isLoading" class="text-center py-12 text-gray-400">Loading transfers...</div>
+    <LoadingState v-if="isLoading" label="Loading transfers..." />
+
+    <LoadError v-else-if="loadError" :message="loadError" @retry="reload" />
 
     <div
       v-else-if="transfers.length === 0 && cardSets.length === 0 && olderSetCount === 0"
+      data-test="transfers-empty"
       class="text-center py-12"
     >
-      <p class="text-gray-400">
-        No transfers yet. Browse your library to start transferring books to Yoto cards.
+      <template v-if="filterStatus">
+        <p class="text-gray-600">No transfers are {{ filterLabel }}.</p>
+        <button
+          type="button"
+          data-test="reset-filter"
+          class="mt-4 btn-secondary text-sm"
+          @click="resetFilter"
+        >
+          Show all statuses
+        </button>
+      </template>
+      <p v-else class="text-gray-600">
+        No transfers yet.
+        <router-link
+          :to="{ name: 'library' }"
+          data-test="browse-library"
+          class="font-medium text-yoto-blue hover:underline"
+          >Browse your library</router-link
+        >
+        to start transferring books to Yoto cards.
       </p>
     </div>
 
     <div v-else class="space-y-3">
-      <div v-for="transfer in transfers" :key="transfer.id" class="card p-4">
+      <div v-for="transfer in transfers" :key="transfer.id" data-test="transfer" class="card p-4">
         <div class="flex items-start justify-between gap-4">
           <div class="flex-1 min-w-0">
             <!-- Title row -->
@@ -523,10 +578,13 @@ function formatDate(iso: string): string {
               <!-- Pulsing dot for active transfers -->
               <span
                 v-if="isActive(transfer.status)"
-                class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse flex-shrink-0"
+                data-test="activity-dot"
+                aria-hidden="true"
+                class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
               />
               <h3 class="font-medium text-gray-900 truncate">{{ transfer.bookTitle }}</h3>
               <span
+                data-test="transfer-status"
                 class="px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"
                 :class="statusColor(transfer.status)"
               >
@@ -540,9 +598,10 @@ function formatDate(iso: string): string {
             </p>
 
             <!-- Meta row -->
-            <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400 mt-2">
+            <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
               <span>{{ formatDate(transfer.createdAt) }}</span>
-              <span v-if="transfer.seriesName" class="text-yoto-blue">
+              <!-- Plain text: a transfer records the series name but not its id, so it cannot link. -->
+              <span v-if="transfer.seriesName" data-test="transfer-series">
                 {{ transfer.seriesName
                 }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
               </span>
@@ -552,28 +611,40 @@ function formatDate(iso: string): string {
               <span>{{ transfer.tracks.length }} tracks</span>
               <!-- Link back to source book -->
               <router-link
-                :to="`/book/${transfer.absLibraryItemId}`"
+                :to="{ name: 'book-detail', params: { itemId: transfer.absLibraryItemId } }"
                 class="text-yoto-blue hover:underline"
                 @click.stop
               >
-                View in library →
+                View in library <span aria-hidden="true">→</span>
               </router-link>
             </div>
           </div>
 
-          <!-- Yoto card ID -->
+          <!-- Yoto card ID, whole, as a card set shows it -->
           <div class="text-right flex-shrink-0">
-            <span v-if="transfer.yotoCardId" class="text-xs text-gray-400 font-mono">
-              {{ transfer.yotoCardId.slice(0, 8) }}...
+            <span
+              v-if="transfer.yotoCardId"
+              data-test="transfer-card-id"
+              class="text-xs text-gray-500 font-mono break-all"
+            >
+              <span class="sr-only">Yoto card </span>{{ transfer.yotoCardId }}
             </span>
           </div>
         </div>
 
         <!-- Progress bar for active transfers -->
         <div v-if="isActive(transfer.status)" class="mt-3">
-          <div class="w-full bg-gray-100 rounded-full h-2">
+          <div
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="transfer.progressPercent"
+            :aria-label="`Sending ${transfer.bookTitle} to Yoto`"
+            data-test="transfer-progress"
+            class="w-full bg-gray-100 rounded-full h-2"
+          >
             <div
-              class="bg-yoto-blue h-2 rounded-full transition-all duration-300"
+              class="bg-yoto-blue h-2 rounded-full transition-all duration-300 motion-reduce:transition-none"
               :style="{ width: `${transfer.progressPercent}%` }"
             />
           </div>
@@ -585,8 +656,8 @@ function formatDate(iso: string): string {
             {{ liveStep[transfer.id] }}
           </p>
           <div class="flex items-center justify-between mt-1">
-            <p class="text-xs text-gray-400">{{ transfer.progressPercent }}%</p>
-            <p v-if="timeSinceUpdate(transfer.id)" class="text-xs text-gray-400">
+            <p class="text-xs text-gray-500">{{ transfer.progressPercent }}%</p>
+            <p v-if="timeSinceUpdate(transfer.id)" class="text-xs text-gray-500">
               Updated {{ timeSinceUpdate(transfer.id) }}
             </p>
           </div>
@@ -601,36 +672,46 @@ function formatDate(iso: string): string {
         />
 
         <!-- Error message -->
-        <p v-if="transfer.errorMessage" class="mt-2 text-sm text-red-600 bg-red-50 rounded p-2">
+        <p v-if="transfer.errorMessage" class="mt-2 text-sm text-red-700 bg-red-50 rounded p-2">
           {{ transfer.errorMessage }}
         </p>
 
-        <!-- Action buttons -->
-        <div class="mt-3 flex gap-3">
+        <!-- Action buttons: 44px tall, and each names its book for a screen reader. -->
+        <div class="mt-1 -ml-2 flex flex-wrap gap-1">
           <button
             v-if="canRetry(transfer.status)"
+            type="button"
+            data-test="retry-transfer"
+            :aria-label="`Retry ${transfer.bookTitle}`"
             @click="handleRetry(transfer.id, transfer.bookTitle)"
-            class="text-sm text-yoto-blue hover:text-blue-700 font-medium"
+            class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           >
             Retry
           </button>
           <button
             v-if="isActive(transfer.status)"
+            type="button"
+            data-test="cancel-transfer"
+            :aria-label="`Cancel ${transfer.bookTitle}`"
             @click="handleCancel(transfer.id, transfer.bookTitle)"
-            class="text-sm text-red-600 hover:text-red-700 font-medium"
+            class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-red-700 hover:text-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           >
             Cancel
           </button>
           <button
             v-if="canClear(transfer.status)"
+            type="button"
+            data-test="clear-transfer"
+            :aria-label="`Clear ${transfer.bookTitle}`"
             @click="handleClear(transfer.id, transfer.bookTitle)"
-            class="text-sm text-green-600 hover:text-green-700 font-medium inline-flex items-center gap-1"
+            class="inline-flex min-h-11 items-center gap-1 rounded px-2 text-sm font-medium text-green-700 hover:text-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
               class="h-4 w-4"
               viewBox="0 0 20 20"
               fill="currentColor"
+              aria-hidden="true"
             >
               <path
                 fill-rule="evenodd"
@@ -642,8 +723,11 @@ function formatDate(iso: string): string {
           </button>
           <button
             v-if="canDelete(transfer.status)"
+            type="button"
+            data-test="delete-transfer"
+            :aria-label="`Delete ${transfer.bookTitle}`"
             @click="handleDelete(transfer.id, transfer.bookTitle)"
-            class="text-sm text-gray-400 hover:text-gray-600 font-medium"
+            class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-600 hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           >
             Delete
           </button>
@@ -652,7 +736,10 @@ function formatDate(iso: string): string {
     </div>
 
     <!-- Pagination -->
-    <div v-if="totalTransfers > 20" class="flex justify-center space-x-2 pt-4">
+    <div
+      v-if="!isLoading && !loadError && totalTransfers > 20"
+      class="flex justify-center space-x-2 pt-4"
+    >
       <button
         @click="loadTransfers(currentPage - 1)"
         :disabled="currentPage === 0"
