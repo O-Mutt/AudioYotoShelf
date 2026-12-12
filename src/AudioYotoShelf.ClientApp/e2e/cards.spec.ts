@@ -1,0 +1,264 @@
+import { expect, test, type Page, type Route } from '@playwright/test'
+import { mockBackend } from './helpers'
+
+const json = (route: Route, status: number, body: unknown) =>
+  route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+
+/** The signed-in status from mockBackend, with Yoto connected or not. */
+async function mockYoto(page: Page, connected: boolean) {
+  await page.route(
+    (url) => url.pathname === '/api/auth/status',
+    (route) =>
+      json(route, 200, {
+        id: 'conn-1',
+        username: 'alice',
+        absConnected: true,
+        audiobookshelfUrl: 'http://abs.local',
+        yotoConnected: connected,
+        yotoTokenExpiresAt: null,
+        defaultLibraryId: 'lib-1',
+        defaultMinAge: 5,
+        defaultMaxAge: 10,
+        isAdmin: false,
+      }),
+  )
+}
+
+const CARDS = [
+  {
+    cardId: 'card-aaaa1111',
+    title: 'Bluey and the Very Long Title That Has To Truncate On A Phone',
+    metadata: {
+      author: 'Joe Brumm and Several Other Authors',
+      category: 'stories',
+      description: null,
+      genre: null,
+      languages: null,
+      minAge: 3,
+      maxAge: 8,
+      readBy: null,
+      cover: null,
+    },
+    chapterCount: 12,
+    trackCount: 24,
+    fromAudioYotoShelf: true,
+    sourceBookTitle: null,
+    sourceBookAuthor: null,
+  },
+  {
+    cardId: 'card-bbbb2222',
+    title: 'The Gruffalo',
+    metadata: null,
+    chapterCount: 1,
+    trackCount: 1,
+    fromAudioYotoShelf: false,
+    sourceBookTitle: null,
+    sourceBookAuthor: null,
+  },
+]
+
+function cardDetail(cardId: string) {
+  return {
+    cardId,
+    metadata: null,
+    content: {
+      playbackType: 'linear',
+      chapters: [
+        {
+          key: '01',
+          title: 'Chapter One',
+          display: null,
+          tracks: [
+            {
+              key: '01',
+              title: 'Chapter One',
+              trackUrl: 'yoto:#x',
+              format: 'aac',
+              duration: 754,
+              fileSize: 1,
+            },
+          ],
+        },
+      ],
+    },
+  }
+}
+
+async function mockCards(page: Page, opts: { fail?: boolean } = {}) {
+  await page.route(
+    (url) => url.pathname.startsWith('/api/cards'),
+    (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/cards')
+        return opts.fail
+          ? json(route, 500, { message: 'Server unavailable' })
+          : json(route, 200, CARDS)
+      return json(route, 200, cardDetail(path.split('/').pop()!))
+    },
+  )
+}
+
+function planCard(index: number, first: number, last: number, withinLimits: boolean) {
+  return {
+    index,
+    firstBookIndex: first,
+    lastBookIndex: last,
+    firstChapterIndex: null,
+    lastChapterIndex: null,
+    partNumber: null,
+    partCount: null,
+    title: `The Sample Series · Books ${first + 1}–${last + 1}`,
+    capacity: {
+      tracks: 2,
+      maxTracks: 100,
+      durationSeconds: 7200,
+      maxDurationSeconds: null,
+      bytes: withinLimits ? 460_500_000 : 600_000_000,
+      maxBytes: 524_288_000,
+      withinLimits,
+      exceedsTracks: false,
+      exceedsDuration: false,
+      exceedsBytes: !withinLimits,
+      firstOverflowItemId: null,
+      messages: [],
+    },
+    playlistId: null,
+    status: 'Draft',
+    locked: false,
+    yotoCardId: null,
+    errorMessage: null,
+  }
+}
+
+const PLAN_BOOKS = [1, 2, 3].map((n) => ({
+  absLibraryItemId: `b${n}`,
+  title: `Book ${n}`,
+  sequence: n,
+  durationSeconds: 3600,
+  estimatedBytes: 45_000_000,
+  split: false,
+  chapters: null,
+}))
+
+async function mockCardPlan(page: Page) {
+  await page.route(
+    (url) => url.pathname.startsWith('/api/cardsets'),
+    (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/cardsets/plan')
+        return json(route, 200, {
+          seriesName: 'The Sample Series',
+          books: PLAN_BOOKS,
+          excludedBooks: [],
+          cards: [planCard(0, 0, 1, true), planCard(1, 2, 2, false)],
+          withinLimits: false,
+          unsplittableBookIds: [],
+          messages: [],
+        })
+      if (path === '/api/cardsets') return json(route, 200, [])
+      return json(route, 200, {})
+    },
+  )
+}
+
+test.describe('My Yoto Cards', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockBackend(page, { signedIn: true })
+    await mockYoto(page, true)
+  })
+
+  test('a keyboard user opens and closes a card with Enter and Space', async ({ page }) => {
+    await mockCards(page)
+    await page.goto('/cards')
+
+    const toggle = page.getByRole('button', { name: /^The Gruffalo/ })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.focus()
+    expect(
+      await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle),
+    ).not.toBe('none')
+
+    await page.keyboard.press('Enter')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const panel = page.locator(`#${await toggle.getAttribute('aria-controls')}`)
+    await expect(panel).toContainText('Chapter One')
+    const remove = panel.getByRole('button', { name: 'Delete Card' })
+    expect((await remove.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+
+    await page.keyboard.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel).toHaveCount(0)
+  })
+
+  test('a failed load shows an error with Try again, not the empty state', async ({ page }) => {
+    await mockCards(page, { fail: true })
+    await page.goto('/cards')
+
+    await expect(page.locator('[data-test="load-error"]')).toContainText(
+      'Could not load your Yoto cards',
+    )
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await expect(page.getByText('No MYO cards yet')).toHaveCount(0)
+  })
+
+  test.describe('on a 375px phone', () => {
+    test.use({ viewport: { width: 375, height: 740 } })
+
+    test('the card list wraps and fits without scrolling sideways', async ({ page }) => {
+      await mockCards(page)
+      await page.goto('/cards')
+
+      await page.getByRole('button', { name: /^Bluey/ }).click()
+      await expect(page.getByText('Chapter One').first()).toBeVisible()
+      const fits = await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)
+      expect(fits).toBe(true)
+    })
+  })
+})
+
+test.describe('Card plan', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockBackend(page, { signedIn: true, withBooks: true })
+    await mockCardPlan(page)
+  })
+
+  test('a card over the limit says so, and Make explains the missing Yoto connection', async ({
+    page,
+  }) => {
+    await mockYoto(page, false)
+    await page.goto('/series/s1?libraryId=lib-1')
+
+    await expect(page.getByTestId('card-1-capacity')).toContainText('Over the card limit')
+    await expect(page.getByTestId('card-0-capacity')).not.toContainText('Over the card limit')
+    await expect(page.getByTestId('connect-yoto-hint')).toContainText(
+      'Connect Yoto on the Setup page to make cards.',
+    )
+    await expect(
+      page.getByRole('button', {
+        name: 'Move the break between card 1 and card 2 one book earlier',
+      }),
+    ).toBeVisible()
+  })
+
+  test.describe('on a 375px phone', () => {
+    test.use({ viewport: { width: 375, height: 740 } })
+
+    test('every button in the plan is at least 44px tall', async ({ page }) => {
+      await mockYoto(page, true)
+      await page.goto('/series/s1?libraryId=lib-1')
+
+      const plan = page.getByTestId('card-plan')
+      await expect(plan.getByTestId('card-1')).toBeVisible()
+      // "One card per book" comes from SeriesDetailView through the panel's slot, so it is not
+      // the panel's own button.
+      const heights = await plan
+        .getByRole('button')
+        .filter({ hasNotText: 'One card per book' })
+        .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height))
+      expect(heights.length).toBeGreaterThan(0)
+      for (const height of heights) expect(height).toBeGreaterThanOrEqual(44)
+      const fits = await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)
+      expect(fits).toBe(true)
+    })
+  })
+})

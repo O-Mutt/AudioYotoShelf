@@ -4,7 +4,9 @@ import { useConnectionStore } from '@/stores/connectionStore'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { cardsApi } from '@/services/api'
-import { statusCode } from '@/utils/errors'
+import { errorMessage, statusCode } from '@/utils/errors'
+import LoadingState from '@/components/common/LoadingState.vue'
+import LoadError from '@/components/common/LoadError.vue'
 import type { YotoCardSummary, YotoCardDetail } from '@/types'
 
 const connectionStore = useConnectionStore()
@@ -13,18 +15,27 @@ const { confirm } = useConfirm()
 
 const cards = ref<YotoCardSummary[]>([])
 const isLoading = ref(true)
+const loadError = ref<string | null>(null)
 const yotoSessionExpired = ref(false)
 const expandedCardId = ref<string | null>(null)
 const expandedDetail = ref<YotoCardDetail | null>(null)
 const isLoadingDetail = ref(false)
+const detailError = ref<string | null>(null)
+// Each details request takes a number; a response that is not the latest is dropped, so a slow
+// answer for one card never shows under another.
+let detailRequest = 0
 
 onMounted(async () => {
   await loadCards()
 })
 
 async function loadCards() {
-  if (!connectionStore.userConnectionId) return
+  if (!connectionStore.userConnectionId) {
+    isLoading.value = false
+    return
+  }
   isLoading.value = true
+  loadError.value = null
   yotoSessionExpired.value = false
   try {
     const { data } = await cardsApi.getCards()
@@ -33,48 +44,74 @@ async function loadCards() {
     if (statusCode(err) === 401) {
       yotoSessionExpired.value = true
     } else {
-      toast.error('Failed to load Yoto cards')
+      loadError.value = `Could not load your Yoto cards: ${errorMessage(err)}`
     }
   } finally {
     isLoading.value = false
   }
 }
 
+function collapse() {
+  detailRequest++
+  expandedCardId.value = null
+  expandedDetail.value = null
+  detailError.value = null
+  isLoadingDetail.value = false
+}
+
 async function toggleExpand(cardId: string) {
   if (expandedCardId.value === cardId) {
-    expandedCardId.value = null
-    expandedDetail.value = null
+    collapse()
     return
   }
   expandedCardId.value = cardId
+  await loadDetail(cardId)
+}
+
+async function loadDetail(cardId: string) {
+  const request = ++detailRequest
   expandedDetail.value = null
+  detailError.value = null
   isLoadingDetail.value = true
   try {
     const { data } = await cardsApi.getCard(cardId)
+    if (request !== detailRequest) return
     expandedDetail.value = data
-  } catch {
-    toast.error('Failed to load card details')
+  } catch (err: unknown) {
+    if (request !== detailRequest) return
+    detailError.value = `Could not load this card's details: ${errorMessage(err)}`
   } finally {
-    isLoadingDetail.value = false
+    if (request === detailRequest) isLoadingDetail.value = false
   }
 }
 
-async function handleDelete(cardId: string, title: string) {
+/** The name a card goes by everywhere on this screen: the list row and the delete dialog. */
+function cardName(card: YotoCardSummary): string {
+  return (
+    card.title ||
+    card.sourceBookTitle ||
+    card.metadata?.description ||
+    `Card ${card.cardId.slice(0, 8)}`
+  )
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`
+}
+
+async function handleDelete(card: YotoCardSummary) {
   const ok = await confirm({
     title: 'Delete Yoto Card',
-    message: `Are you sure you want to delete "${title || 'this card'}"? This cannot be undone.`,
+    message: `Are you sure you want to delete "${cardName(card)}"? This cannot be undone.`,
     confirmText: 'Delete',
     variant: 'danger',
   })
   if (!ok) return
 
   try {
-    await cardsApi.deleteCard(cardId)
-    cards.value = cards.value.filter((c) => c.cardId !== cardId)
-    if (expandedCardId.value === cardId) {
-      expandedCardId.value = null
-      expandedDetail.value = null
-    }
+    await cardsApi.deleteCard(card.cardId)
+    cards.value = cards.value.filter((c) => c.cardId !== card.cardId)
+    if (expandedCardId.value === card.cardId) collapse()
     toast.success('Card deleted')
   } catch {
     toast.error('Failed to delete card')
@@ -86,14 +123,16 @@ function formatDuration(seconds: number): string {
   const s = Math.floor(seconds % 60)
   return `${m}:${s.toString().padStart(2, '0')}`
 }
+
+const detailId = (cardId: string) => `card-detail-${cardId}`
 </script>
 
 <template>
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <h1 class="text-2xl font-bold text-gray-900">My Yoto Cards</h1>
-      <span v-if="!isLoading" class="text-sm text-gray-400">
-        {{ cards.length }} card{{ cards.length !== 1 ? 's' : '' }}
+      <span v-if="!isLoading && !loadError" class="text-sm text-gray-500">
+        {{ plural(cards.length, 'card') }}
       </span>
     </div>
 
@@ -106,6 +145,7 @@ function formatDuration(seconds: number): string {
         viewBox="0 0 24 24"
         stroke-width="1"
         stroke="currentColor"
+        aria-hidden="true"
       >
         <path
           stroke-linecap="round"
@@ -113,9 +153,9 @@ function formatDuration(seconds: number): string {
           d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"
         />
       </svg>
-      <h3 class="mt-4 text-lg font-medium text-gray-700">Yoto not connected</h3>
-      <p class="mt-2 text-sm text-gray-400">
-        Connect your Yoto account in Settings to manage your cards.
+      <h2 class="mt-4 text-lg font-medium text-gray-700">Yoto not connected</h2>
+      <p class="mt-2 text-sm text-gray-500">
+        Connect your Yoto account on the Setup page to manage your cards.
       </p>
       <router-link to="/setup" class="mt-4 inline-block btn-primary text-sm"
         >Connect Yoto</router-link
@@ -131,6 +171,7 @@ function formatDuration(seconds: number): string {
         viewBox="0 0 24 24"
         stroke-width="1"
         stroke="currentColor"
+        aria-hidden="true"
       >
         <path
           stroke-linecap="round"
@@ -138,23 +179,19 @@ function formatDuration(seconds: number): string {
           d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
         />
       </svg>
-      <h3 class="mt-4 text-lg font-medium text-gray-700">Yoto session expired</h3>
-      <p class="mt-2 text-sm text-gray-400">Your Yoto connection needs to be refreshed.</p>
+      <h2 class="mt-4 text-lg font-medium text-gray-700">Yoto session expired</h2>
+      <p class="mt-2 text-sm text-gray-500">Your Yoto connection needs to be refreshed.</p>
       <router-link to="/settings" class="mt-4 inline-block btn-primary text-sm"
         >Reconnect Yoto</router-link
       >
     </div>
 
-    <!-- Loading -->
-    <div v-else-if="isLoading" class="text-center py-16">
-      <div
-        class="inline-block h-8 w-8 animate-spin rounded-full border-4 border-yoto-blue border-r-transparent"
-      />
-      <p class="mt-3 text-sm text-gray-400">Loading your Yoto cards...</p>
-    </div>
+    <LoadingState v-else-if="isLoading" label="Loading your Yoto cards..." />
 
-    <!-- Empty -->
-    <div v-else-if="cards.length === 0" class="text-center py-16">
+    <LoadError v-else-if="loadError" :message="loadError" @retry="loadCards" />
+
+    <!-- Empty: only after a load that worked and found no cards -->
+    <div v-else-if="cards.length === 0" class="text-center py-16" data-test="cards-empty">
       <svg
         xmlns="http://www.w3.org/2000/svg"
         class="mx-auto h-16 w-16 text-gray-300"
@@ -162,6 +199,7 @@ function formatDuration(seconds: number): string {
         viewBox="0 0 24 24"
         stroke-width="1"
         stroke="currentColor"
+        aria-hidden="true"
       >
         <path
           stroke-linecap="round"
@@ -169,8 +207,8 @@ function formatDuration(seconds: number): string {
           d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"
         />
       </svg>
-      <h3 class="mt-4 text-lg font-medium text-gray-700">No MYO cards yet</h3>
-      <p class="mt-2 text-sm text-gray-400">
+      <h2 class="mt-4 text-lg font-medium text-gray-700">No MYO cards yet</h2>
+      <p class="mt-2 text-sm text-gray-500">
         Transfer books from your library to create Yoto cards.
       </p>
       <router-link to="/library" class="mt-4 inline-block btn-primary text-sm"
@@ -179,100 +217,126 @@ function formatDuration(seconds: number): string {
     </div>
 
     <!-- Cards List -->
-    <div v-else class="space-y-3">
-      <div v-for="card in cards" :key="card.cardId" class="card p-0 overflow-hidden">
-        <!-- Card header row -->
-        <div
-          @click="toggleExpand(card.cardId)"
-          class="p-4 cursor-pointer hover:bg-gray-50 transition-colors flex items-center gap-4"
-        >
-          <!-- Cover thumbnail -->
-          <div class="w-12 h-16 rounded bg-gray-100 flex-shrink-0 overflow-hidden">
-            <img
-              v-if="card.metadata?.cover?.imageL"
-              :src="card.metadata.cover.imageL"
-              class="w-full h-full object-cover"
-            />
-            <div v-else class="w-full h-full flex items-center justify-center text-gray-400">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-6 w-6"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke-width="1.5"
-                stroke="currentColor"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"
-                />
-              </svg>
-            </div>
-          </div>
-
-          <div class="flex-1 min-w-0">
-            <div class="flex items-center gap-2">
-              <h3 class="font-medium text-gray-900 truncate">
-                {{
-                  card.title ||
-                  card.sourceBookTitle ||
-                  card.metadata?.description ||
-                  `Card ${card.cardId.slice(0, 8)}`
-                }}
-              </h3>
-              <span
-                v-if="card.fromAudioYotoShelf"
-                class="px-2 py-0.5 bg-yoto-blue/10 text-yoto-blue rounded-full text-xs font-medium flex-shrink-0"
-              >
-                AudioYotoShelf
-              </span>
-            </div>
-            <div class="flex items-center gap-3 text-xs text-gray-500 mt-1">
-              <span v-if="card.metadata?.author">{{ card.metadata.author }}</span>
-              <span v-if="card.chapterCount > 0">{{ card.chapterCount }} ch.</span>
-              <span v-if="card.trackCount > 0">{{ card.trackCount }} tracks</span>
-              <span v-if="card.metadata?.minAge != null">
-                Ages {{ card.metadata.minAge }}–{{ card.metadata.maxAge ?? '18' }}
-              </span>
-              <span v-if="card.metadata?.category" class="capitalize">{{
-                card.metadata.category
-              }}</span>
-            </div>
-          </div>
-
-          <!-- Expand arrow -->
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            class="h-5 w-5 text-gray-400 transition-transform flex-shrink-0"
-            :class="{ 'rotate-90': expandedCardId === card.cardId }"
-            viewBox="0 0 20 20"
-            fill="currentColor"
+    <ul v-else class="space-y-3">
+      <li
+        v-for="card in cards"
+        :key="card.cardId"
+        class="card p-0 overflow-hidden"
+        data-test="card-row"
+      >
+        <!-- Card header row: a heading wrapping the disclosure button keeps heading navigation. -->
+        <h2>
+          <button
+            type="button"
+            data-test="card-toggle"
+            :aria-expanded="expandedCardId === card.cardId"
+            :aria-controls="detailId(card.cardId)"
+            class="w-full p-4 cursor-pointer text-left hover:bg-gray-50 transition-colors motion-reduce:transition-none flex items-center gap-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-yoto-blue"
+            @click="toggleExpand(card.cardId)"
           >
-            <path
-              fill-rule="evenodd"
-              d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-              clip-rule="evenodd"
-            />
-          </svg>
-        </div>
+            <!-- Cover thumbnail -->
+            <span class="block w-12 h-16 rounded bg-gray-100 flex-shrink-0 overflow-hidden">
+              <img
+                v-if="card.metadata?.cover?.imageL"
+                :src="card.metadata.cover.imageL"
+                alt=""
+                class="w-full h-full object-cover"
+              />
+              <span v-else class="w-full h-full flex items-center justify-center text-gray-500">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-6 w-6"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="1.5"
+                  stroke="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"
+                  />
+                </svg>
+              </span>
+            </span>
+
+            <span class="block flex-1 min-w-0">
+              <span class="flex items-center gap-2">
+                <span class="font-medium text-gray-900 truncate" data-test="card-name">
+                  {{ cardName(card) }}
+                </span>
+                <span
+                  v-if="card.fromAudioYotoShelf"
+                  class="px-2 py-0.5 bg-yoto-blue/10 text-yoto-blue rounded-full text-xs font-medium flex-shrink-0"
+                >
+                  AudioYotoShelf
+                </span>
+              </span>
+              <span
+                class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-gray-500 mt-1"
+                data-test="card-meta"
+              >
+                <span v-if="card.metadata?.author">{{ card.metadata.author }}</span>
+                <span v-if="card.chapterCount > 0">{{ plural(card.chapterCount, 'chapter') }}</span>
+                <span v-if="card.trackCount > 0">{{ plural(card.trackCount, 'track') }}</span>
+                <span v-if="card.metadata?.minAge != null">
+                  Ages {{ card.metadata.minAge }}–{{ card.metadata.maxAge ?? '18' }}
+                </span>
+                <span v-if="card.metadata?.category" class="capitalize">{{
+                  card.metadata.category
+                }}</span>
+              </span>
+            </span>
+
+            <!-- Expand arrow -->
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              class="h-5 w-5 text-gray-500 transition-transform motion-reduce:transition-none flex-shrink-0"
+              :class="{ 'rotate-90': expandedCardId === card.cardId }"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                clip-rule="evenodd"
+              />
+            </svg>
+          </button>
+        </h2>
 
         <!-- Expanded detail -->
         <Transition
-          enter-active-class="transition-all duration-200 ease-out"
-          leave-active-class="transition-all duration-150 ease-in"
+          enter-active-class="transition-all duration-200 ease-out motion-reduce:transition-none"
+          leave-active-class="transition-all duration-150 ease-in motion-reduce:transition-none"
           enter-from-class="max-h-0 opacity-0"
           leave-to-class="max-h-0 opacity-0"
         >
           <div
             v-if="expandedCardId === card.cardId"
+            :id="detailId(card.cardId)"
             class="border-t border-gray-100 overflow-hidden"
+            data-test="card-detail"
           >
-            <div v-if="isLoadingDetail" class="p-6 text-center text-sm text-gray-400">
+            <p v-if="isLoadingDetail" role="status" class="p-6 text-center text-sm text-gray-500">
               Loading details...
-            </div>
+            </p>
+            <LoadError
+              v-else-if="detailError"
+              :message="detailError"
+              @retry="loadDetail(card.cardId)"
+            />
             <div v-else-if="expandedDetail" class="p-4 space-y-3">
               <!-- Chapters -->
+              <p
+                v-if="!expandedDetail.content?.chapters?.length"
+                class="text-sm text-gray-500"
+                data-test="no-chapters"
+              >
+                This card has no chapters
+              </p>
               <div
                 v-for="chapter in expandedDetail.content?.chapters ?? []"
                 :key="chapter.key"
@@ -284,13 +348,13 @@ function formatDuration(seconds: number): string {
                       v-if="chapter.display?.icon16x16"
                       :src="chapter.display.icon16x16"
                       class="w-4 h-4 image-pixelated"
-                      alt="icon"
+                      alt=""
                     />
                     <span class="text-sm font-medium text-gray-800">{{ chapter.title }}</span>
                   </div>
-                  <span class="text-xs text-gray-400"
-                    >{{ chapter.tracks?.length ?? 0 }} tracks</span
-                  >
+                  <span class="text-xs text-gray-500">{{
+                    plural(chapter.tracks?.length ?? 0, 'track')
+                  }}</span>
                 </div>
                 <div v-if="chapter.tracks?.length" class="mt-2 space-y-1 pl-6">
                   <div
@@ -309,13 +373,10 @@ function formatDuration(seconds: number): string {
               <!-- Delete button -->
               <div class="pt-2 border-t border-gray-100">
                 <button
-                  @click.stop="
-                    handleDelete(
-                      card.cardId,
-                      card.metadata?.description || card.sourceBookTitle || '',
-                    )
-                  "
-                  class="text-sm text-red-600 hover:text-red-700 font-medium"
+                  type="button"
+                  data-test="delete-card"
+                  class="min-h-11 rounded text-sm font-medium text-yoto-red hover:text-yoto-red-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+                  @click="handleDelete(card)"
                 >
                   Delete Card
                 </button>
@@ -323,8 +384,8 @@ function formatDuration(seconds: number): string {
             </div>
           </div>
         </Transition>
-      </div>
-    </div>
+      </li>
+    </ul>
   </div>
 </template>
 

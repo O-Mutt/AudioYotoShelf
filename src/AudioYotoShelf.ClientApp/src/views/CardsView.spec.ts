@@ -1,0 +1,261 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AxiosError, AxiosHeaders } from 'axios'
+import { cardsApi } from '@/services/api'
+import { useConnectionStore } from '@/stores/connectionStore'
+import { useConfirm } from '@/composables/useConfirm'
+import type { ConnectionStatus, YotoCardDetail, YotoCardSummary } from '@/types'
+import CardsView from '@/views/CardsView.vue'
+
+enableAutoUnmount(afterEach)
+
+vi.mock('@/services/api', () => ({
+  cardsApi: { getCards: vi.fn(), getCard: vi.fn(), deleteCard: vi.fn() },
+  authApi: { getConnectionStatus: vi.fn(), logout: vi.fn() },
+}))
+
+const api = vi.mocked(cardsApi)
+
+const RouterLinkStub = {
+  props: ['to'],
+  template: '<a :data-to="to"><slot /></a>',
+}
+
+function summary(cardId: string, extra: Partial<YotoCardSummary> = {}): YotoCardSummary {
+  return {
+    cardId,
+    title: null,
+    metadata: null,
+    chapterCount: 0,
+    trackCount: 0,
+    fromAudioYotoShelf: false,
+    sourceBookTitle: null,
+    sourceBookAuthor: null,
+    ...extra,
+  }
+}
+
+function detail(cardId: string, chapterTitles: string[]): YotoCardDetail {
+  return {
+    cardId,
+    metadata: null,
+    content: {
+      playbackType: null,
+      chapters: chapterTitles.map((title, i) => ({
+        key: `${cardId}-${i}`,
+        title,
+        tracks: [],
+        display: null,
+      })),
+    },
+  }
+}
+
+function httpError(status: number, message = 'Server unavailable') {
+  return new AxiosError(message, String(status), undefined, undefined, {
+    status,
+    statusText: '',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+    data: { message },
+  })
+}
+
+/** A promise the test settles by hand, to hold a request in flight. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+async function mountView() {
+  const wrapper = mount(CardsView, { global: { stubs: { 'router-link': RouterLinkStub } } })
+  await flushPromises()
+  return wrapper
+}
+
+const toggles = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
+  wrapper.findAll('[data-test="card-toggle"]')
+
+describe('CardsView', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    const connection = useConnectionStore()
+    connection.userConnectionId = 'c1'
+    connection.status = { yotoConnected: true, absConnected: true } as ConnectionStatus
+  })
+
+  it('opens and closes a card from a native button that says whether it is expanded', async () => {
+    api.getCards.mockResolvedValue({ data: [summary('a', { title: 'Bluey' })] } as never)
+    api.getCard.mockResolvedValue({ data: detail('a', ['Chapter One']) } as never)
+    const wrapper = await mountView()
+
+    const toggle = toggles(wrapper)[0]!
+    // A real <button type="button"> is what makes Enter and Space open it.
+    expect(toggle.element.tagName).toBe('BUTTON')
+    expect(toggle.attributes('type')).toBe('button')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    const panelId = toggle.attributes('aria-controls')!
+
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find(`#${panelId}`).text()).toContain('Chapter One')
+
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find(`#${panelId}`).exists()).toBe(false)
+  })
+
+  it('shows an error with a retry, not the empty state, when the cards fail to load', async () => {
+    api.getCards.mockRejectedValueOnce(httpError(500))
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="load-error"]').text()).toContain('Server unavailable')
+    expect(wrapper.text()).not.toContain('No MYO cards yet')
+
+    api.getCards.mockResolvedValueOnce({ data: [summary('a', { title: 'Bluey' })] } as never)
+    await wrapper.find('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(api.getCards).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="card-name"]').text()).toBe('Bluey')
+  })
+
+  it('shows the empty state only after a load that found no cards', async () => {
+    api.getCards.mockResolvedValue({ data: [] } as never)
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="cards-empty"]').text()).toContain('No MYO cards yet')
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+  })
+
+  it('stops loading when there is no connection to load cards for', async () => {
+    useConnectionStore().userConnectionId = null
+    const wrapper = await mountView()
+
+    expect(api.getCards).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('never shows one card’s details under another opened after it', async () => {
+    api.getCards.mockResolvedValue({
+      data: [summary('a', { title: 'Card A' }), summary('b', { title: 'Card B' })],
+    } as never)
+    const slowA = deferred<{ data: YotoCardDetail }>()
+    api.getCard.mockImplementation(((id: string) =>
+      id === 'a'
+        ? slowA.promise
+        : Promise.resolve({ data: detail('b', ['Chapter of B']) })) as never)
+    const wrapper = await mountView()
+
+    await toggles(wrapper)[0]!.trigger('click')
+    await toggles(wrapper)[1]!.trigger('click')
+    await flushPromises()
+    slowA.resolve({ data: detail('a', ['Chapter of A']) })
+    await flushPromises()
+
+    const panel = wrapper.find('[data-test="card-detail"]')
+    expect(panel.text()).toContain('Chapter of B')
+    expect(panel.text()).not.toContain('Chapter of A')
+    expect(toggles(wrapper)[0]!.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('shows a details error with a retry inside the panel', async () => {
+    api.getCards.mockResolvedValue({ data: [summary('a', { title: 'Bluey' })] } as never)
+    api.getCard.mockRejectedValueOnce(httpError(502, 'Yoto did not answer'))
+    const wrapper = await mountView()
+
+    await toggles(wrapper)[0]!.trigger('click')
+    await flushPromises()
+
+    const panel = wrapper.find('[data-test="card-detail"]')
+    expect(panel.find('[data-test="load-error"]').text()).toContain('Yoto did not answer')
+
+    api.getCard.mockResolvedValueOnce({ data: detail('a', ['Chapter One']) } as never)
+    await panel.find('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(api.getCard).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="card-detail"]').text()).toContain('Chapter One')
+  })
+
+  it('announces the details while they load, and says when a card has no chapters', async () => {
+    api.getCards.mockResolvedValue({ data: [summary('a', { title: 'Bluey' })] } as never)
+    const pending = deferred<{ data: YotoCardDetail }>()
+    api.getCard.mockReturnValueOnce(pending.promise as never)
+    const wrapper = await mountView()
+
+    await toggles(wrapper)[0]!.trigger('click')
+    expect(wrapper.find('[data-test="card-detail"] [role="status"]').text()).toBe(
+      'Loading details...',
+    )
+
+    pending.resolve({ data: detail('a', []) })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="no-chapters"]').text()).toBe('This card has no chapters')
+  })
+
+  it('names the card in the delete dialog as the list does', async () => {
+    api.getCards.mockResolvedValue({
+      data: [
+        summary('a', {
+          title: 'Bluey',
+          sourceBookTitle: 'Bluey: The Book',
+          metadata: {
+            description: 'A long description of the card',
+            author: null,
+            category: null,
+            genre: null,
+            languages: null,
+            minAge: null,
+            maxAge: null,
+            readBy: null,
+            cover: null,
+          },
+        }),
+      ],
+    } as never)
+    api.getCard.mockResolvedValue({ data: detail('a', ['Chapter One']) } as never)
+    const wrapper = await mountView()
+    const { options, handleCancel } = useConfirm()
+
+    await toggles(wrapper)[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="delete-card"]').trigger('click')
+
+    expect(wrapper.find('[data-test="card-name"]').text()).toBe('Bluey')
+    expect(options.value.message).toContain('"Bluey"')
+    handleCancel()
+  })
+
+  it('wraps the meta row and spells out chapters', async () => {
+    api.getCards.mockResolvedValue({
+      data: [summary('a', { title: 'Bluey', chapterCount: 1, trackCount: 12 })],
+    } as never)
+    const wrapper = await mountView()
+
+    const meta = wrapper.find('[data-test="card-meta"]')
+    expect(meta.classes()).toContain('flex-wrap')
+    expect(meta.text()).toContain('1 chapter')
+    expect(meta.text()).toContain('12 tracks')
+    expect(meta.text()).not.toContain('ch.')
+  })
+
+  it('sends a person without Yoto to the Setup page and says so', async () => {
+    useConnectionStore().status = { yotoConnected: false } as ConnectionStatus
+    api.getCards.mockResolvedValue({ data: [] } as never)
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('on the Setup page')
+    expect(wrapper.text()).not.toContain('in Settings')
+    expect(wrapper.find('[data-to="/setup"]').text()).toBe('Connect Yoto')
+  })
+})
