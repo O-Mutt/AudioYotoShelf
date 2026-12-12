@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { cardSetApi, libraryApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
@@ -81,6 +81,10 @@ describe('LibraryView', () => {
     vi.mocked(cardSetApi.limits).mockResolvedValue({ data: null } as never)
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   describe('books', () => {
     it('makes each book card a link to the book, named by its title', async () => {
       const { wrapper, router } = await mountLibrary()
@@ -123,6 +127,9 @@ describe('LibraryView', () => {
       expect(wrapper.find('select#library-sort').exists()).toBe(true)
       expect(wrapper.find('button[aria-label="Sort ascending"]').exists()).toBe(true)
 
+      // Typing starts the store's 300 ms search debounce. Fake timers keep it from firing during
+      // a later test and adding to that test's request count.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       await search.setValue('goblet')
       const clear = wrapper.get('button[aria-label="Clear search"]')
       expect(clear.get('svg').attributes('aria-hidden')).toBe('true')
