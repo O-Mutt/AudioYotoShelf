@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '@/services/api'
+import { readStorage, removeStorage, writeStorage } from '@/utils/safeStorage'
 import type { AbsConnectRequest, ConnectionStatus } from '@/types'
 
 const STORAGE_KEY = 'ays_user_connection_id'
@@ -21,7 +22,7 @@ function serverMessage(err: unknown): string | null {
 }
 
 export const useConnectionStore = defineStore('connection', () => {
-  const userConnectionId = ref<string | null>(localStorage.getItem(STORAGE_KEY))
+  const userConnectionId = ref<string | null>(readStorage(STORAGE_KEY))
   const status = ref<ConnectionStatus | null>(null)
   const isLoading = ref(false)
   const error = ref<string | null>(null)
@@ -34,7 +35,7 @@ export const useConnectionStore = defineStore('connection', () => {
 
   function setUserConnectionId(id: string) {
     userConnectionId.value = id
-    localStorage.setItem(STORAGE_KEY, id)
+    writeStorage(STORAGE_KEY, id)
   }
 
   async function loadStatus() {
@@ -46,7 +47,7 @@ export const useConnectionStore = defineStore('connection', () => {
       status.value = data
       if (data?.id) {
         userConnectionId.value = data.id
-        localStorage.setItem(STORAGE_KEY, data.id)
+        writeStorage(STORAGE_KEY, data.id)
       }
     } catch {
       status.value = null
@@ -103,7 +104,7 @@ export const useConnectionStore = defineStore('connection', () => {
     userConnectionId.value = null
     status.value = null
     error.value = null
-    localStorage.removeItem(STORAGE_KEY)
+    removeStorage(STORAGE_KEY)
   }
 
   return {
