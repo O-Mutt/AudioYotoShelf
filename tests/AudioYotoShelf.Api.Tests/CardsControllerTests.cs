@@ -7,6 +7,7 @@ using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Data;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -82,7 +83,7 @@ public class CardsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCards_NoYotoConnection_Returns401()
+    public async Task GetCards_NoYotoConnection_Returns403NotConnected()
     {
         var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
         _db.UserConnections.Add(user);
@@ -90,7 +91,7 @@ public class CardsControllerTests : IDisposable
 
         var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
 
-        result.Should().BeOfType<UnauthorizedObjectResult>();
+        ShouldAskToReconnect(result, "yoto_not_connected");
     }
 
     [Fact]
@@ -140,14 +141,14 @@ public class CardsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task DeleteCard_NoYotoConnection_Returns401()
+    public async Task DeleteCard_NoYotoConnection_Returns403NotConnected()
     {
         var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
         _db.UserConnections.Add(user);
         await _db.SaveChangesAsync();
 
         var result = await _sut.AsUser(user.Id).DeleteCard("card-1", CancellationToken.None);
-        result.Should().BeOfType<UnauthorizedObjectResult>();
+        ShouldAskToReconnect(result, "yoto_not_connected");
     }
 
     // =========================================================================
@@ -304,7 +305,7 @@ public class CardsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCards_WhenTheRefreshFails_Returns401AndDoesNotCallYoto()
+    public async Task GetCards_WhenTheRefreshFails_Returns403ExpiredAndDoesNotCallYoto()
     {
         var user = await AddUserAsync("alice");
         user.YotoTokenExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
@@ -314,7 +315,7 @@ public class CardsControllerTests : IDisposable
 
         var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
 
-        result.Should().BeOfType<UnauthorizedObjectResult>();
+        ShouldAskToReconnect(result, "yoto_session_expired");
         _yotoService.Verify(s => s.GetUserCardsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -330,7 +331,7 @@ public class CardsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCard_NoYotoConnection_Returns401AndDoesNotCallYoto()
+    public async Task GetCard_NoYotoConnection_Returns403NotConnectedAndDoesNotCallYoto()
     {
         var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
         _db.UserConnections.Add(user);
@@ -338,7 +339,7 @@ public class CardsControllerTests : IDisposable
 
         var result = await _sut.AsUser(user.Id).GetCard("card-1", CancellationToken.None);
 
-        result.Should().BeOfType<UnauthorizedObjectResult>();
+        ShouldAskToReconnect(result, "yoto_not_connected");
         _yotoService.Invocations.Should().BeEmpty();
     }
 
@@ -355,7 +356,7 @@ public class CardsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCard_WhenTheRefreshFails_Returns401()
+    public async Task GetCard_WhenTheRefreshFails_Returns403Expired()
     {
         var user = await AddUserAsync("alice");
         user.YotoTokenExpiresAt = null;
@@ -364,7 +365,7 @@ public class CardsControllerTests : IDisposable
 
         var result = await _sut.AsUser(user.Id).GetCard("card-1", CancellationToken.None);
 
-        result.Should().BeOfType<UnauthorizedObjectResult>();
+        ShouldAskToReconnect(result, "yoto_session_expired");
         _yotoService.Verify(s => s.GetCardContentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -378,7 +379,7 @@ public class CardsControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task DeleteCard_WhenTheRefreshFails_Returns401AndDeletesNothing()
+    public async Task DeleteCard_WhenTheRefreshFails_Returns403ExpiredAndDeletesNothing()
     {
         var user = await AddUserAsync("alice");
         user.YotoTokenExpiresAt = null;
@@ -387,7 +388,16 @@ public class CardsControllerTests : IDisposable
 
         var result = await _sut.AsUser(user.Id).DeleteCard("card-1", CancellationToken.None);
 
-        result.Should().BeOfType<UnauthorizedObjectResult>();
+        ShouldAskToReconnect(result, "yoto_session_expired");
         _yotoService.Verify(s => s.DeleteCardAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // 403 rather than 401: the SPA logs the person out of the whole app on any 401.
+    private static void ShouldAskToReconnect(IActionResult result, string expectedCode)
+    {
+        var refused = result.Should().BeOfType<ObjectResult>().Subject;
+        refused.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        JsonSerializer.SerializeToElement(refused.Value)
+            .GetProperty("Code").GetString().Should().Be(expectedCode);
     }
 }

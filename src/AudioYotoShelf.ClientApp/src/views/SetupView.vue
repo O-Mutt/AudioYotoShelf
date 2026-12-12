@@ -32,9 +32,10 @@ const isUsingOtherMethod = ref(route.query.sso === 'unavailable')
 const isSsoOffered = computed(() => isServerUrlLocked.value)
 const isFormShown = computed(() => !isSsoOffered.value || isUsingOtherMethod.value)
 const signInMethod = ref<AbsSignInMethod>('password')
-// Left empty deliberately: a guessed default gets posted to a locked server and rejected with a
-// 400 the person cannot act on. The placeholder shows the shape without sending one.
-const absUrl = ref('')
+// Never guessed: a guessed default gets posted to a locked server and rejected with a 400 the
+// person cannot act on. Filled in only by Settings' "Change account" (?absUrl=), with the URL the
+// person was already using.
+const absUrl = ref(typeof route.query.absUrl === 'string' ? route.query.absUrl : '')
 const absUsername = ref('')
 const absPassword = ref('')
 const absApiKey = ref('')

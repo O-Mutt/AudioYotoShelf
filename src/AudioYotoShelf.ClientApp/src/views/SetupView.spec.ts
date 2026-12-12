@@ -89,6 +89,25 @@ describe('SetupView', () => {
     expect(wrapper.find('[data-test="abs-error"]').text()).toContain('server URL')
   })
 
+  it('fills in the server URL Settings passed for a change of account', async () => {
+    route.query = { absUrl: 'https://abs.example.com' }
+    const wrapper = await mountWithServerUrlLocked(false)
+
+    expect(wrapper.find<HTMLInputElement>('[data-test="abs-url"]').element.value).toBe(
+      'https://abs.example.com',
+    )
+    await wrapper.find('[data-test="abs-username"]').setValue('bob')
+    await wrapper.find('[data-test="abs-password"]').setValue('pw')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(authApi.connectAbs).toHaveBeenCalledWith({
+      baseUrl: 'https://abs.example.com',
+      username: 'bob',
+      password: 'pw',
+    })
+  })
+
   it('connects with username and password by default', async () => {
     const wrapper = await mountWithServerUrlLocked(false)
 

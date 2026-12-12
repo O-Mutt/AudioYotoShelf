@@ -3,6 +3,7 @@ using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Infrastructure.Data;
+using AudioYotoShelf.Infrastructure.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,19 +27,25 @@ public class CardsController(
     {
         var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
 
-        // Require tokens exist, but don't reject on expiry — EnsureYotoTokenAsync will refresh
-        if (user is null || string.IsNullOrEmpty(user.YotoRefreshToken))
+        if (user is null)
             return Unauthorized("No valid Yoto connection");
+        // Require tokens exist, but don't reject on expiry — EnsureYotoTokenAsync will refresh
+        if (string.IsNullOrEmpty(user.YotoRefreshToken))
+            return YotoNotConnected();
 
         string accessToken;
         try
         {
             accessToken = await EnsureYotoTokenAsync(user, ct);
         }
+        catch (YotoNotConnectedException)
+        {
+            return YotoNotConnected();
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Yoto token refresh failed for user {Username}", user.Username);
-            return Unauthorized(new { Message = "Your Yoto session has expired. Please reconnect in Settings." });
+            return YotoSessionExpired();
         }
 
         // Load our transfer records regardless — used for enrichment and as fallback
@@ -121,12 +128,15 @@ public class CardsController(
     public async Task<IActionResult> GetCard(string cardId, CancellationToken ct)
     {
         var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
-        if (user is null || string.IsNullOrEmpty(user.YotoRefreshToken))
+        if (user is null)
             return Unauthorized("No valid Yoto connection");
+        if (string.IsNullOrEmpty(user.YotoRefreshToken))
+            return YotoNotConnected();
 
         string accessToken;
         try { accessToken = await EnsureYotoTokenAsync(user, ct); }
-        catch { return Unauthorized(new { Message = "Your Yoto session has expired. Please reconnect in Settings." }); }
+        catch (YotoNotConnectedException) { return YotoNotConnected(); }
+        catch { return YotoSessionExpired(); }
 
         var card = await yotoService.GetCardContentAsync(accessToken, cardId, ct);
         return Ok(card);
@@ -139,12 +149,15 @@ public class CardsController(
     public async Task<IActionResult> DeleteCard(string cardId, CancellationToken ct)
     {
         var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
-        if (user is null || string.IsNullOrEmpty(user.YotoRefreshToken))
+        if (user is null)
             return Unauthorized("No valid Yoto connection");
+        if (string.IsNullOrEmpty(user.YotoRefreshToken))
+            return YotoNotConnected();
 
         string accessToken;
         try { accessToken = await EnsureYotoTokenAsync(user, ct); }
-        catch { return Unauthorized(new { Message = "Your Yoto session has expired. Please reconnect in Settings." }); }
+        catch (YotoNotConnectedException) { return YotoNotConnected(); }
+        catch { return YotoSessionExpired(); }
 
         await yotoService.DeleteCardAsync(accessToken, cardId, ct);
 
@@ -152,6 +165,14 @@ public class CardsController(
 
         return Ok(new { Message = "Card deleted", CardId = cardId });
     }
+
+    // 403, not 401: the SPA treats any 401 as the end of the app session and logs the person out,
+    // when only Yoto needs signing in to again. The code tells the two Yoto cases apart.
+    private ObjectResult YotoNotConnected() => StatusCode(StatusCodes.Status403Forbidden,
+        new { Code = "yoto_not_connected", Message = YotoTokens.NotConnectedMessage });
+
+    private ObjectResult YotoSessionExpired() => StatusCode(StatusCodes.Status403Forbidden,
+        new { Code = "yoto_session_expired", Message = "Your Yoto session has expired. Reconnect Yoto to continue." });
 
     /// <summary>
     /// Refresh if expiry is unknown or within 5 minutes.
@@ -170,6 +191,6 @@ public class CardsController(
     }
 
     private Task<string> ForceRefreshYotoTokenAsync(UserConnection user, CancellationToken ct) =>
-        AudioYotoShelf.Infrastructure.Services.YotoTokens.EnsureValidAsync(
+        YotoTokens.EnsureValidAsync(
             db, yotoService, user, logger, ct);
 }

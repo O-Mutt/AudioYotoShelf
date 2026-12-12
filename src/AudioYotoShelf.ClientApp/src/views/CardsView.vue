@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { cardsApi } from '@/services/api'
-import { errorMessage, statusCode } from '@/utils/errors'
+import { errorMessage, yotoRefusal } from '@/utils/errors'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
 import type { YotoCardSummary, YotoCardDetail } from '@/types'
 
 const connectionStore = useConnectionStore()
+const route = useRoute()
+const router = useRouter()
 const toast = useToast()
 const { confirm } = useConfirm()
 
@@ -17,6 +20,9 @@ const cards = ref<YotoCardSummary[]>([])
 const isLoading = ref(true)
 const loadError = ref<string | null>(null)
 const yotoSessionExpired = ref(false)
+const isOpeningYoto = ref(false)
+// Set when Yoto sends the browser back here after a refused sign-in (?yotoError=).
+const yotoReturnError = ref<string | null>(null)
 const expandedCardId = ref<string | null>(null)
 const expandedDetail = ref<YotoCardDetail | null>(null)
 const isLoadingDetail = ref(false)
@@ -26,8 +32,25 @@ const detailError = ref<string | null>(null)
 let detailRequest = 0
 
 onMounted(async () => {
+  const { yoto, yotoError: returned, ...rest } = route.query
+  if (yoto !== undefined || returned !== undefined) {
+    if (yoto === 'connected') toast.success('Yoto connected')
+    if (typeof returned === 'string') yotoReturnError.value = `Yoto sign-in failed: ${returned}`
+    // Drop the result from the address, so a reload does not say it again.
+    router.replace({ query: rest })
+  }
   await loadCards()
 })
+
+// Straight to Yoto and back here, rather than by way of Settings.
+async function reconnectYoto() {
+  yotoReturnError.value = null
+  isOpeningYoto.value = true
+  await connectionStore.startYotoAuth('cards')
+  // The store stays loading only while the browser is leaving for Yoto; a failure clears it, and
+  // then the button must come back.
+  isOpeningYoto.value = connectionStore.isLoading
+}
 
 async function loadCards() {
   if (!connectionStore.userConnectionId) {
@@ -41,7 +64,11 @@ async function loadCards() {
     const { data } = await cardsApi.getCards()
     cards.value = data
   } catch (err: unknown) {
-    if (statusCode(err) === 401) {
+    const refusal = yotoRefusal(err)
+    if (refusal === 'yoto_not_connected') {
+      // Disconnected since the status was loaded, such as from another tab: say so.
+      await connectionStore.refreshStatus()
+    } else if (refusal === 'yoto_session_expired') {
       yotoSessionExpired.value = true
     } else {
       loadError.value = `Could not load your Yoto cards: ${errorMessage(err)}`
@@ -131,10 +158,23 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <h1 class="text-2xl font-bold text-gray-900">My Yoto Cards</h1>
-      <span v-if="!isLoading && !loadError" class="text-sm text-gray-500">
+      <span
+        v-if="connectionStore.isYotoConnected && !yotoSessionExpired && !isLoading && !loadError"
+        data-test="cards-count"
+        class="text-sm text-gray-500"
+      >
         {{ plural(cards.length, 'card') }}
       </span>
     </div>
+
+    <p
+      v-if="yotoReturnError"
+      data-test="cards-yoto-error"
+      role="alert"
+      class="text-sm text-yoto-red"
+    >
+      {{ yotoReturnError }}
+    </p>
 
     <!-- Not connected -->
     <div v-if="!connectionStore.isYotoConnected" class="text-center py-16">
@@ -180,10 +220,24 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
         />
       </svg>
       <h2 class="mt-4 text-lg font-medium text-gray-700">Yoto session expired</h2>
-      <p class="mt-2 text-sm text-gray-500">Your Yoto connection needs to be refreshed.</p>
-      <router-link to="/settings" class="mt-4 inline-block btn-primary text-sm"
-        >Reconnect Yoto</router-link
+      <p class="mt-2 text-sm text-gray-500">Sign in to Yoto again to see your cards.</p>
+      <button
+        type="button"
+        data-test="cards-reconnect-yoto"
+        class="mt-4 btn-primary text-sm"
+        :disabled="isOpeningYoto"
+        @click="reconnectYoto"
       >
+        {{ isOpeningYoto ? 'Opening Yoto…' : 'Reconnect Yoto' }}
+      </button>
+      <p
+        v-if="connectionStore.error"
+        data-test="cards-yoto-start-error"
+        role="alert"
+        class="mt-3 text-sm text-yoto-red"
+      >
+        {{ connectionStore.error }}
+      </p>
     </div>
 
     <LoadingState v-else-if="isLoading" label="Loading your Yoto cards..." />

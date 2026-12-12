@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError, AxiosHeaders } from 'axios'
-import { cardsApi } from '@/services/api'
+import { authApi, cardsApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useConfirm } from '@/composables/useConfirm'
 import type { ConnectionStatus, YotoCardDetail, YotoCardSummary } from '@/types'
@@ -12,8 +12,21 @@ enableAutoUnmount(afterEach)
 
 vi.mock('@/services/api', () => ({
   cardsApi: { getCards: vi.fn(), getCard: vi.fn(), deleteCard: vi.fn() },
-  authApi: { getConnectionStatus: vi.fn(), logout: vi.fn() },
+  authApi: { getConnectionStatus: vi.fn(), logout: vi.fn(), getYotoAuthUrl: vi.fn() },
 }))
+
+const { replace, route } = vi.hoisted(() => ({
+  replace: vi.fn(),
+  route: { query: {} as Record<string, string> },
+}))
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ replace }),
+  useRoute: () => route,
+}))
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 
 const api = vi.mocked(cardsApi)
 
@@ -52,13 +65,13 @@ function detail(cardId: string, chapterTitles: string[]): YotoCardDetail {
   }
 }
 
-function httpError(status: number, message = 'Server unavailable') {
+function httpError(status: number, message = 'Server unavailable', code?: string) {
   return new AxiosError(message, String(status), undefined, undefined, {
     status,
     statusText: '',
     headers: {},
     config: { headers: new AxiosHeaders() },
-    data: { message },
+    data: { message, code },
   })
 }
 
@@ -82,6 +95,7 @@ describe('CardsView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    route.query = {}
     const connection = useConnectionStore()
     connection.userConnectionId = 'c1'
     connection.status = { yotoConnected: true, absConnected: true } as ConnectionStatus
@@ -257,5 +271,80 @@ describe('CardsView', () => {
     expect(wrapper.text()).toContain('on the Setup page')
     expect(wrapper.text()).not.toContain('in Settings')
     expect(wrapper.find('[data-to="/setup"]').text()).toBe('Connect Yoto')
+  })
+
+  describe('Yoto session expired', () => {
+    const expired = () => httpError(403, 'Your Yoto session has expired.', 'yoto_session_expired')
+
+    it('offers Reconnect Yoto, which goes straight to Yoto and back to Cards', async () => {
+      api.getCards.mockRejectedValue(expired())
+      vi.mocked(authApi.getYotoAuthUrl).mockReturnValue(new Promise(() => {}))
+      const wrapper = await mountView()
+
+      expect(wrapper.text()).toContain('Yoto session expired')
+      expect(wrapper.find('[data-test="cards-count"]').exists()).toBe(false)
+      expect(wrapper.find('[data-to="/settings"]').exists()).toBe(false)
+      const button = wrapper.find('[data-test="cards-reconnect-yoto"]')
+      expect(button.element.tagName).toBe('BUTTON')
+      expect(button.classes()).toContain('btn-primary')
+
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(authApi.getYotoAuthUrl).toHaveBeenCalledWith('cards')
+      expect(button.text()).toBe('Opening Yoto…')
+      expect(button.attributes('disabled')).toBeDefined()
+    })
+
+    it('shows why Yoto could not be opened and brings the button back', async () => {
+      api.getCards.mockRejectedValue(expired())
+      vi.mocked(authApi.getYotoAuthUrl).mockRejectedValue(new Error('Network Error'))
+      const wrapper = await mountView()
+
+      await wrapper.find('[data-test="cards-reconnect-yoto"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="cards-yoto-start-error"]').text()).toBe('Network Error')
+      expect(wrapper.find('[data-test="cards-reconnect-yoto"]').text()).toBe('Reconnect Yoto')
+    })
+
+    it('shows Yoto not connected when Yoto was disconnected since the status loaded', async () => {
+      api.getCards.mockRejectedValue(httpError(403, 'Yoto is not connected.', 'yoto_not_connected'))
+      vi.mocked(authApi.getConnectionStatus).mockResolvedValue({
+        data: { id: 'c1', absConnected: true, yotoConnected: false },
+      } as never)
+      const wrapper = await mountView()
+
+      expect(authApi.getConnectionStatus).toHaveBeenCalled()
+      expect(wrapper.text()).toContain('Yoto not connected')
+      expect(wrapper.text()).not.toContain('Yoto session expired')
+    })
+
+    it('treats a 403 without a Yoto code as a load error', async () => {
+      api.getCards.mockRejectedValue(httpError(403, 'Forbidden'))
+      const wrapper = await mountView()
+
+      expect(wrapper.find('[data-test="load-error"]').text()).toContain('Forbidden')
+      expect(wrapper.text()).not.toContain('Yoto session expired')
+    })
+
+    it('says Yoto is connected after coming back from Yoto, and clears the address', async () => {
+      route.query = { yoto: 'connected' }
+      api.getCards.mockResolvedValue({ data: [] } as never)
+      await mountView()
+
+      expect(toast.success).toHaveBeenCalledWith('Yoto connected')
+      expect(replace).toHaveBeenCalledWith({ query: {} })
+    })
+
+    it('shows the reason Yoto refused the sign-in after coming back', async () => {
+      route.query = { yotoError: 'access denied' }
+      api.getCards.mockRejectedValue(expired())
+      const wrapper = await mountView()
+
+      const error = wrapper.find('[data-test="cards-yoto-error"]')
+      expect(error.text()).toBe('Yoto sign-in failed: access denied')
+      expect(error.attributes('role')).toBe('alert')
+    })
   })
 })

@@ -10,6 +10,7 @@ vi.mock('@/services/api', () => ({
     getConnectionStatus: vi.fn(),
     connectAbs: vi.fn(),
     getYotoAuthUrl: vi.fn(),
+    disconnectYoto: vi.fn(),
     updateSettings: vi.fn(),
     logout: vi.fn(() => Promise.resolve({ data: {} })),
   },
@@ -139,6 +140,55 @@ describe('connectionStore', () => {
     await store.connectToAbs({ apiKey: 'abs-key' })
 
     expect(store.error).toBe('Network Error')
+  })
+
+  it('startYotoAuth asks for the page Yoto returns to and leaves for Yoto', async () => {
+    vi.mocked(authApi.getYotoAuthUrl).mockResolvedValue({
+      data: { authUrl: '#yoto-sign-in' },
+    } as never)
+    const store = useConnectionStore()
+    store.setUserConnectionId('conn-1')
+
+    await store.startYotoAuth('cards')
+
+    expect(authApi.getYotoAuthUrl).toHaveBeenCalledWith('cards')
+    expect(window.location.hash).toBe('#yoto-sign-in')
+    expect(store.isLoading).toBe(true)
+  })
+
+  it('startYotoAuth without a page lets the server return to Setup', async () => {
+    vi.mocked(authApi.getYotoAuthUrl).mockResolvedValue({ data: { authUrl: '#setup' } } as never)
+    const store = useConnectionStore()
+    store.setUserConnectionId('conn-1')
+
+    await store.startYotoAuth()
+
+    expect(authApi.getYotoAuthUrl).toHaveBeenCalledWith(undefined)
+  })
+
+  it('disconnectYoto stores the status the server returns and keeps the session', async () => {
+    vi.mocked(authApi.disconnectYoto).mockResolvedValue({
+      data: status({ yotoConnected: false }),
+    } as never)
+    const store = useConnectionStore()
+    store.setUserConnectionId('conn-1')
+    store.status = status({ yotoConnected: true })
+
+    await store.disconnectYoto()
+
+    expect(store.isYotoConnected).toBe(false)
+    expect(store.isAbsConnected).toBe(true)
+    expect(store.userConnectionId).toBe('conn-1')
+    expect(authApi.logout).not.toHaveBeenCalled()
+  })
+
+  it('disconnectYoto leaves the status alone and throws when the server refuses', async () => {
+    vi.mocked(authApi.disconnectYoto).mockRejectedValue(new Error('boom'))
+    const store = useConnectionStore()
+    store.status = status({ yotoConnected: true })
+
+    await expect(store.disconnectYoto()).rejects.toThrow('boom')
+    expect(store.isYotoConnected).toBe(true)
   })
 
   it('logout clears local state and signs out on the server', () => {
