@@ -149,6 +149,8 @@ describe('AppNav', () => {
     expect(status.classes()).toEqual(expect.arrayContaining(['min-h-11', 'min-w-11']))
     expect(status.text()).toBe('Reconnect Yoto')
     expect(status.find('.sr-only').exists()).toBe(true)
+    // The words read as a link, not as the plain status text of the other states.
+    expect(status.find('.sr-only').classes()).toContain('underline')
 
     await status.trigger('click')
     await flushPromises()

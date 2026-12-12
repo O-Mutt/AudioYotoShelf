@@ -110,7 +110,11 @@ const statusNeedsAction = computed(
                 :class="statusDot"
               />
             </span>
-            <span class="sr-only sm:not-sr-only">{{ statusText }}</span>
+            <span
+              class="sr-only sm:not-sr-only"
+              :class="connectionStore.yotoNeedsReconnect && 'underline underline-offset-4'"
+              >{{ statusText }}</span
+            >
           </component>
 
           <span v-if="connectionStore.username" class="hidden md:inline text-sm text-gray-600">
