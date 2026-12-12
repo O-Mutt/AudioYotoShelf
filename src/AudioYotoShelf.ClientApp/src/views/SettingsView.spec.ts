@@ -5,6 +5,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import { authApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
 import type { ConnectionStatus } from '@/types'
+import StatusBadge from '@/components/common/StatusBadge.vue'
 import SettingsView from '@/views/SettingsView.vue'
 
 const { push, replace, route } = vi.hoisted(() => ({
@@ -99,8 +100,7 @@ describe('SettingsView', () => {
 
       const badge = wrapper.find('[data-test="yoto-badge"]')
       expect(badge.text()).toBe('Not connected')
-      expect(badge.classes()).toContain('bg-gray-100')
-      expect(badge.classes()).not.toContain('bg-red-100')
+      expect(badge.attributes('data-tone')).toBe('neutral')
     })
 
     it('keeps red for a disconnected Audiobookshelf, with a dash icon', async () => {
@@ -108,7 +108,7 @@ describe('SettingsView', () => {
 
       const badge = wrapper.find('[data-test="abs-badge"]')
       expect(badge.text()).toBe('Disconnected')
-      expect(badge.classes()).toEqual(expect.arrayContaining(['bg-yoto-red/10', 'text-yoto-red']))
+      expect(badge.attributes('data-tone')).toBe('danger')
       expect(badge.find('svg path').attributes('d')).toBe('M5 12h14')
       expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
     })
@@ -119,9 +119,8 @@ describe('SettingsView', () => {
       for (const id of ['abs-badge', 'yoto-badge']) {
         const badge = wrapper.find(`[data-test="${id}"]`)
         expect(badge.text()).toBe('Connected')
-        expect(badge.classes()).toEqual(
-          expect.arrayContaining(['bg-yoto-green/15', 'text-green-700']),
-        )
+        expect(badge.attributes('data-tone')).toBe('success')
+        expect(badge.classes()).toEqual(expect.arrayContaining(['text-sm', 'px-3']))
         expect(badge.find('svg path').attributes('d')).toBe('M4.5 12.75l6 6 9-13.5')
         expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
       }
@@ -135,6 +134,14 @@ describe('SettingsView', () => {
       const badge = wrapper.find('[data-test="yoto-badge"]')
       expect(badge.find('svg path').attributes('d')).toBe('M5 12h14')
       expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
+    })
+
+    it('draws both badges with the shared StatusBadge at the larger size', async () => {
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: true }))
+
+      const badges = wrapper.findAllComponents(StatusBadge)
+      expect(badges.map((b) => b.attributes('data-test'))).toEqual(['abs-badge', 'yoto-badge'])
+      expect(badges.every((b) => b.props('size') === 'md')).toBe(true)
     })
 
     it('uses no Tailwind red or light green', async () => {
@@ -171,7 +178,8 @@ describe('SettingsView', () => {
 
       const badge = wrapper.find('[data-test="yoto-badge"]')
       expect(badge.text()).toBe('Reconnect needed')
-      expect(badge.classes()).toEqual(expect.arrayContaining(['bg-amber-100', 'text-amber-700']))
+      expect(badge.attributes('data-tone')).toBe('warning')
+      expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
       expect(wrapper.text()).toContain('Yoto sign-in expired')
       expect(wrapper.find('[data-test="yoto-reconnect"]').classes()).toContain('btn-primary')
       expect(wrapper.find('[data-test="yoto-disconnect"]').exists()).toBe(true)

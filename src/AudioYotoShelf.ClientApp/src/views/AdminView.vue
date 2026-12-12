@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { adminApi } from '@/services/api'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import StatusBadge from '@/components/common/StatusBadge.vue'
 import type { AdminOverview, AdminUser, UsagePoint } from '@/types'
 
 type Part = 'overview' | 'users' | 'usage'
@@ -72,9 +73,19 @@ function plural(count: number, noun: string): string {
 
 function connections(u: AdminUser) {
   return [
-    { name: 'ABS', connected: u.absConnected },
+    { name: 'Audiobookshelf', connected: u.absConnected },
     { name: 'Yoto', connected: u.yotoConnected },
   ]
+}
+
+// The rate is a double, so it can carry many decimals.
+const percentFormat = new Intl.NumberFormat(undefined, {
+  style: 'percent',
+  maximumFractionDigits: 1,
+})
+
+function fmtPercent(rate: number): string {
+  return percentFormat.format(rate / 100)
 }
 
 function fmtDate(iso: string | null): string {
@@ -108,11 +119,12 @@ function isAlternateLabel(index: number): boolean {
   <div class="space-y-6">
     <h1 class="text-2xl font-bold text-gray-900">Admin · Usage</h1>
 
-    <LoadingState v-if="isFirstLoad" label="Loading usage..." />
+    <LoadingState v-if="isFirstLoad" label="Loading usage…" />
 
     <template v-else>
-      <section aria-label="Totals" data-test="overview">
-        <LoadingState v-if="loading.overview" label="Loading usage totals..." />
+      <section aria-labelledby="totals-heading" data-test="overview">
+        <h2 id="totals-heading" class="text-lg font-semibold mb-4">Totals</h2>
+        <LoadingState v-if="loading.overview" label="Loading usage totals…" />
         <div v-else-if="errors.overview" class="card p-0">
           <LoadError :message="errors.overview" @retry="loadOverview" />
         </div>
@@ -120,48 +132,57 @@ function isAlternateLabel(index: number): boolean {
           <dl class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-sm text-gray-500">Total users</dt>
-              <dd class="text-3xl font-bold text-gray-900">{{ overview.totalUsers }}</dd>
+              <dd class="text-3xl font-bold text-gray-900 tabular-nums">
+                {{ overview.totalUsers }}
+              </dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-sm text-gray-500">Active users (7d)</dt>
-              <dd class="text-3xl font-bold text-gray-900">{{ overview.activeUsers7d }}</dd>
+              <dd class="text-3xl font-bold text-gray-900 tabular-nums">
+                {{ overview.activeUsers7d }}
+              </dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-sm text-gray-500">Logins / sessions (7d)</dt>
-              <dd class="text-3xl font-bold text-gray-900">{{ overview.logins7d }}</dd>
+              <dd class="text-3xl font-bold text-gray-900 tabular-nums">{{ overview.logins7d }}</dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-sm text-gray-500">Transfers</dt>
-              <dd class="text-3xl font-bold text-gray-900">{{ overview.totalTransfers }}</dd>
+              <dd class="text-3xl font-bold text-gray-900 tabular-nums">
+                {{ overview.totalTransfers }}
+              </dd>
             </div>
           </dl>
 
           <dl class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-gray-500">Connected</dt>
-              <dd class="font-medium text-gray-900">
-                {{ overview.absConnectedUsers }} ABS · {{ overview.yotoConnectedUsers }} Yoto
+              <dd class="font-medium text-gray-900 tabular-nums">
+                {{ overview.absConnectedUsers }} Audiobookshelf ·
+                {{ overview.yotoConnectedUsers }} Yoto
               </dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-gray-500">Total logins</dt>
-              <dd class="font-medium text-gray-900">{{ overview.totalLogins }}</dd>
+              <dd class="font-medium text-gray-900 tabular-nums">{{ overview.totalLogins }}</dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-gray-500">Transfer success</dt>
-              <dd class="font-medium text-gray-900">{{ overview.transferSuccessRate }}%</dd>
+              <dd class="font-medium text-gray-900 tabular-nums">
+                {{ fmtPercent(overview.transferSuccessRate) }}
+              </dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
               <dt class="text-gray-500">Admins</dt>
-              <dd class="font-medium text-gray-900">{{ overview.adminUsers }}</dd>
+              <dd class="font-medium text-gray-900 tabular-nums">{{ overview.adminUsers }}</dd>
             </div>
           </dl>
         </div>
       </section>
 
       <section class="card p-4 sm:p-6" aria-labelledby="usage-heading" data-test="usage">
-        <h2 id="usage-heading" class="text-sm font-medium text-gray-700 mb-4">Last 14 days</h2>
-        <LoadingState v-if="loading.usage" label="Loading the last 14 days..." />
+        <h2 id="usage-heading" class="text-lg font-semibold mb-4">Last 14 days</h2>
+        <LoadingState v-if="loading.usage" label="Loading the last 14 days…" />
         <LoadError v-else-if="errors.usage" :message="errors.usage" @retry="loadUsage" />
         <p
           v-else-if="!hasUsage"
@@ -233,15 +254,15 @@ function isAlternateLabel(index: number): boolean {
         </template>
       </section>
 
-      <section class="card p-0" data-test="users">
-        <LoadingState v-if="loading.users" label="Loading users..." />
+      <section class="card p-0" aria-labelledby="users-heading" data-test="users">
+        <h2 id="users-heading" class="text-lg font-semibold px-4 pt-4 pb-3">Users</h2>
+        <LoadingState v-if="loading.users" label="Loading users…" />
         <LoadError v-else-if="errors.users" :message="errors.users" @retry="loadUsers" />
         <!-- A scrolling region needs focus so keyboard users can scroll it. -->
         <div
           v-else
           class="overflow-x-auto rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-yoto-blue"
           role="region"
-          aria-label="Users"
           tabindex="0"
           data-test="users-scroll"
         >
@@ -268,12 +289,9 @@ function isAlternateLabel(index: number): boolean {
               <tr v-for="u in users" :key="u.id">
                 <td class="px-4 py-2">
                   <span class="font-medium text-gray-900">{{ u.username }}</span>
-                  <span
-                    v-if="u.isAdmin"
-                    class="ml-2 text-xs bg-yoto-blue/10 text-yoto-blue px-1.5 py-0.5 rounded"
-                  >
-                    admin
-                  </span>
+                  <StatusBadge v-if="u.isAdmin" tone="info" class="ml-2" data-test="admin-badge">
+                    Admin
+                  </StatusBadge>
                 </td>
                 <td class="px-4 py-2">
                   <span class="inline-flex items-center gap-3">
@@ -319,8 +337,10 @@ function isAlternateLabel(index: number): boolean {
                     </span>
                   </span>
                 </td>
-                <td class="px-4 py-2 text-right text-gray-700">{{ u.loginCount }}</td>
-                <td class="px-4 py-2 text-right text-gray-700">{{ u.transferCount }}</td>
+                <td class="px-4 py-2 text-right text-gray-700 tabular-nums">{{ u.loginCount }}</td>
+                <td class="px-4 py-2 text-right text-gray-700 tabular-nums">
+                  {{ u.transferCount }}
+                </td>
                 <td class="px-4 py-2 text-gray-600">{{ fmtDate(u.lastLoginAt) }}</td>
               </tr>
               <tr v-if="users.length === 0">

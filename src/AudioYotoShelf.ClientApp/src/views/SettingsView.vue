@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LoadingState from '@/components/common/LoadingState.vue'
+import StatusBadge, { type StatusBadgeTone } from '@/components/common/StatusBadge.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { useConnectionStore } from '@/stores/connectionStore'
@@ -80,6 +81,11 @@ const yotoSummary = computed(() => {
 const yotoBadge = computed(() => {
   if (connectionStore.yotoNeedsReconnect) return 'Reconnect needed'
   return connectionStore.isYotoConnected ? 'Connected' : 'Not connected'
+})
+// Yoto is optional, so not being connected is a state, not a failure.
+const yotoTone = computed<StatusBadgeTone>(() => {
+  if (connectionStore.yotoNeedsReconnect) return 'warning'
+  return connectionStore.isYotoConnected ? 'success' : 'neutral'
 })
 
 onMounted(() => {
@@ -172,14 +178,11 @@ async function logout() {
                   }}
                 </p>
               </div>
-              <span
+              <StatusBadge
                 data-test="abs-badge"
-                class="inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
-                :class="
-                  connectionStore.isAbsConnected
-                    ? 'bg-yoto-green/15 text-green-700'
-                    : 'bg-yoto-red/10 text-yoto-red'
-                "
+                size="md"
+                :tone="connectionStore.isAbsConnected ? 'success' : 'danger'"
+                class="shrink-0 gap-1"
               >
                 <svg
                   v-if="connectionStore.isAbsConnected"
@@ -206,7 +209,7 @@ async function logout() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
                 </svg>
                 {{ connectionStore.isAbsConnected ? 'Connected' : 'Disconnected' }}
-              </span>
+              </StatusBadge>
             </div>
             <div class="mt-3 flex flex-wrap gap-2">
               <button
@@ -228,18 +231,7 @@ async function logout() {
                   {{ yotoSummary }}
                 </p>
               </div>
-              <!-- Yoto is optional, so not being connected is a state, not a failure. -->
-              <span
-                data-test="yoto-badge"
-                class="inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
-                :class="
-                  connectionStore.yotoNeedsReconnect
-                    ? 'bg-amber-100 text-amber-700'
-                    : connectionStore.isYotoConnected
-                      ? 'bg-yoto-green/15 text-green-700'
-                      : 'bg-gray-100 text-gray-700'
-                "
-              >
+              <StatusBadge data-test="yoto-badge" size="md" :tone="yotoTone" class="shrink-0 gap-1">
                 <svg
                   v-if="connectionStore.yotoNeedsReconnect"
                   aria-hidden="true"
@@ -281,7 +273,7 @@ async function logout() {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
                 </svg>
                 {{ yotoBadge }}
-              </span>
+              </StatusBadge>
             </div>
             <div class="mt-3 flex flex-wrap gap-2">
               <template v-if="connectionStore.isYotoConnected">
