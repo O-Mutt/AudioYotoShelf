@@ -118,7 +118,7 @@ describe('SeriesDetailView', () => {
     const message = wrapper.get('[data-test="transfer-message"]')
     expect(message.text()).toBe('Error: Yoto is down')
     expect(message.attributes('role')).toBe('alert')
-    expect(message.classes()).toContain('text-red-700')
+    expect(message.classes()).toContain('text-yoto-red')
   })
 
   it('makes each book a link to the book, and writes "1 book" in the singular', async () => {
@@ -140,6 +140,33 @@ describe('SeriesDetailView', () => {
     expect(router.currentRoute.value.fullPath).toBe('/book/b1')
   })
 
+  it('reads name, description, card plan, then the books', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({
+      data: { ...HARRY_POTTER, description: 'A boy finds out he is a wizard.' },
+    } as never)
+    const { wrapper } = await mountSeries()
+
+    const html = wrapper.html()
+    const order = [
+      html.indexOf('<h1'),
+      html.indexOf('data-test="series-description"'),
+      html.indexOf('One card per book'),
+      html.indexOf('data-testid="series-book-b1"'),
+    ]
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it('says "Queueing…" while "One card per book" is on its way', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    vi.mocked(transferApi.transferSeries).mockReturnValue(new Promise(() => {}))
+    const { wrapper } = await mountSeries()
+
+    await wrapper.find('button.btn-secondary').trigger('click')
+
+    expect(wrapper.find('button.btn-secondary').text()).toBe('Queueing…')
+  })
+
   it('links back to the Library', async () => {
     vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
     const { wrapper } = await mountSeries()
@@ -153,7 +180,7 @@ describe('SeriesDetailView', () => {
     vi.mocked(libraryApi.getSeriesDetail).mockReturnValue(new Promise(() => {}))
     const { wrapper } = await mountSeries()
 
-    expect(wrapper.get('[role="status"]').text()).toContain('Loading series...')
+    expect(wrapper.get('[role="status"]').text()).toContain('Loading series…')
   })
 
   it('stops loading when there is no session', async () => {

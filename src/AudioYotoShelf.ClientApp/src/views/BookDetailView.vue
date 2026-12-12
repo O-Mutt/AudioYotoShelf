@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useSignalR } from '@/composables/useSignalR'
@@ -11,6 +12,7 @@ import { capacityRefusalMessage, errorMessage } from '@/utils/errors'
 import { onCoverError } from '@/utils/coverPlaceholder'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import StatusBadge, { type StatusBadgeTone } from '@/components/common/StatusBadge.vue'
 import { usePageTitle } from '@/router/pageTitle'
 import type { TransferProgressUpdate, TransferStatus } from '@/types'
 
@@ -55,6 +57,34 @@ const TRANSFER_LABELS: Partial<Record<TransferStatus, string>> = {
 function transferLabel(status: TransferStatus): string {
   return TRANSFER_LABELS[status] ?? 'Transfer in progress'
 }
+
+function transferTone(status: TransferStatus): StatusBadgeTone {
+  if (status === 'Completed') return 'success'
+  if (status === 'Failed') return 'danger'
+  if (status === 'Cancelled') return 'neutral'
+  return status === 'Pending' ? 'warning' : 'info'
+}
+
+function yearsText(age: number): string {
+  return age === 1 ? '1 year' : `${age} years`
+}
+
+// The back link returns to the series page the person came from, or else to the Library. The web
+// history keeps the previous path in its state, through a reload too; a direct load has none.
+const router = useRouter()
+const fromSeries = (() => {
+  const back = router.options.history.state?.back
+  if (typeof back !== 'string') return null
+  const previous = router.resolve(back)
+  return previous.name === 'series-detail' ? previous : null
+})()
+
+const backLink = computed<{ to: RouteLocationRaw; label: string }>(() => {
+  if (!fromSeries) return { to: { name: 'library' }, label: 'Back to Library' }
+  const seriesId = fromSeries.params.seriesId
+  const name = metadata.value?.series?.find((s) => s.id === seriesId)?.name
+  return { to: fromSeries.fullPath, label: name ? `Back to ${name}` : 'Back to series' }
+})
 
 // Live progress from SignalR
 const liveProgress = computed<TransferProgressUpdate | null>(() => {
@@ -161,14 +191,14 @@ async function queueTransfer(allowOversized: boolean) {
 <template>
   <div>
     <RouterLink
-      :to="{ name: 'library' }"
+      :to="backLink.to"
       data-test="back-to-library"
-      class="inline-flex items-center gap-1 mb-4 text-sm font-medium text-yoto-blue hover:underline"
+      class="inline-flex items-center gap-1 min-h-11 mb-2 text-sm font-medium text-yoto-blue hover:underline"
     >
-      <span aria-hidden="true">&larr;</span> Back to Library
+      <span aria-hidden="true">&larr;</span> {{ backLink.label }}
     </RouterLink>
 
-    <LoadingState v-if="libraryStore.isLoading" label="Loading book..." />
+    <LoadingState v-if="libraryStore.isLoading" label="Loading book…" />
 
     <LoadError v-else-if="libraryStore.error" :message="libraryStore.error" @retry="loadBook" />
 
@@ -183,7 +213,7 @@ async function queueTransfer(allowOversized: boolean) {
           @error="onCoverError"
         />
         <div class="flex-1 min-w-0 space-y-3">
-          <h1 class="text-3xl font-bold text-gray-900">{{ metadata?.title }}</h1>
+          <h1 class="text-3xl font-bold text-gray-900 break-words">{{ metadata?.title }}</h1>
           <p v-if="metadata?.subtitle" class="text-lg text-gray-500">{{ metadata.subtitle }}</p>
           <p class="text-gray-600">
             by {{ metadata?.authors?.map((a) => a.name).join(', ') ?? 'Unknown' }}
@@ -219,7 +249,7 @@ async function queueTransfer(allowOversized: boolean) {
                 },
               }"
               :data-test="`series-chip-${s.id}`"
-              class="px-3 py-1 bg-yoto-blue/10 text-yoto-blue-dark rounded-full text-sm font-medium hover:bg-yoto-blue/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              class="inline-flex items-center min-h-11 px-4 bg-yoto-blue/10 text-yoto-blue-dark rounded-full text-sm font-medium hover:bg-yoto-blue/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             >
               {{ s.name }} {{ s.sequence ? `#${s.sequence}` : '' }}
             </RouterLink>
@@ -227,19 +257,13 @@ async function queueTransfer(allowOversized: boolean) {
 
           <!-- Existing transfer badge -->
           <div v-if="book.existingTransfer" class="mt-2">
-            <span
-              class="px-3 py-1 rounded-full text-sm font-medium"
-              :class="{
-                'bg-green-100 text-green-700': book.existingTransfer.status === 'Completed',
-                'bg-amber-100 text-amber-700': !['Completed', 'Failed', 'Cancelled'].includes(
-                  book.existingTransfer.status,
-                ),
-                'bg-red-100 text-red-700': book.existingTransfer.status === 'Failed',
-                'bg-gray-100 text-gray-600': book.existingTransfer.status === 'Cancelled',
-              }"
+            <StatusBadge
+              size="md"
+              data-test="existing-transfer"
+              :tone="transferTone(book.existingTransfer.status)"
             >
               {{ transferLabel(book.existingTransfer.status) }}
-            </span>
+            </StatusBadge>
           </div>
         </div>
       </div>
@@ -257,7 +281,7 @@ async function queueTransfer(allowOversized: boolean) {
         <h2 class="text-lg font-semibold mb-4">Age Range</h2>
 
         <div v-if="ageSuggestion" class="space-y-4">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p class="text-sm text-gray-600">
                 <span class="font-medium">Suggested:</span> {{ ageSuggestion.suggestedMinAge }}–{{
@@ -270,8 +294,9 @@ async function queueTransfer(allowOversized: boolean) {
             <button
               v-if="isOverridden"
               type="button"
+              data-test="reset-age"
               @click="resetAgeOverride"
-              class="text-sm text-yoto-blue hover:underline"
+              class="inline-flex items-center min-h-11 text-sm text-yoto-blue hover:underline"
             >
               Reset to suggested
             </button>
@@ -289,7 +314,7 @@ async function queueTransfer(allowOversized: boolean) {
           </div>
 
           <!-- Override sliders -->
-          <div class="grid grid-cols-2 gap-6 pt-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
             <div>
               <label for="book-min-age" class="block text-sm font-medium text-gray-700 mb-1">
                 Min Age: <strong>{{ effectiveMinAge }}</strong>
@@ -301,10 +326,11 @@ async function queueTransfer(allowOversized: boolean) {
                 min="0"
                 max="18"
                 :value="effectiveMinAge"
+                :aria-valuetext="yearsText(effectiveMinAge)"
                 :aria-invalid="!isAgeRangeValid"
                 :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
                 @input="overrideMinAge = Number(($event.target as HTMLInputElement).value)"
-                class="w-full accent-yoto-blue"
+                class="w-full h-11 accent-yoto-blue"
               />
             </div>
             <div>
@@ -318,10 +344,11 @@ async function queueTransfer(allowOversized: boolean) {
                 min="0"
                 max="18"
                 :value="effectiveMaxAge"
+                :aria-valuetext="yearsText(effectiveMaxAge)"
                 :aria-invalid="!isAgeRangeValid"
                 :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
                 @input="overrideMaxAge = Number(($event.target as HTMLInputElement).value)"
-                class="w-full accent-yoto-blue"
+                class="w-full h-11 accent-yoto-blue"
               />
             </div>
           </div>
@@ -331,7 +358,7 @@ async function queueTransfer(allowOversized: boolean) {
             id="book-age-error"
             data-test="age-error"
             role="alert"
-            class="text-sm text-red-700"
+            class="text-sm text-yoto-red"
           >
             Min age must be lower than max age.
           </p>
@@ -370,9 +397,9 @@ async function queueTransfer(allowOversized: boolean) {
       <div v-if="liveProgress" class="card">
         <div class="flex items-center justify-between mb-2">
           <h3 class="text-sm font-medium text-gray-700">Transfer Progress</h3>
-          <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">{{
-            liveProgress.status
-          }}</span>
+          <StatusBadge data-test="live-status" :tone="transferTone(liveProgress.status)">
+            {{ transferLabel(liveProgress.status) }}
+          </StatusBadge>
         </div>
         <div
           role="progressbar"
@@ -383,7 +410,7 @@ async function queueTransfer(allowOversized: boolean) {
           class="w-full bg-gray-100 rounded-full h-2.5"
         >
           <div
-            class="bg-yoto-blue h-2.5 rounded-full transition-all duration-300"
+            class="bg-yoto-blue h-2.5 rounded-full transition-all duration-300 motion-reduce:transition-none"
             :style="{ width: `${liveProgress.progressPercent}%` }"
           />
         </div>
@@ -396,11 +423,12 @@ async function queueTransfer(allowOversized: boolean) {
         v-if="transferRefusal"
         role="alert"
         data-test="transfer-refusal"
-        class="text-sm text-red-700 bg-red-50 rounded-lg p-3 space-y-3"
+        class="text-sm text-yoto-red bg-yoto-red/5 rounded-lg p-3 space-y-3"
       >
         <p data-test="transfer-refusal-message">{{ transferRefusal }}</p>
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
           <button
+            type="button"
             data-test="send-anyway"
             class="btn-secondary"
             :disabled="isTransferring"
@@ -408,7 +436,7 @@ async function queueTransfer(allowOversized: boolean) {
           >
             Send anyway
           </button>
-          <span class="text-xs text-red-600">
+          <span class="text-xs text-yoto-red">
             Yoto may refuse a card this large, or it may not play to the end.
           </span>
         </div>
@@ -431,8 +459,8 @@ async function queueTransfer(allowOversized: boolean) {
           :disabled="isTransferring || !!activeTransferId || !isAgeRangeValid"
           class="btn-primary w-full text-lg py-3 shadow-lg"
         >
-          <template v-if="isTransferring">Queueing Transfer...</template>
-          <template v-else-if="activeTransferId">Transfer In Progress...</template>
+          <template v-if="isTransferring">Queueing transfer…</template>
+          <template v-else-if="activeTransferId">Transfer in progress…</template>
           <template v-else-if="book.existingTransfer?.status === 'Completed'"
             >Re-transfer to Yoto</template
           >

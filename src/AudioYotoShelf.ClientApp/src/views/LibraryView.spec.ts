@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { cardSetApi, libraryApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
+import { useLibraryStore } from '@/stores/libraryStore'
 import type { AbsLibraryItem, AbsSeriesItem, ConnectionStatus, SeriesCardStatus } from '@/types'
 import LibraryView from '@/views/LibraryView.vue'
 
@@ -44,7 +45,7 @@ const page = <T>(results: T[]) => ({
   data: { results, total: results.length, limit: 100, page: 0 },
 })
 
-async function mountLibrary() {
+async function mountLibrary(options: { attachTo?: HTMLElement } = {}) {
   const Blank = { template: '<div />' }
   const router = createRouter({
     history: createMemoryHistory(),
@@ -55,7 +56,7 @@ async function mountLibrary() {
     ],
   })
   await router.push('/library')
-  const wrapper = mount(LibraryView, { global: { plugins: [router] } })
+  const wrapper = mount(LibraryView, { global: { plugins: [router] }, ...options })
   await flushPromises()
   return { wrapper, router }
 }
@@ -125,7 +126,6 @@ describe('LibraryView', () => {
       expect(search.classes()).toContain('placeholder:text-gray-500')
       expect(wrapper.get('label[for="library-sort"]').text()).toBe('Sort by')
       expect(wrapper.find('select#library-sort').exists()).toBe(true)
-      expect(wrapper.find('button[aria-label="Sort ascending"]').exists()).toBe(true)
 
       // Typing starts the store's 300 ms search debounce. Fake timers keep it from firing during
       // a later test and adding to that test's request count.
@@ -133,6 +133,56 @@ describe('LibraryView', () => {
       await search.setValue('goblet')
       const clear = wrapper.get('button[aria-label="Clear search"]')
       expect(clear.get('svg').attributes('aria-hidden')).toBe('true')
+    })
+
+    it('names the sort direction button by what pressing it does', async () => {
+      const { wrapper } = await mountLibrary()
+      const libraryStore = useLibraryStore()
+      expect(libraryStore.sortDesc).toBe(false)
+
+      const button = wrapper.get('[data-testid="sort-direction"]')
+      expect(button.attributes('aria-label')).toBe('Sort descending')
+      expect(button.classes()).toEqual(expect.arrayContaining(['min-h-11', 'min-w-11']))
+
+      await button.trigger('click')
+
+      expect(libraryStore.sortDesc).toBe(true)
+      expect(button.attributes('aria-label')).toBe('Sort ascending')
+      expect(button.attributes('title')).toBe('Sort ascending')
+    })
+
+    it('announces the result count as a status', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+
+      const count = () => wrapper.get('[data-testid="result-count"]')
+      expect(count().attributes('role')).toBe('status')
+      expect(count().text()).toBe('2 books')
+
+      vi.mocked(libraryApi.getLibraryItems).mockResolvedValue(page([BOOKS[0]!]) as never)
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+
+      expect(count().attributes('role')).toBe('status')
+      expect(count().text()).toBe('1 book matching "goblet"')
+    })
+
+    it('gives the view switch, Clear search and the selects 44px targets', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+
+      for (const label of ['Books', 'Series']) {
+        const button = wrapper.findAll('button').find((b) => b.text() === label)!
+        expect(button.classes()).toContain('min-h-11')
+      }
+      expect(wrapper.get('select[aria-label="Library"]').classes()).toContain('min-h-11')
+      expect(wrapper.get('select#library-sort').classes()).toContain('min-h-11')
+
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      const clear = wrapper.get('button[aria-label="Clear search"]')
+      expect(clear.classes()).toEqual(expect.arrayContaining(['min-h-11', 'min-w-11', 'right-0']))
+      expect(clear.get('svg').classes()).toEqual(expect.arrayContaining(['h-4', 'w-4']))
     })
 
     it('says which view is active on the Books and Series buttons', async () => {
@@ -148,7 +198,7 @@ describe('LibraryView', () => {
       vi.mocked(libraryApi.getLibraryItems).mockReturnValue(new Promise(() => {}))
       const { wrapper } = await mountLibrary()
 
-      expect(wrapper.get('[role="status"]').text()).toContain('Loading library...')
+      expect(wrapper.get('[role="status"]').text()).toContain('Loading library…')
     })
 
     it('shows a failed load inline, keeps the header usable, and loads again on "Try again"', async () => {
@@ -198,6 +248,72 @@ describe('LibraryView', () => {
       const { wrapper } = await mountLibrary()
 
       expect(wrapper.html()).not.toContain('text-gray-400')
+    })
+  })
+
+  describe('pagination', () => {
+    const manyBooks = () =>
+      vi.mocked(libraryApi.getLibraryItems).mockResolvedValue({
+        data: { results: BOOKS, total: 500, limit: 100, page: 0 },
+      } as never)
+
+    const button = (wrapper: Awaited<ReturnType<typeof mountLibrary>>['wrapper'], text: string) =>
+      wrapper.findAll('[data-testid="pagination"] button').find((b) => b.text() === text)!
+
+    it('wraps the row, so it fits a 375px screen', async () => {
+      manyBooks()
+      const { wrapper } = await mountLibrary()
+
+      const row = wrapper.get('[data-testid="pagination"]')
+      expect(row.classes()).toEqual(
+        expect.arrayContaining(['flex-wrap', 'gap-2', 'justify-center']),
+      )
+      expect(row.classes()).not.toContain('space-x-2')
+    })
+
+    it('moves to the top of the results once the next page has loaded', async () => {
+      manyBooks()
+      const { wrapper } = await mountLibrary({ attachTo: document.body })
+      const results = wrapper.get('[data-testid="library-results"]')
+      expect(results.attributes('tabindex')).toBe('-1')
+      const scrollIntoView = vi.fn()
+      results.element.scrollIntoView = scrollIntoView
+
+      let resolvePage!: (value: unknown) => void
+      vi.mocked(libraryApi.getLibraryItems).mockReturnValueOnce(
+        new Promise((resolve) => (resolvePage = resolve)) as never,
+      )
+      await button(wrapper, 'Next').trigger('click')
+
+      // Not before the page is in: the results are still the spinner.
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      expect(document.activeElement).not.toBe(results.element)
+
+      resolvePage({ data: { results: BOOKS, total: 500, limit: 100, page: 1 } })
+      await flushPromises()
+
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.lastCall![1]).toBe(1)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+      expect(document.activeElement).toBe(results.element)
+      expect(wrapper.get('[data-testid="pagination"]').text()).toContain('Page 2 of 5')
+      wrapper.unmount()
+    })
+
+    it('does the same for the series pages', async () => {
+      localStorage.setItem('ays:library:viewMode', 'series')
+      vi.mocked(libraryApi.getSeries).mockResolvedValue({
+        data: { results: SERIES, total: 500, limit: 100, page: 0 },
+      } as never)
+      const { wrapper } = await mountLibrary({ attachTo: document.body })
+      const results = wrapper.get('[data-testid="library-results"]')
+      results.element.scrollIntoView = vi.fn()
+
+      await button(wrapper, 'Next').trigger('click')
+      await flushPromises()
+
+      expect(vi.mocked(libraryApi.getSeries).mock.lastCall![1]).toBe(1)
+      expect(document.activeElement).toBe(results.element)
+      wrapper.unmount()
     })
   })
 
@@ -361,6 +477,39 @@ describe('LibraryView', () => {
       await flushPromises()
 
       expect(wrapper.find('[data-testid="series-card-s1"]').exists()).toBe(true)
+    })
+
+    it('draws the badges with the shared StatusBadge tones', async () => {
+      vi.mocked(cardSetApi.status).mockResolvedValue({
+        data: [
+          {
+            absSeriesId: 's1',
+            cardSetId: 'cs1',
+            cardCount: 1,
+            sentCount: 1,
+            sending: false,
+            status: 'Complete',
+            knownBookIds: ['b1'],
+          } as unknown as SeriesCardStatus,
+        ],
+      } as never)
+      const { wrapper } = await mountLibrary()
+
+      const badges = wrapper.get('[data-testid="series-badges-s1"]').findAll('span')
+      expect(badges.map((b) => [b.text(), b.attributes('data-tone')])).toEqual([
+        ['On 1 card', 'success'],
+        ['1 new book', 'warning'],
+      ])
+      expect(wrapper.html()).not.toMatch(/bg-(red|blue|green)-100/)
+    })
+
+    it('gives the filter pills 44px and keeps reduced motion still', async () => {
+      const { wrapper } = await mountLibrary()
+
+      expect(wrapper.get('[data-testid="series-filter-all"]').classes()).toContain('min-h-11')
+      expect(wrapper.get('[data-testid="series-card-s1"]').classes()).toContain(
+        'motion-reduce:transform-none',
+      )
     })
 
     it('names the series page-size select', async () => {

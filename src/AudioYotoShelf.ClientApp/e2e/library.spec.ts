@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockBackend } from './helpers'
+import { mockBackend, SAMPLE_BOOKS } from './helpers'
 
 /** Press Tab until the element matching `selector` has focus, as a keyboard-only user would. */
 async function tabTo(page: Page, selector: string) {
@@ -86,4 +86,101 @@ test.describe('Book detail on a 375px phone', () => {
     const fits = await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)
     expect(fits).toBe(true)
   })
+})
+
+/** Serves 300 books, 24 to a page here, so the Library shows "Page 1 of 3" below a long grid. */
+async function manyBooks(page: Page) {
+  await page.route('**/api/libraries/library/*/items**', (route) => {
+    const url = new URL(route.request().url())
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        results: Array.from({ length: 24 }, (_, i) => ({ ...SAMPLE_BOOKS[0], id: `b${i + 1}` })),
+        total: 300,
+        limit: 100,
+        page: Number(url.searchParams.get('page') ?? 0),
+      }),
+    })
+  })
+}
+
+/** Every visible button and link in the page body (not the nav or a card) shorter than 44px. */
+async function shortTargets(page: Page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('main button, main a, main select')]
+      .filter((el) => el.offsetParent !== null)
+      // Cards are large links; the card plan panel is outside this pass.
+      .filter((el) => !el.closest('[data-testid="card-plan"]'))
+      .map((el) => ({
+        text: el.innerText.trim() || el.getAttribute('aria-label'),
+        h: el.offsetHeight,
+      }))
+      .filter(({ h }) => h < 44),
+  )
+}
+
+const fitsWidth = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+
+test.describe('Library, Book and Series detail at 375px', () => {
+  test.use({ viewport: { width: 375, height: 740 } })
+
+  test('every button, link and pill is at least 44px tall', async ({ page }) => {
+    await manyBooks(page)
+    await page.goto('/library')
+    await expect(page.getByText('Page 1 of 3')).toBeVisible()
+    await page.getByRole('searchbox', { name: 'Search books' }).fill('very')
+    await expect(page.getByRole('button', { name: 'Clear search' })).toBeVisible()
+    expect(await shortTargets(page)).toEqual([])
+
+    await page.getByRole('button', { name: 'Series' }).click()
+    await expect(page.getByTestId('series-card-s1')).toBeVisible()
+    expect(await shortTargets(page)).toEqual([])
+
+    await page.getByTestId('series-card-s1').click()
+    await expect(page.getByTestId('series-book-b1')).toBeVisible()
+    expect(await shortTargets(page)).toEqual([])
+
+    await page.getByTestId('series-book-b1').click()
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    expect(await shortTargets(page)).toEqual([])
+  })
+
+  test('pagination wraps without sideways scroll, and Next lands on the top of the new page', async ({
+    page,
+  }) => {
+    await manyBooks(page)
+    await page.goto('/library')
+    const row = page.getByTestId('pagination')
+    await expect(row).toContainText('Page 1 of 3')
+    expect(await fitsWidth(page)).toBe(true)
+    const box = await row.boundingBox()
+    expect(box!.x + box!.width).toBeLessThanOrEqual(375)
+
+    await row.getByRole('button', { name: 'Next' }).scrollIntoViewIfNeeded()
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(500)
+    await row.getByRole('button', { name: 'Next' }).click()
+
+    await expect(row).toContainText('Page 2 of 3')
+    await expect(page.getByTestId('library-results')).toBeFocused()
+    const top = await page.getByTestId('library-results').boundingBox()
+    expect(top!.y).toBeGreaterThanOrEqual(0)
+    expect(top!.y).toBeLessThan(100)
+  })
+})
+
+test('Book detail opened from a series goes back to that series', async ({ page }) => {
+  await page.goto('/series/s1?libraryId=lib-1')
+  await page.getByTestId('series-book-b1').click()
+  await expect(page).toHaveURL(/\/book\/b1$/)
+
+  const back = page.locator('[data-test="back-to-library"]')
+  await expect(back).toHaveText('← Back to The Sample Series')
+  await back.click()
+  await expect(page).toHaveURL(/\/series\/s1\?libraryId=lib-1$/)
+})
+
+test('Book detail loaded directly goes back to the Library', async ({ page }) => {
+  await page.goto('/book/b1')
+  await expect(page.locator('[data-test="back-to-library"]')).toHaveText('← Back to Library')
 })
