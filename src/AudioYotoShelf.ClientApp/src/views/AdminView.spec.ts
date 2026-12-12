@@ -78,7 +78,8 @@ describe('AdminView', () => {
     mockApi()
     const wrapper = mount(AdminView)
 
-    expect(wrapper.find('[role="status"]').text()).toContain('Loading usage')
+    expect(wrapper.find('[role="status"]').text()).toContain('Loading usage…')
+    expect(wrapper.html()).not.toContain('...')
 
     await flushPromises()
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
@@ -236,11 +237,89 @@ describe('AdminView', () => {
     await flushPromises()
 
     const [abs, yoto] = wrapper.findAll('[data-test="connection"]')
-    expect(abs.text()).toBe('ABS connected')
+    expect(abs.text()).toBe('Audiobookshelf connected')
     expect(abs.find('svg').attributes('aria-hidden')).toBe('true')
     expect(abs.classes()).toContain('text-green-700')
     expect(yoto.text()).toBe('Yoto not connected')
     expect(yoto.classes()).toContain('text-gray-500')
+  })
+
+  it('says Audiobookshelf, not ABS, in the Connected tile', async () => {
+    mockApi({ o: overview({ absConnectedUsers: 3, yotoConnectedUsers: 2 }), u: [user()] })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const connected = wrapper
+      .findAll('dl > div')
+      .find((tile) => tile.find('dt').text() === 'Connected')
+    expect(connected?.find('dd').text()).toBe('3 Audiobookshelf · 2 Yoto')
+    expect(wrapper.text()).not.toMatch(/\bABS\b/)
+  })
+
+  it('shows the transfer success rate with at most one decimal place', async () => {
+    mockApi({ o: overview({ transferSuccessRate: 87.5432 }) })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const success = wrapper
+      .findAll('dl > div')
+      .find((tile) => tile.find('dt').text() === 'Transfer success')
+    expect(success?.find('dd').text()).toMatch(/^87[.,]5\s?%$/)
+  })
+
+  it('lines the digits up in the tiles and the number columns', async () => {
+    mockApi({ u: [user()] })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    expect(wrapper.findAll('dl dd').every((dd) => dd.classes().includes('tabular-nums'))).toBe(true)
+    const cells = wrapper.findAll('[data-test="users"] tbody td')
+    expect(cells[2].classes()).toContain('tabular-nums')
+    expect(cells[3].classes()).toContain('tabular-nums')
+  })
+
+  it('marks an admin with an info StatusBadge that says Admin', async () => {
+    mockApi({ u: [user({ isAdmin: true }), user({ id: 'u2', username: 'bob' })] })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const badges = wrapper.findAll('[data-test="admin-badge"]')
+    expect(badges).toHaveLength(1)
+    expect(badges[0].text()).toBe('Admin')
+    expect(badges[0].attributes('data-tone')).toBe('info')
+    expect(badges[0].classes()).not.toContain('text-yoto-blue')
+  })
+
+  it('gives each section a visible heading that labels it', async () => {
+    mockApi({ u: [user()], g: days([[1, 1]]) })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const sections = ['overview', 'usage', 'users'].map((id) => wrapper.find(`[data-test="${id}"]`))
+    const headings = sections.map((section) => {
+      const heading = section.find('h2')
+      expect(section.attributes('aria-labelledby')).toBe(heading.attributes('id'))
+      expect(section.attributes('aria-label')).toBeUndefined()
+      expect(heading.classes()).toEqual(expect.arrayContaining(['text-lg', 'font-semibold']))
+      expect(heading.classes()).not.toContain('sr-only')
+      return heading.text()
+    })
+    expect(headings).toEqual(['Totals', 'Last 14 days', 'Users'])
+
+    const scroller = wrapper.find('[data-test="users-scroll"]')
+    expect(scroller.attributes('role')).toBe('region')
+    expect(scroller.attributes('tabindex')).toBe('0')
+    expect(scroller.attributes('aria-label')).toBeUndefined()
+  })
+
+  it('keeps each heading on screen while its part loads or fails', async () => {
+    vi.mocked(adminApi.getOverview).mockRejectedValue(new Error('boom'))
+    vi.mocked(adminApi.getUsers).mockRejectedValue(new Error('boom'))
+    vi.mocked(adminApi.getUsage).mockRejectedValue(new Error('boom'))
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    expect(wrapper.findAll('h2').map((h) => h.text())).toEqual(['Totals', 'Last 14 days', 'Users'])
   })
 
   it('labels the users table and its column headers', async () => {

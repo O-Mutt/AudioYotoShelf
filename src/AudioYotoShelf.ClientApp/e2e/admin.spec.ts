@@ -34,6 +34,8 @@ test('an admin can open the usage dashboard', async ({ page }) => {
   await expect(page).toHaveURL(/\/admin/)
   await expect(page.getByText('Total users')).toBeVisible()
   await expect(page.getByText('Transfer success')).toBeVisible()
+  for (const name of ['Totals', 'Last 14 days', 'Users'])
+    await expect(page.getByRole('heading', { level: 2, name })).toBeVisible()
 })
 
 const USERS = [
@@ -116,7 +118,10 @@ test('at phone width the users table scrolls sideways and every column is reacha
 
   await page.goto('/admin')
 
-  const scroller = page.getByRole('region', { name: 'Users' })
+  // The section is the landmark named by its heading; the scroller inside it carries no name of its
+  // own, so the region is not announced twice.
+  await expect(page.getByRole('region', { name: 'Users' })).toHaveAttribute('data-test', 'users')
+  const scroller = page.locator('[data-test="users-scroll"]')
   await expect(scroller).toBeVisible()
   const { scrollWidth, clientWidth } = await scroller.evaluate((el) => ({
     scrollWidth: el.scrollWidth,
