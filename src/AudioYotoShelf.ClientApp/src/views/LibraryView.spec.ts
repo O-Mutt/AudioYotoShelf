@@ -175,6 +175,7 @@ describe('LibraryView', () => {
       await flushPromises()
 
       expect(wrapper.find('[data-testid="book-card-b1"]').exists()).toBe(true)
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
     })
 
     it('names the books page-size select', async () => {
@@ -190,6 +191,79 @@ describe('LibraryView', () => {
       const { wrapper } = await mountLibrary()
 
       expect(wrapper.html()).not.toContain('text-gray-400')
+    })
+  })
+
+  describe('requests', () => {
+    beforeEach(() => {
+      vi.mocked(libraryApi.getLibraries).mockResolvedValue({
+        data: [
+          { id: 'lib-1', name: 'My Books', mediaType: 'book' },
+          { id: 'lib-2', name: 'Other Books', mediaType: 'book' },
+        ],
+      } as never)
+    })
+
+    it('loads the books once on the first visit', async () => {
+      await mountLibrary()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      expect(libraryApi.getSeries).not.toHaveBeenCalled()
+    })
+
+    it('loads the series once on the first visit in series view', async () => {
+      localStorage.setItem('ays:library:viewMode', 'series')
+      await mountLibrary()
+
+      expect(libraryApi.getSeries).toHaveBeenCalledOnce()
+      expect(libraryApi.getLibraryItems).not.toHaveBeenCalled()
+    })
+
+    it('loads the books once when coming back with a library already picked', async () => {
+      const { wrapper } = await mountLibrary()
+      wrapper.unmount()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await mountLibrary()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+    })
+
+    it('loads once for a library change, a view change and a page change', async () => {
+      vi.mocked(libraryApi.getLibraryItems).mockResolvedValue({
+        data: { results: BOOKS, total: 500, limit: 100, page: 0 },
+      } as never)
+      const { wrapper } = await mountLibrary()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await wrapper.get('select[aria-label="Library"]').setValue('lib-2')
+      await flushPromises()
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.calls[0]![0]).toBe('lib-2')
+
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Next')!
+        .trigger('click')
+      await flushPromises()
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Series')!
+        .trigger('click')
+      await flushPromises()
+      expect(libraryApi.getSeries).toHaveBeenCalledOnce()
+    })
+
+    it('asks the API not to toast a failed load, because the page shows its own error', async () => {
+      await mountLibrary()
+
+      expect(libraryApi.getLibraries).toHaveBeenCalledWith({ silentErrors: true })
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.calls[0]!.at(-1)).toEqual({
+        silentErrors: true,
+      })
     })
   })
 
