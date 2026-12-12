@@ -101,3 +101,39 @@ test.describe('List layout', () => {
     })
   })
 })
+
+for (const layout of ['cards', 'list'] as const) {
+  test.describe(`batch bar on a 375px phone, ${layout} layout`, () => {
+    test.use({ viewport: { width: 375, height: 740 } })
+
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript((l) => {
+        localStorage.removeItem('ays:library:viewMode')
+        localStorage.setItem('ays:library:bookLayout', l)
+      }, layout)
+    })
+
+    test('keeps the transfer label on one line with 44px targets', async ({ page }) => {
+      await page.goto('/library')
+      await page.getByRole('button', { name: 'Select', exact: true }).click()
+      await page.getByTestId(layout === 'cards' ? 'book-card-b1' : 'book-row-b1').click()
+
+      const bar = page.getByTestId('batch-bar')
+      const transfer = bar.getByRole('button', { name: 'Transfer 1 to Yoto' })
+      const cancel = bar.getByRole('button', { name: 'Cancel' })
+      await expect(transfer).toBeVisible()
+      expect((await transfer.innerText()).trim()).toBe('Transfer 1')
+
+      const barBox = (await bar.boundingBox())!
+      const transferBox = (await transfer.boundingBox())!
+      const cancelBox = (await cancel.boundingBox())!
+      const count = (await bar.getByText('1 selected').boundingBox())!
+      expect(barBox.x).toBeGreaterThanOrEqual(0)
+      expect(barBox.x + barBox.width).toBeLessThanOrEqual(375)
+      expect(transferBox.height).toBeGreaterThanOrEqual(44)
+      expect(transferBox.height).toBeLessThan(50)
+      expect(cancelBox.height).toBeGreaterThanOrEqual(44)
+      expect(count.height).toBeLessThan(25)
+    })
+  })
+}

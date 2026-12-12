@@ -616,21 +616,40 @@ const CARD_FOCUS =
       enter-from-class="translate-y-full opacity-0"
       leave-to-class="translate-y-full opacity-0"
     >
+      <!--
+        Below sm the bar spans the screen and the button reads "Transfer N"; its aria-label keeps
+        the full "Transfer N to Yoto". Centred with left-1/2, the bar could only use half the
+        screen, which wrapped the label over three lines on a phone.
+      -->
       <div
         v-if="hasSelection"
-        class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-white rounded-xl shadow-xl border border-gray-200 px-6 py-3 flex items-center gap-4 z-40"
+        data-testid="batch-bar"
+        class="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 bg-white rounded-xl shadow-xl border border-gray-200 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 sm:gap-4 z-40"
       >
-        <span class="text-sm font-medium text-gray-700"> {{ selectionCount }} selected </span>
-        <button
-          @click="handleBatchTransfer"
-          :disabled="isBatchTransferring"
-          class="btn-primary text-sm"
-        >
-          {{ isBatchTransferring ? 'Queuing...' : `Transfer ${selectionCount} to Yoto` }}
-        </button>
-        <button @click="clearSelection()" class="text-sm text-gray-500 hover:text-gray-700">
-          Cancel
-        </button>
+        <span class="text-sm font-medium text-gray-700 whitespace-nowrap">
+          {{ selectionCount }} selected
+        </span>
+        <div class="flex items-center gap-1 sm:gap-4">
+          <button
+            type="button"
+            :aria-label="isBatchTransferring ? undefined : `Transfer ${selectionCount} to Yoto`"
+            :disabled="isBatchTransferring"
+            class="btn-primary text-sm min-h-11 whitespace-nowrap"
+            @click="handleBatchTransfer"
+          >
+            <template v-if="isBatchTransferring">Queuing...</template>
+            <template v-else>
+              Transfer {{ selectionCount }}<span class="hidden sm:inline"> to Yoto</span>
+            </template>
+          </button>
+          <button
+            type="button"
+            class="min-h-11 px-3 text-sm text-gray-500 hover:text-gray-700"
+            @click="clearSelection()"
+          >
+            Cancel
+          </button>
+        </div>
       </div>
     </Transition>
   </div>

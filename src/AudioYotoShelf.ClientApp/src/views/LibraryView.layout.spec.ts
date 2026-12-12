@@ -140,7 +140,10 @@ describe('LibraryView book layouts', () => {
     expect(wrapper.get('[data-testid="book-row-b2"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.text()).toContain('2 selected')
 
-    await button(wrapper, 'Transfer 2 to Yoto').trigger('click')
+    const transfer = wrapper.get('button[aria-label="Transfer 2 to Yoto"]')
+    expect(transfer.classes()).toEqual(expect.arrayContaining(['min-h-11', 'whitespace-nowrap']))
+    expect(transfer.get('span').classes()).toEqual(['hidden', 'sm:inline'])
+    await transfer.trigger('click')
     await flushPromises()
     expect(transferApi.transferBatch).toHaveBeenCalledWith({ absLibraryItemIds: ['b1', 'b2'] })
   })
