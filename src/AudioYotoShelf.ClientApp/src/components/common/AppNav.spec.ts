@@ -129,7 +129,7 @@ describe('AppNav', () => {
       expect(link.classes()).toContain('min-h-11')
     }
     const settings = nav.wrapper.find('a[aria-label="Settings"]')
-    expect(settings.classes()).toEqual(expect.arrayContaining(['p-2', '-m-2']))
+    expect(settings.classes()).toEqual(expect.arrayContaining(['p-2', '-my-2']))
     expect(settings.classes()).toContain('focus-visible:outline-yoto-blue')
   })
 

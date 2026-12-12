@@ -93,7 +93,7 @@ const statusText = computed(() => {
           <router-link
             to="/settings"
             aria-label="Settings"
-            class="hidden md:inline-flex p-2 -m-2 rounded-lg text-gray-500 hover:text-gray-700 aria-[current=page]:text-yoto-blue focus-visible:outline-2 focus-visible:outline-yoto-blue"
+            class="hidden md:inline-flex p-2 -my-2 rounded-lg text-gray-500 hover:text-gray-700 aria-[current=page]:text-yoto-blue focus-visible:outline-2 focus-visible:outline-yoto-blue"
           >
             <svg
               aria-hidden="true"
