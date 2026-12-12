@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref, onErrorCaptured } from 'vue'
+import { ref, onErrorCaptured, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
+const route = useRoute()
 const hasError = ref(false)
 const errorMessage = ref('')
 
@@ -15,10 +17,13 @@ function retry() {
   hasError.value = false
   errorMessage.value = ''
 }
+
+// The error belongs to the page that threw it; the next page gets a fresh start.
+watch(() => route.fullPath, retry)
 </script>
 
 <template>
-  <div v-if="hasError" class="text-center py-16 px-4">
+  <div v-if="hasError" role="alert" class="text-center py-16 px-4">
     <svg
       aria-hidden="true"
       xmlns="http://www.w3.org/2000/svg"
@@ -38,14 +43,18 @@ function retry() {
     <p class="mt-2 text-sm text-gray-500 max-w-md mx-auto">
       An unexpected error occurred. Try refreshing the page or going back.
     </p>
-    <p
-      v-if="errorMessage"
-      class="mt-2 text-xs text-gray-500 font-mono bg-gray-50 rounded p-2 max-w-md mx-auto"
-    >
-      {{ errorMessage }}
-    </p>
+    <details v-if="errorMessage" class="mt-3 max-w-md mx-auto text-left">
+      <summary
+        class="cursor-pointer py-3 text-center text-sm text-gray-600 hover:text-gray-900 rounded focus-visible:outline-2 focus-visible:outline-yoto-blue"
+      >
+        Technical details
+      </summary>
+      <p class="mt-2 text-xs text-gray-600 font-mono bg-gray-100 rounded p-2 break-words">
+        {{ errorMessage }}
+      </p>
+    </details>
     <div class="mt-6 flex justify-center gap-3">
-      <button @click="retry" class="btn-primary text-sm">Try Again</button>
+      <button type="button" class="btn-primary text-sm" @click="retry">Try Again</button>
       <router-link to="/library" class="btn-secondary text-sm">Go to Library</router-link>
     </div>
   </div>

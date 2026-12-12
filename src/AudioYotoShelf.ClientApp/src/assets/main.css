@@ -5,6 +5,8 @@
   --color-yoto-blue: #2f74c0;
   --color-yoto-blue-dark: #245f9e;
   --color-yoto-green: #7bc67e;
+  /* White text on yoto-green is about 2:1; this shade (green-700) is 5.0:1. */
+  --color-yoto-green-dark: #15803d;
   --color-yoto-orange: #f5a623;
   --color-yoto-red: #d0021b;
   --color-yoto-red-dark: #a80216;
@@ -15,19 +17,28 @@
   body {
     @apply text-gray-800 antialiased;
   }
+  /* The app moves focus here after a navigation, for screen readers; a ring would only distract. */
+  main h1[tabindex='-1']:focus {
+    outline: none;
+  }
 }
 
 @layer components {
+  /* min-h-11 makes every shared button a 44px tap target. content-center keeps the label
+     centred when a screen overrides the display with block or inline-block. */
   .btn-primary {
-    @apply bg-yoto-blue text-white px-4 py-2 rounded-lg font-medium
+    @apply inline-flex min-h-11 items-center justify-center content-center
+           bg-yoto-blue text-white px-4 py-2 rounded-lg font-medium
            hover:bg-yoto-blue-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-secondary {
-    @apply bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium
+    @apply inline-flex min-h-11 items-center justify-center content-center
+           bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium
            hover:bg-gray-300 transition-colors;
   }
   .btn-danger {
-    @apply bg-yoto-red text-white px-4 py-2 rounded-lg font-medium
+    @apply inline-flex min-h-11 items-center justify-center content-center
+           bg-yoto-red text-white px-4 py-2 rounded-lg font-medium
            hover:bg-yoto-red-dark transition-colors;
   }
   .card {

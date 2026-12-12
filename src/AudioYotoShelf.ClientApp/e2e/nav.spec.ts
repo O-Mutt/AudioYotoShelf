@@ -41,6 +41,33 @@ test.describe('on a 375px phone', () => {
     await expect(page).toHaveURL(/\/transfers/)
     await expect(menuButton).toHaveAttribute('aria-expanded', 'false')
   })
+
+  test('Escape closes the menu and returns focus to its button', async ({ page }) => {
+    await signIn(page)
+    const menuButton = page.getByRole('button', { name: 'Menu' })
+    expect((await menuButton.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+
+    await menuButton.click()
+    const transfers = page.getByRole('link', { name: 'Transfers' })
+    expect((await transfers.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+    await transfers.focus()
+    await page.keyboard.press('Escape')
+
+    await expect(menuButton).toHaveAttribute('aria-expanded', 'false')
+    await expect(menuButton).toBeFocused()
+  })
+
+  test('every shared button is at least 44px tall', async ({ page }) => {
+    await signIn(page)
+    await page.goto('/settings')
+    await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+
+    const heights = await page
+      .locator('.btn-primary:visible, .btn-secondary:visible, .btn-danger:visible')
+      .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height))
+    expect(heights.length).toBeGreaterThan(0)
+    for (const height of heights) expect(height).toBeGreaterThanOrEqual(44)
+  })
 })
 
 test('on a desktop the links show without a menu button', async ({ page }) => {
@@ -49,4 +76,34 @@ test('on a desktop the links show without a menu button', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Transfers' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Menu' })).toBeHidden()
+})
+
+test('each page has its own title, and a nav link moves focus to its heading', async ({ page }) => {
+  await signIn(page)
+  await expect(page).toHaveTitle('Library · AudioYotoShelf')
+
+  await page.getByRole('link', { name: 'Transfers' }).click()
+
+  await expect(page).toHaveTitle('Transfers · AudioYotoShelf')
+  await expect(page.getByRole('heading', { name: 'Transfers', level: 1 })).toBeFocused()
+  await expect(page.getByRole('link', { name: 'Transfers' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+})
+
+test('Skip to content is the first tab stop and moves focus to the main content', async ({
+  page,
+}) => {
+  await signIn(page)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible()
+
+  await page.keyboard.press('Tab')
+  const skip = page.getByRole('link', { name: 'Skip to content' })
+  await expect(skip).toBeFocused()
+  await expect(skip).toBeVisible()
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeFocused()
 })

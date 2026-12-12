@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -9,6 +9,15 @@ const route = useRoute()
 
 const menuOpen = ref(false)
 const menuId = 'app-nav-menu'
+const menuButton = ref<HTMLButtonElement | null>(null)
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !menuOpen.value) return
+  menuOpen.value = false
+  menuButton.value?.focus()
+}
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 function logout() {
   menuOpen.value = false
@@ -33,14 +42,14 @@ const links = computed(() =>
 )
 
 const statusDot = computed(() => {
-  if (connectionStore.isFullyConnected) return 'bg-green-400'
-  if (connectionStore.isAbsConnected) return 'bg-yellow-400'
-  return 'bg-red-400'
+  if (connectionStore.isFullyConnected) return 'bg-yoto-green'
+  if (connectionStore.isAbsConnected) return 'bg-yoto-orange'
+  return 'bg-yoto-red'
 })
 
 const statusText = computed(() => {
   if (connectionStore.isFullyConnected) return 'Connected'
-  if (connectionStore.isAbsConnected) return 'ABS Only'
+  if (connectionStore.isAbsConnected) return 'Yoto not connected'
   return 'Not Connected'
 })
 </script>
@@ -58,8 +67,7 @@ const statusText = computed(() => {
             v-for="link in links"
             :key="link.to"
             :to="link.to"
-            class="hidden md:inline text-gray-600 hover:text-gray-900 font-medium"
-            active-class="text-yoto-blue"
+            class="hidden md:inline-flex items-center h-16 border-y-2 border-transparent text-gray-600 hover:text-gray-900 font-medium aria-[current=page]:border-b-yoto-blue aria-[current=page]:text-yoto-blue"
           >
             {{ link.label }}
           </router-link>
@@ -85,7 +93,7 @@ const statusText = computed(() => {
           <router-link
             to="/settings"
             aria-label="Settings"
-            class="hidden md:inline text-gray-500 hover:text-gray-700"
+            class="hidden md:inline-flex p-2 -my-2 rounded-lg text-gray-500 hover:text-gray-700 aria-[current=page]:text-yoto-blue focus-visible:outline-2 focus-visible:outline-yoto-blue"
           >
             <svg
               aria-hidden="true"
@@ -120,7 +128,8 @@ const statusText = computed(() => {
 
           <button
             type="button"
-            class="md:hidden -mr-2 p-2 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100"
+            ref="menuButton"
+            class="md:hidden -mr-2 p-2.5 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100"
             :aria-expanded="menuOpen"
             :aria-controls="menuId"
             aria-label="Menu"
@@ -162,15 +171,13 @@ const statusText = computed(() => {
         v-for="link in links"
         :key="link.to"
         :to="link.to"
-        class="block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium"
-        active-class="text-yoto-blue"
+        class="flex items-center min-h-11 rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium aria-[current=page]:bg-yoto-blue/10 aria-[current=page]:text-yoto-blue"
       >
         {{ link.label }}
       </router-link>
       <router-link
         to="/settings"
-        class="block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium"
-        active-class="text-yoto-blue"
+        class="flex items-center min-h-11 rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium aria-[current=page]:bg-yoto-blue/10 aria-[current=page]:text-yoto-blue"
       >
         Settings
       </router-link>
@@ -182,7 +189,7 @@ const statusText = computed(() => {
           v-if="connectionStore.isAbsConnected"
           type="button"
           @click="logout"
-          class="ml-auto text-sm text-gray-500 hover:text-yoto-red"
+          class="ml-auto min-h-11 text-sm text-gray-500 hover:text-yoto-red"
         >
           Logout
         </button>
