@@ -242,7 +242,7 @@ const CARD_FOCUS =
           type="search"
           aria-label="Search books"
           placeholder="Search by title, author..."
-          class="input-field pl-10 pr-8 w-full"
+          class="input-field pl-10 pr-8 w-full placeholder:text-gray-500"
         />
         <button
           v-if="libraryStore.searchQuery"

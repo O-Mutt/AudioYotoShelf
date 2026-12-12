@@ -118,6 +118,7 @@ describe('LibraryView', () => {
 
       expect(wrapper.find('select[aria-label="Library"]').exists()).toBe(true)
       const search = wrapper.get('input[aria-label="Search books"]')
+      expect(search.classes()).toContain('placeholder:text-gray-500')
       expect(wrapper.get('label[for="library-sort"]').text()).toBe('Sort by')
       expect(wrapper.find('select#library-sort').exists()).toBe(true)
       expect(wrapper.find('button[aria-label="Sort ascending"]').exists()).toBe(true)

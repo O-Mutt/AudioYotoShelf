@@ -172,7 +172,7 @@ async function transferSeries() {
             <div class="flex items-center space-x-2">
               <span
                 v-if="book.sequence"
-                class="px-2 py-0.5 bg-yoto-blue/10 text-yoto-blue text-xs font-bold rounded-full"
+                class="px-2 py-0.5 bg-yoto-blue/10 text-yoto-blue-dark text-xs font-bold rounded-full"
               >
                 #{{ book.sequence }}
               </span>

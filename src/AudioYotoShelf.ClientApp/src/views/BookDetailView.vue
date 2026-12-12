@@ -191,7 +191,7 @@ async function queueTransfer(allowOversized: boolean) {
                 },
               }"
               :data-test="`series-chip-${s.id}`"
-              class="px-3 py-1 bg-yoto-blue/10 text-yoto-blue rounded-full text-sm font-medium hover:bg-yoto-blue/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              class="px-3 py-1 bg-yoto-blue/10 text-yoto-blue-dark rounded-full text-sm font-medium hover:bg-yoto-blue/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             >
               {{ s.name }} {{ s.sequence ? `#${s.sequence}` : '' }}
             </RouterLink>

@@ -186,6 +186,8 @@ describe('BookDetailView', () => {
     expect(wrapper.get('[data-test="series-chip-hp"]').attributes('href')).toBe(
       '/series/hp?libraryId=lib-1',
     )
+    // yoto-blue on its own 10% tint is about 4.1:1; the dark shade reaches 5.5:1.
+    expect(wrapper.get('[data-test="series-chip-hp"]').classes()).toContain('text-yoto-blue-dark')
   })
 
   it('stacks the cover above the details below sm', async () => {

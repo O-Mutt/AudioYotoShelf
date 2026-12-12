@@ -132,6 +132,8 @@ describe('SeriesDetailView', () => {
     expect(row.get('img').attributes('alt')).toBe('')
     expect(row.get('svg').attributes('aria-hidden')).toBe('true')
     expect(row.classes()).toContain('focus-visible:outline-2')
+    expect(row.text()).toContain('#1')
+    expect(row.find('.text-yoto-blue-dark').text()).toBe('#1')
 
     await row.trigger('click')
     await flushPromises()
