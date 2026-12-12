@@ -218,7 +218,7 @@ async function logout() {
               target="_blank"
               rel="noopener"
               data-test="hangfire-link"
-              class="text-blue-700 hover:underline"
+              class="text-yoto-blue hover:underline"
             >
               Hangfire Dashboard (Background Jobs, opens in a new tab)
             </a>
