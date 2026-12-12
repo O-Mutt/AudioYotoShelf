@@ -1,4 +1,5 @@
 using AudioYotoShelf.Core;
+using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.DTOs.Yoto;
@@ -26,6 +27,10 @@ public class TransferOrchestrator(
     ITransferProgressNotifier notifier,
     IConfiguration configuration,
     TransferMetrics metrics,
+    TransferRuns runs,
+    IProgressHeartbeat heartbeat,
+    TransferTimeouts timeouts,
+    TimeProvider clock,
     ILogger<TransferOrchestrator> logger) : ITransferOrchestrator
 {
     // The ErrorMessage column is bounded; a longer message is cut rather than failing the save.
@@ -73,6 +78,7 @@ public class TransferOrchestrator(
             transfer.ProgressPercent = 0;
             transfer.CompletedAt = null;
             transfer.AllowOversized = request.AllowOversized;
+            transfer.LastProgressAt = clock.GetUtcNow();
         }
         else
         {
@@ -89,12 +95,18 @@ public class TransferOrchestrator(
                 OverrideMinAge = request.OverrideMinAge,
                 OverrideMaxAge = request.OverrideMaxAge,
                 AllowOversized = request.AllowOversized,
-                Status = TransferStatus.Pending
+                Status = TransferStatus.Pending,
+                LastProgressAt = clock.GetUtcNow()
             };
             db.CardTransfers.Add(transfer);
         }
 
         await db.SaveChangesAsync(ct);
+
+        // From here every step uses the run's token, which Cancel and the watchdog can fire while a
+        // download or ffmpeg is in progress, not just between steps.
+        using var run = runs.Start(transfer.Id, ct);
+        ct = run.Token;
 
         IEnumerable<string> extractedChapterFiles = [];
         try
@@ -182,7 +194,24 @@ public class TransferOrchestrator(
             await NotifyAsync(transfer, StepLabel(TransferStatus.Failed), CancellationToken.None);
             throw new CardCapacityExceededException(ex.Refusal, MapToResponse(transfer));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (run.ServerStopping)
+        {
+            // The status is left as it is so Hangfire's re-run at the next start carries the transfer
+            // on. Marking it Cancelled made that re-run stop at once, and the job then said Completed.
+            logger.LogInformation("Transfer {TransferId} stopped by server shutdown; Hangfire resumes it", transfer.Id);
+            throw;
+        }
+        catch (Exception ex) when (StalledReason(run, ex) is { } reason)
+        {
+            logger.LogWarning("Transfer {TransferId} stopped by the watchdog: {Reason}", transfer.Id, reason);
+            metrics.RecordFailed();
+            transfer.Status = TransferStatus.Failed;
+            transfer.ErrorMessage = reason[..Math.Min(reason.Length, MaxStoredErrorLength)];
+            await db.SaveChangesAsync(CancellationToken.None);
+            await NotifyAsync(transfer, StepLabel(TransferStatus.Failed), CancellationToken.None);
+            throw new TransferStalledException(reason);
+        }
+        catch (OperationCanceledException ex) when (ex is TransferCancelledException || run.Cancelled)
         {
             transfer.Status = TransferStatus.Cancelled;
             await db.SaveChangesAsync(CancellationToken.None);
@@ -191,6 +220,8 @@ public class TransferOrchestrator(
         }
         catch (Exception ex)
         {
+            // Also an OperationCanceledException nobody asked for, such as an HttpClient timeout:
+            // marked Cancelled, it would never be retried.
             logger.LogError(ex, "Transfer failed: {TransferId}", transfer.Id);
             metrics.RecordFailed();
             transfer.Status = TransferStatus.Failed;
@@ -249,6 +280,11 @@ public class TransferOrchestrator(
                     book.Id, seriesDetail.Name);
                 if (ex.Transfer is { } notSent)
                     results.Add(notSent);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // The server is stopping: the books left are for Hangfire's re-run, not to be tried now.
+                throw;
             }
             catch (Exception ex)
             {
@@ -310,6 +346,10 @@ public class TransferOrchestrator(
 
         transfer.Status = TransferStatus.Cancelled;
         await db.SaveChangesAsync(ct);
+
+        // The status alone is read only between steps. Firing the run's token also stops a download
+        // or ffmpeg in progress, so the job ends now and frees its Hangfire worker.
+        runs.Cancel(transferId);
         // Don't clean up temp files here — the running job's finally block handles cleanup.
         // Deleting files while a background job is still writing causes FileNotFoundException.
     }
@@ -456,9 +496,12 @@ public class TransferOrchestrator(
 
                 if (!downloaded)
                 {
-                    await DownloadToFileAsync(user, item.Id, singleFile.Ino, tempInputPath, ct);
+                    await DownloadToFileAsync(user, item.Id, singleFile.Ino, tempInputPath, transfer.Id, ct);
                     downloaded = true;
                 }
+
+                // Cutting a long book sends no live message, so the watchdog is told here.
+                await heartbeat.TransferProgressedAsync(transfer.Id);
 
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
                     tempInputPath, chapter.Start, chapter.End, "m4a", ct);
@@ -578,7 +621,7 @@ public class TransferOrchestrator(
                 // Direct download from ABS — need to buffer to temp file for content-length
                 var tempPath = Path.Combine(TempDir, $"{TempFilePrefix(transfer.Id)}_track{i}.tmp");
                 ReportTrack(TrackPhase.Downloading, null, $"Downloading track {i + 1}/{mappings.Count} from Audiobookshelf…");
-                contentType = await DownloadToFileAsync(user!, transfer.AbsLibraryItemId, mapping.AbsFileIno, tempPath, ct);
+                contentType = await DownloadToFileAsync(user!, transfer.AbsLibraryItemId, mapping.AbsFileIno, tempPath, transfer.Id, ct);
                 audioStream = File.OpenRead(tempPath);
                 contentLength = new FileInfo(tempPath).Length;
             }
@@ -649,6 +692,8 @@ public class TransferOrchestrator(
         for (int i = 0; i < mappings.Count; i++)
         {
             var mapping = mappings[i];
+            // Icons for a long book can take many minutes with no live message; the watchdog is told per icon.
+            await heartbeat.TransferProgressedAsync(mapping.CardTransferId);
             var prompt = iconService.BuildChapterIconPrompt(mapping.ChapterTitle, bookTitle, primaryGenre);
             var contentHash = ComputeContentHash(prompt);
 
@@ -814,7 +859,7 @@ public class TransferOrchestrator(
     /// second per track before moving on, because it decoded the bytes as the wrong format.
     /// </summary>
     private async Task<string> DownloadToFileAsync(
-        UserConnection user, string itemId, string fileIno, string outputPath, CancellationToken ct)
+        UserConnection user, string itemId, string fileIno, string outputPath, Guid transferId, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
 
@@ -822,7 +867,9 @@ public class TransferOrchestrator(
             user.AudiobookshelfUrl, user.AudiobookshelfToken!, itemId, fileIno, ct);
         await using (sourceStream)
         await using (var fileStream = File.Create(outputPath))
-            await sourceStream.CopyToAsync(fileStream, ct);
+            await IdleTimeoutCopy.CopyAsync(
+                sourceStream, fileStream, timeouts.DownloadIdleTimeout, clock,
+                bytes => _ = heartbeat.TransferProgressedAsync(transferId), ct);
 
         var fileSize = new FileInfo(outputPath).Length;
         logger.LogInformation("Downloaded {FileIno} to {Path} ({Size} bytes, {ContentType})",
@@ -830,13 +877,27 @@ public class TransferOrchestrator(
         return contentType;
     }
 
-    /// <summary>Re-reads the transfer from the database, because Cancel is a write made by another request.</summary>
+    /// <summary>
+    /// Re-reads the transfer from the database, because Cancel and the watchdog are writes made
+    /// elsewhere: another request, or another process whose token cannot reach this run.
+    /// </summary>
     private async Task ThrowIfCancelledAsync(CardTransfer transfer, CancellationToken ct)
     {
         await db.Entry(transfer).ReloadAsync(ct);
         if (transfer.Status == TransferStatus.Cancelled)
-            throw new OperationCanceledException("Transfer was cancelled");
+            throw new TransferCancelledException();
+        // Failed is written only by this run's own catch blocks, or by the watchdog.
+        if (transfer.Status == TransferStatus.Failed)
+            throw new TransferStalledException(transfer.ErrorMessage ?? "The transfer was stopped");
     }
+
+    /// <summary>The watchdog's reason when it stopped this run, or null when something else ended it.</summary>
+    private static string? StalledReason(TransferRuns.Run run, Exception ex) => ex switch
+    {
+        TransferStalledException stalled => stalled.Message,
+        OperationCanceledException => run.FailureReason,
+        _ => null
+    };
 
     private async Task UpdateStatus(
         CardTransfer transfer, TransferStatus status, int progress, CancellationToken ct)
@@ -865,6 +926,10 @@ public class TransferOrchestrator(
             // Progress is best-effort; never fail a transfer because a notification didn't send.
             logger.LogDebug(ex, "Progress notification failed for transfer {TransferId}", transfer.Id);
         }
+
+        // After the send, so a heartbeat write never reorders live messages sent without awaiting.
+        // It writes at most once per interval and never throws.
+        await heartbeat.TransferProgressedAsync(transfer.Id);
     }
 
     private static string StepLabel(TransferStatus status) => status switch

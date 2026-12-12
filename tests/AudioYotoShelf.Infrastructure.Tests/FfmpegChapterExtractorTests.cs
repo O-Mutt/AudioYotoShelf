@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
@@ -27,7 +28,7 @@ public class FfmpegChapterExtractorTests : IDisposable
     {
         // ffmpeg arguments format numbers with the current culture; pin it so "12.500" is not "12,500".
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        _sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), _runner);
+        _sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), _runner, new TransferTimeouts());
     }
 
     public void Dispose()
@@ -154,6 +155,79 @@ public class FfmpegChapterExtractorTests : IDisposable
     // =========================================================================
     // ExtractChapterAsync
     // =========================================================================
+
+    // --- Time limits (#184): a hung ffmpeg is killed by the runner after the limit given here.
+
+    [Fact]
+    public async Task ExtractChapterAsync_ALateChapterOfALongBook_GetsTimeForTheAudioReadUpToItsEnd()
+    {
+        // -ss after -i reads the input from its start, so a chapter ending at 20 hours reads 20 hours.
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+
+        await _sut.ExtractChapterAsync(input, 19.5 * 3600, 20 * 3600);
+
+        _runner.Timeouts.Should().Equal(TimeSpan.FromMinutes(20));
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_AnEarlyChapter_GetsTheFloor()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+
+        await _sut.ExtractChapterAsync(input, 0, 600);
+
+        _runner.Timeouts.Should().Equal(TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task ConcatenateAsync_GetsTimeForTheLongestAudioItsInputsCouldHold()
+    {
+        // 2 x 7.2 MB at 32 kbps (4000 bytes a second) is 3600 s: one hour, which a custom 10 minutes
+        // per hour turns into 10 minutes, above the 5-minute floor.
+        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), _runner,
+            new TransferTimeouts { FfmpegTimeoutPerAudioHour = TimeSpan.FromMinutes(10) });
+        var first = NewInputFile();
+        var second = NewInputFile();
+        File.WriteAllBytes(first, new byte[7_200_000]);
+        File.WriteAllBytes(second, new byte[7_200_000]);
+        FfmpegWritesItsOutputFile();
+
+        await sut.ConcatenateAsync([first, second]);
+
+        _runner.Timeouts.Should().Equal(TimeSpan.FromMinutes(10));
+    }
+
+    [Fact]
+    public async Task ProbeDurationAsync_GetsTheFloor()
+    {
+        _runner.Result = new ProcessResult(0, "", "12.5\n");
+
+        await _sut.ProbeDurationAsync("/tmp/book.m4b");
+
+        _runner.Timeouts.Should().Equal(TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_FfmpegTimedOut_ThrowsTheTimeoutAndDeletesThePartialOutput()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        string? output = null;
+        var write = _runner.OnRun!;
+        _runner.OnRun = args =>
+        {
+            write(args);
+            output = QuotedPaths(args).Last();
+        };
+        _runner.Failure = new TimeoutException("ffmpeg did not finish within 5 minutes and was stopped.");
+
+        var act = () => _sut.ExtractChapterAsync(input, 0, 60);
+
+        await act.Should().ThrowAsync<TimeoutException>();
+        File.Exists(output).Should().BeFalse();
+    }
 
     [Fact]
     public async Task ExtractChapterAsync_CutsTheChapterBoundsWithoutReencoding()
@@ -514,7 +588,7 @@ public class FfmpegChapterExtractorTests : IDisposable
     public async Task ExtractChapterAsync_PartialOutputCannotBeDeleted_StillThrowsFfmpegsErrorAndWarns()
     {
         var logger = new Mock<ILogger<FfmpegChapterExtractor>>();
-        var sut = new FfmpegChapterExtractor(logger.Object, _runner);
+        var sut = new FfmpegChapterExtractor(logger.Object, _runner, new TransferTimeouts());
         string? output = null;
         // A directory at the output path makes File.Delete throw.
         _runner.OnRun = args => Directory.CreateDirectory(output = QuotedPaths(args).Last());
@@ -601,6 +675,8 @@ public class FfmpegChapterExtractorTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(new TransferTimeouts());
         services.AddSingleton<IProcessRunner, SystemProcessRunner>();
         services.AddScoped<IChapterExtractor, FfmpegChapterExtractor>();
         using var provider = services.BuildServiceProvider();
@@ -633,7 +709,7 @@ public class FfmpegChapterExtractorTests : IDisposable
     public async Task ProbeDurationAsync_ReadsTheDurationFfprobePrints()
     {
         var runner = new FakeProcessRunner { Result = new ProcessResult(0, "", "7213.418000\n") };
-        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner);
+        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner, new TransferTimeouts());
 
         var seconds = await sut.ProbeDurationAsync("/tmp/book.m4b");
 
@@ -651,7 +727,7 @@ public class FfmpegChapterExtractorTests : IDisposable
     public async Task ProbeDurationAsync_WithoutAUsableDuration_ReturnsNull(int exitCode, string output)
     {
         var runner = new FakeProcessRunner { Result = new ProcessResult(exitCode, "Invalid data", output) };
-        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner);
+        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner, new TransferTimeouts());
 
         (await sut.ProbeDurationAsync("/tmp/book.m4b")).Should().BeNull();
     }
@@ -660,7 +736,7 @@ public class FfmpegChapterExtractorTests : IDisposable
     public async Task ProbeDurationAsync_WhenFfprobeCannotStart_ReturnsNull()
     {
         var runner = new FakeProcessRunner { Failure = new System.ComponentModel.Win32Exception("ffprobe not found") };
-        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner);
+        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner, new TransferTimeouts());
 
         (await sut.ProbeDurationAsync("/tmp/book.m4b")).Should().BeNull();
     }
@@ -669,7 +745,7 @@ public class FfmpegChapterExtractorTests : IDisposable
     public async Task ProbeDurationAsync_Cancelled_Throws()
     {
         var runner = new FakeProcessRunner { Failure = new OperationCanceledException() };
-        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner);
+        var sut = new FfmpegChapterExtractor(Mock.Of<ILogger<FfmpegChapterExtractor>>(), runner, new TransferTimeouts());
 
         var act = () => sut.ProbeDurationAsync("/tmp/book.m4b");
 
@@ -679,14 +755,16 @@ public class FfmpegChapterExtractorTests : IDisposable
     private sealed class FakeProcessRunner : IProcessRunner
     {
         public List<Call> Calls { get; } = [];
+        public List<TimeSpan> Timeouts { get; } = [];
         public ProcessResult Result { get; set; } = new(0, "");
         public Exception? Failure { get; set; }
         public Action<string>? OnRun { get; set; }
 
         public Task<ProcessResult> RunAsync(
-            string fileName, string arguments, bool captureStandardError, CancellationToken ct)
+            string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct)
         {
             Calls.Add(new Call(fileName, arguments, captureStandardError, ct));
+            Timeouts.Add(timeout);
             // OnRun first: a real ffmpeg has usually written part of its output before it fails or is cancelled.
             OnRun?.Invoke(arguments);
             if (Failure is not null) return Task.FromException<ProcessResult>(Failure);

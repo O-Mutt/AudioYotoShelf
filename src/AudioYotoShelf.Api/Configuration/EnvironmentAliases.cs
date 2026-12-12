@@ -35,6 +35,9 @@ public static class EnvironmentAliases
         ["LOG_LEVEL"] = "Serilog:MinimumLevel:Default",
         ["SEQ_URL"] = "Serilog:SeqUrl",
         ["TRANSFER_TEMP_DIR"] = "Transfer:TempDirectory",
+        ["TRANSFER_DOWNLOAD_IDLE_TIMEOUT"] = "Transfer:DownloadIdleTimeout",
+        ["TRANSFER_FFMPEG_TIMEOUT_FLOOR"] = "Transfer:FfmpegTimeoutFloor",
+        ["TRANSFER_STALLED_AFTER"] = "Transfer:StalledAfter",
         ["HANGFIRE_DASHBOARD_ENABLED"] = "Hangfire:DashboardEnabled",
     };
 

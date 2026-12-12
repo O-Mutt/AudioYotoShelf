@@ -17,6 +17,7 @@ public interface IProcessRunner
     /// Throws if the program cannot be started (for example, it is not installed).
     /// When <paramref name="captureStandardError"/> is false, <see cref="ProcessResult.StandardError"/> is empty.
     /// </summary>
+    /// <exception cref="TimeoutException">The process ran longer than <paramref name="timeout"/>; it was killed.</exception>
     Task<ProcessResult> RunAsync(
-        string fileName, string arguments, bool captureStandardError, CancellationToken ct);
+        string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct);
 }

@@ -4,14 +4,18 @@ using Microsoft.Extensions.Logging;
 namespace AudioYotoShelf.Infrastructure.Services;
 
 /// <summary>The real <see cref="IProcessRunner"/>: starts an operating-system process.</summary>
-public sealed class SystemProcessRunner(ILogger<SystemProcessRunner> logger) : IProcessRunner
+public sealed class SystemProcessRunner(ILogger<SystemProcessRunner> logger, TimeProvider clock) : IProcessRunner
 {
     // A killed process stuck in uninterruptible I/O may never exit; the caller's error matters more than reaping it.
     private static readonly TimeSpan ExitWaitAfterKill = TimeSpan.FromSeconds(5);
 
     public async Task<ProcessResult> RunAsync(
-        string fileName, string arguments, bool captureStandardError, CancellationToken ct)
+        string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct)
     {
+        // Started before the process, so the limit covers all of it; a hung ffmpeg held a transfer for good (#184).
+        using var deadline = new CancellationTokenSource(timeout, clock);
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -30,13 +34,19 @@ public sealed class SystemProcessRunner(ILogger<SystemProcessRunner> logger) : I
         try
         {
             // Both pipes are drained even when unused: a child that fills a pipe nobody reads blocks forever.
-            var stdout = process.StandardOutput.ReadToEndAsync(ct);
-            var stderr = process.StandardError.ReadToEndAsync(ct);
-            await process.WaitForExitAsync(ct);
+            var stdout = process.StandardOutput.ReadToEndAsync(run.Token);
+            var stderr = process.StandardError.ReadToEndAsync(run.Token);
+            await process.WaitForExitAsync(run.Token);
             var standardOutput = await stdout;
             var standardError = await stderr;
 
             return new ProcessResult(process.ExitCode, captureStandardError ? standardError : "", standardOutput);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            await StopAsync(process, fileName);
+            logger.LogWarning("{FileName} ran longer than {Timeout} and was killed", fileName, timeout);
+            throw new TimeoutException($"{fileName} did not finish within {DurationText.Describe(timeout)} and was stopped.");
         }
         catch
         {

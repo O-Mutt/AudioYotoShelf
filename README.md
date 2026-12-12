@@ -158,6 +158,9 @@ local `.env` (copied from [`.env.example`](.env.example)). Each also has an ASP.
 | `LOG_LEVEL` | `Information` | `Verbose`, `Debug`, `Information`, `Warning` or `Error` |
 | `SEQ_URL` | — | Also ship logs to a [Seq](https://datalust.co/seq) server |
 | `TRANSFER_TEMP_DIR` | `/app/temp` | Scratch space for downloaded and split audio; must be writable by the container user |
+| `TRANSFER_DOWNLOAD_IDLE_TIMEOUT` | `00:02:00` | An Audiobookshelf download that receives no bytes for this long fails |
+| `TRANSFER_FFMPEG_TIMEOUT_FLOOR` | `00:05:00` | The least time an ffmpeg run gets before it is killed; longer audio gets 1 minute per hour |
+| `TRANSFER_STALLED_AFTER` | `00:30:00` | A running transfer or card send with no progress for this long is marked Failed |
 | `BRIDGE_PORT` | `8080` | Compose only: the host port the app is published on |
 | `AYS_TAG` | `latest` | Compose only: the published image tag to pull |
 

@@ -40,7 +40,8 @@ public class TransferTrackStateTests : IDisposable
             _dbFixture.DbContext, _abs.Object, _yoto.Object, Mock.Of<IIconGenerationService>(),
             Mock.Of<IAgeSuggestionService>(), Mock.Of<IChapterExtractor>(),
             new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()), _notifier, configuration,
-            new TransferMetrics(), Mock.Of<ILogger<TransferOrchestrator>>());
+            new TransferMetrics(), new TransferRuns(), Mock.Of<IProgressHeartbeat>(), new TransferTimeouts(),
+            TimeProvider.System, Mock.Of<ILogger<TransferOrchestrator>>());
 
         _abs.Setup(a => a.DownloadAudioFileWithMetadataAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))

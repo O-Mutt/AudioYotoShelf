@@ -1,0 +1,116 @@
+# Spec: transfer hang guards
+
+**Status:** Implemented (issue #184)
+**Scope:** the time limits on a book transfer and a card send, how Cancel stops a running job, the
+watchdog that fails a job with no progress, and what a server restart does to a running transfer.
+
+## 1. Problem
+
+A transfer could stay "Downloading" for good. Nothing failed it and Cancel could not stop it. The
+server has two Hangfire workers for transfers, so one hung job also made card sets and other
+transfers wait behind it while they showed "Sending".
+
+- The Audiobookshelf download reads the body after the HttpClient timeout stops applying, so a
+  socket that stopped sending held the job for good.
+- ffmpeg had no time limit.
+- Cancel wrote only the status. The job read it between steps, so it could not stop a download or
+  an ffmpeg run in progress.
+- Nothing failed a job that stopped reporting.
+- A graceful shutdown marked the running transfer Cancelled. Hangfire's re-run then stopped at once,
+  and the job reported "Completed" for it.
+
+## 2. Settings
+
+All are in the `Transfer` section (`TransferTimeouts`) and use the `hh:mm:ss` format. Startup fails
+on a zero or negative value, and when `StalledAfter` is not longer than `ProgressWriteInterval`.
+
+| Key | Environment alias | Default | What it limits |
+| --- | --- | --- | --- |
+| `Transfer:DownloadIdleTimeout` | `TRANSFER_DOWNLOAD_IDLE_TIMEOUT` | `00:02:00` | Time with no bytes from Audiobookshelf |
+| `Transfer:FfmpegTimeoutFloor` | `TRANSFER_FFMPEG_TIMEOUT_FLOOR` | `00:05:00` | Least time any ffmpeg or ffprobe run gets |
+| `Transfer:FfmpegTimeoutPerAudioHour` | — | `00:01:00` | Extra ffmpeg time per hour of audio read |
+| `Transfer:StalledAfter` | `TRANSFER_STALLED_AFTER` | `00:30:00` | Time with no progress before the watchdog fails a job |
+| `Transfer:ProgressWriteInterval` | — | `00:00:30` | Least time between two writes of `LastProgressAt` |
+
+## 3. Download idle timeout
+
+Both orchestrators copy the download body through `IdleTimeoutCopy`. Each read must return bytes
+within `DownloadIdleTimeout`. When it does not, the read is cancelled and the transfer or card fails
+with "The Audiobookshelf download stalled: no data arrived for 2 minutes." A slow download that keeps
+sending is not limited. Time spent writing to disk does not count.
+
+## 4. ffmpeg time limit
+
+`IProcessRunner.RunAsync` takes a time limit. When it passes, `SystemProcessRunner` kills the whole
+process tree and throws `TimeoutException`, and the transfer fails with that message.
+`FfmpegChapterExtractor` sets the limit to `FfmpegTimeoutPerAudioHour` for each hour of audio, and
+never less than `FfmpegTimeoutFloor`:
+
+- A chapter cut reads the input from its start to the chapter's end (`-ss` comes after `-i`), so the
+  chapter's end time is the length used.
+- A merge or a split has no length given, so it uses the longest audio the input files could hold
+  at 32 kbps.
+- ffprobe and the startup `ffmpeg -version` check get the floor.
+
+## 5. Cancel
+
+`TransferRuns` (one per process) holds a `CancellationTokenSource` for each running transfer and
+card send, linked to the Hangfire job token. Every step of the run uses that token.
+`CancelTransferAsync` writes Cancelled and then cancels the token, so a download or ffmpeg run stops
+at once and the worker is free. The job still reads the status between steps, which covers a run in
+another process.
+
+The job ends a run as follows:
+
+| What stopped it | Status written | Hangfire |
+| --- | --- | --- |
+| Cancel | Cancelled | not retried |
+| Watchdog | Failed, with the watchdog's reason | not retried (`TransferStalledException`) |
+| Server shutdown (job token) | left as it was | the job is requeued and resumes |
+| Any other exception, including an HttpClient timeout | Failed | retried as set on the job |
+
+## 6. Watchdog
+
+`CardTransfer.LastProgressAt` and `Playlist.LastProgressAt` record the last progress of a run. The
+run sets it when it starts. `ProgressHeartbeat` then writes it, at most once per
+`ProgressWriteInterval`, through a database context of its own, because progress also arrives from
+upload callbacks that are not awaited. A transfer writes it on every live message, each chapter cut,
+each icon and each downloaded chunk. A card send writes it on each downloaded chunk, chapter cut,
+upload progress report and finished book.
+
+`TransferWatchdog.FailStalledAsync` marks as Failed, with "No progress for 30 minutes":
+
+- a transfer in DownloadingAudio, UploadingToYoto, AwaitingTranscode, GeneratingIcons or
+  CreatingCard;
+- a card in Transferring;
+
+whose `LastProgressAt` is older than `StalledAfter`. A row from before the column existed is judged
+by `UpdatedAt` (and a card by `StatusChangedAt` first). Pending transfers and Queued cards can wait
+for a worker, so they are left alone. The watchdog then interrupts the run if it is in this
+process and pushes the change to the Transfers and series pages.
+
+It runs:
+
+- at startup, after the migrations and before the Hangfire server starts;
+- every 5 minutes as the recurring job `transfer-watchdog`, on the `maintenance` queue. A second
+  Hangfire server with one worker works only that queue, because hung transfers can hold both
+  transfer workers.
+
+## 7. Server shutdown and restart
+
+When the Hangfire job token is cancelled, the transfer keeps its status and the job is requeued.
+At the next start Hangfire runs it again, the transfer is reset to Pending and carries on, and the
+tracks already on Yoto are reused (see [transfer-retry-resilience.md](transfer-retry-resilience.md)).
+The book and retry jobs push "Completed" only when the run returned a Completed transfer.
+
+A card send stopped by a shutdown stays Transferring, which the card set job sends again when
+Hangfire re-runs it.
+
+A transfer whose last progress is older than `StalledAfter` when the server starts is failed by the
+startup check. If Hangfire still runs its job, the run resets it and carries on.
+
+## 8. Known gaps
+
+- Cancel and the watchdog reach a run in another process only through the status it reads at its
+  next step. A card send does not read its status between steps, so the watchdog's Failed reaches
+  a card send in another process only when that run ends.

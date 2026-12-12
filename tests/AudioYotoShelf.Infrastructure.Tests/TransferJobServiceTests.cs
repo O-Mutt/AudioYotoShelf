@@ -3,6 +3,7 @@ using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.Enums;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
+using AudioYotoShelf.Infrastructure.Services;
 using AudioYotoShelf.Infrastructure.Services.BackgroundJobs;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -342,6 +343,105 @@ public class TransferJobServiceTests
 
     // --- Registration
 
+    // =========================================================================
+    // #184: no "Completed" for a run that did not complete, and no retry of a run the watchdog failed.
+    // =========================================================================
+
+    private static TransferResponse ResponseWith(TransferStatus status) =>
+        new(Guid.NewGuid(), "item-1", "Book", null, null, null, status, 0, null,
+            new AgeRangeResponse(5, 10, "n/a", AgeRangeSource.Default, null, null, 5, 10),
+            null, DateTimeOffset.UtcNow, null, []);
+
+    [Theory]
+    [InlineData(TransferStatus.Cancelled)]
+    [InlineData(TransferStatus.Failed)]
+    public async Task ExecuteBookTransferAsync_ARunThatReturnsUnfinished_DoesNotSayCompleted(TransferStatus status)
+    {
+        _orchestrator.Setup(o => o.TransferBookAsync(
+                It.IsAny<Guid>(), It.IsAny<CreateTransferRequest>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ResponseWith(status));
+
+        await _sut.ExecuteBookTransferAsync(Guid.NewGuid(), TestData.CreateTransferRequest(), Guid.NewGuid(), CancellationToken.None);
+
+        _notifier.Verify(n => n.SendProgressAsync(
+            It.Is<TransferProgressUpdate>(u => u.Status == TransferStatus.Completed), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteBookTransferAsync_ARunThatCompleted_SaysCompleted()
+    {
+        var result = ResponseWith(TransferStatus.Completed);
+        _orchestrator.Setup(o => o.TransferBookAsync(
+                It.IsAny<Guid>(), It.IsAny<CreateTransferRequest>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+        await _sut.ExecuteBookTransferAsync(Guid.NewGuid(), TestData.CreateTransferRequest(), result.Id, CancellationToken.None);
+
+        _notifier.Verify(n => n.SendProgressAsync(
+            new TransferProgressUpdate(result.Id, TransferStatus.Completed, 100, "Transfer complete", null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteRetryTransferAsync_ARunThatReturnsUnfinished_DoesNotSayCompleted()
+    {
+        _orchestrator.Setup(o => o.RetryTransferAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ResponseWith(TransferStatus.Cancelled));
+
+        await _sut.ExecuteRetryTransferAsync(Guid.NewGuid(), CancellationToken.None);
+
+        _notifier.Verify(n => n.SendProgressAsync(It.IsAny<TransferProgressUpdate>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteBookTransferAsync_StoppedByTheWatchdog_EndsWithoutErrorSoItIsNotRetried()
+    {
+        _orchestrator.Setup(o => o.TransferBookAsync(
+                It.IsAny<Guid>(), It.IsAny<CreateTransferRequest>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TransferStalledException("No progress for 30 minutes"));
+
+        var act = () => _sut.ExecuteBookTransferAsync(Guid.NewGuid(), TestData.CreateTransferRequest(), null, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task ExecuteRetryTransferAsync_StoppedByTheWatchdog_EndsWithoutErrorSoItIsNotRetried()
+    {
+        _orchestrator.Setup(o => o.RetryTransferAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TransferStalledException("No progress for 30 minutes"));
+
+        var act = () => _sut.ExecuteRetryTransferAsync(Guid.NewGuid(), CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task ExecutePlaylistTransferAsync_StoppedByTheWatchdog_EndsWithoutErrorSoItIsNotRetried()
+    {
+        var orchestrator = new Mock<IPlaylistTransferOrchestrator>();
+        orchestrator.Setup(o => o.TransferPlaylistAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TransferStalledException("No progress for 30 minutes"));
+        var sut = new PlaylistJobService(orchestrator.Object, Mock.Of<ILogger<PlaylistJobService>>());
+
+        var act = () => sut.ExecutePlaylistTransferAsync(Guid.NewGuid(), CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task ExecuteRetryTransferAsync_CancelledBecauseTheServerIsStopping_StillThrowsSoTheJobIsRequeued()
+    {
+        using var shutdown = new CancellationTokenSource();
+        await shutdown.CancelAsync();
+        _orchestrator.Setup(o => o.RetryTransferAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(shutdown.Token));
+
+        var act = () => _sut.ExecuteRetryTransferAsync(Guid.NewGuid(), shutdown.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Fact]
     public void AddTransferJobs_RegistersEveryJobServiceAsScoped()
     {
@@ -352,6 +452,7 @@ public class TransferJobServiceTests
             (typeof(ITransferJobService), typeof(TransferJobService), ServiceLifetime.Scoped),
             (typeof(IPlaylistJobService), typeof(PlaylistJobService), ServiceLifetime.Scoped),
             (typeof(ICardSetJobService), typeof(CardSetJobService), ServiceLifetime.Scoped),
+            (typeof(ITransferWatchdog), typeof(TransferWatchdog), ServiceLifetime.Scoped),
         ]);
     }
 }

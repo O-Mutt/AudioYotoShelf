@@ -1,10 +1,18 @@
+using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace AudioYotoShelf.Infrastructure.Services;
 
-public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IProcessRunner processRunner) : IChapterExtractor
+public class FfmpegChapterExtractor(
+    ILogger<FfmpegChapterExtractor> logger, IProcessRunner processRunner, TransferTimeouts timeouts) : IChapterExtractor
 {
+    /// <summary>
+    /// The lowest bitrate an audiobook is likely to have, in bytes per second (32 kbps). A merge or a
+    /// split is given no length, so its time limit assumes the longest audio its input size can hold.
+    /// </summary>
+    private const double LowestBytesPerSecond = 32_000 / 8.0;
+
     public async Task<string> ExtractChapterAsync(
         string inputFilePath, double startSeconds, double endSeconds,
         string outputFormat = "m4a", CancellationToken ct = default)
@@ -25,7 +33,8 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
         var args = FormattableString.Invariant(
             $"-i \"{inputFilePath}\" -ss {startSeconds:F3} -to {endSeconds:F3} -c copy -y \"{outputPath}\"");
 
-        await RunFfmpegAsync(args, "chapter extraction", () => [outputPath], ct);
+        // -ss after -i reads the input from its start, so the run reads endSeconds of audio, not the chapter's length.
+        await RunFfmpegAsync(args, "chapter extraction", timeouts.FfmpegTimeoutFor(endSeconds), () => [outputPath], ct);
 
         logger.LogInformation("Chapter extracted to {OutputPath} ({Size} bytes)",
             outputPath, new FileInfo(outputPath).Length);
@@ -58,7 +67,7 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
             await File.WriteAllTextAsync(listPath, listContent, ct);
 
             var args = $"-f concat -safe 0 -i \"{listPath}\" -c copy -y \"{outputPath}\"";
-            await RunFfmpegAsync(args, "concatenation", () => [outputPath], ct);
+            await RunFfmpegAsync(args, "concatenation", TimeoutForFiles(inputFilePaths), () => [outputPath], ct);
             return outputPath;
         }
         finally
@@ -81,7 +90,7 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
 
         var args = FormattableString.Invariant($"-i \"{inputFilePath}\" -f segment -segment_time {segmentSeconds:F3} ") +
                    $"-c copy -reset_timestamps 1 -y \"{pattern}\"";
-        await RunFfmpegAsync(args, "split",
+        await RunFfmpegAsync(args, "split", TimeoutForFiles([inputFilePath]),
             () => Directory.GetFiles(Path.GetTempPath(), $"segment_{token}_*"), ct);
 
         var segments = Directory
@@ -98,12 +107,15 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
     private static string TempPath(string outputFormat) =>
         Path.Combine(Path.GetTempPath(), $"audio_{Guid.NewGuid():N}.{outputFormat}");
 
+    private TimeSpan TimeoutForFiles(IEnumerable<string> paths) =>
+        timeouts.FfmpegTimeoutFor(paths.Sum(p => new FileInfo(p).Length) / LowestBytesPerSecond);
+
     private async Task RunFfmpegAsync(
-        string args, string operation, Func<IEnumerable<string>> outputFiles, CancellationToken ct)
+        string args, string operation, TimeSpan timeout, Func<IEnumerable<string>> outputFiles, CancellationToken ct)
     {
         try
         {
-            await RunFfmpegAsync(args, operation, ct);
+            await RunFfmpegAsync(args, operation, timeout, ct);
         }
         catch
         {
@@ -140,11 +152,11 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
         }
     }
 
-    private async Task RunFfmpegAsync(string args, string operation, CancellationToken ct)
+    private async Task RunFfmpegAsync(string args, string operation, TimeSpan timeout, CancellationToken ct)
     {
-        logger.LogInformation("ffmpeg {Operation}: {Args}", operation, args);
+        logger.LogInformation("ffmpeg {Operation} (limit {Timeout}): {Args}", operation, timeout, args);
 
-        var result = await processRunner.RunAsync("ffmpeg", args, captureStandardError: true, ct);
+        var result = await processRunner.RunAsync("ffmpeg", args, captureStandardError: true, timeout, ct);
 
         if (result.ExitCode != 0)
         {
@@ -162,7 +174,7 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
             var result = await processRunner.RunAsync(
                 "ffprobe",
                 $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{filePath}\"",
-                captureStandardError: true, ct);
+                captureStandardError: true, timeouts.FfmpegTimeoutFloor, ct);
 
             // ffprobe prints "N/A" for a stream it can't time, which is as good as no answer here.
             if (result.ExitCode == 0 &&
@@ -186,7 +198,8 @@ public class FfmpegChapterExtractor(ILogger<FfmpegChapterExtractor> logger, IPro
     {
         try
         {
-            var result = await processRunner.RunAsync("ffmpeg", "-version", captureStandardError: false, ct);
+            var result = await processRunner.RunAsync(
+                "ffmpeg", "-version", captureStandardError: false, timeouts.FfmpegTimeoutFloor, ct);
             return result.ExitCode == 0;
         }
         catch

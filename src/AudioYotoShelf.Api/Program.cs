@@ -85,6 +85,14 @@ builder.Services.AddHangfireServer(options =>
     options.WorkerCount = 2;
     options.Queues = ["transfers", "icons", "default"];
 });
+// A server of its own for the watchdog: hung transfers can hold both workers above, and that is
+// when the watchdog has to run.
+builder.Services.AddHangfireServer(options =>
+{
+    options.ServerName = $"{Environment.MachineName}:maintenance";
+    options.WorkerCount = 1;
+    options.Queues = [ITransferWatchdog.Queue];
+});
 
 // --- HttpClients ---
 builder.Services.AddHttpClient("Audiobookshelf", client =>
@@ -139,6 +147,14 @@ builder.Services.AddSingleton(cardLimits);
 builder.Services.AddSingleton<ITrackPlanner, TrackPlanner>();
 builder.Services.AddSingleton<ICardCapacityCalculator, CardCapacityCalculator>();
 builder.Services.AddSingleton<ICardSetPlanner, CardSetPlanner>();
+// Transfer time limits and the watchdog (#184)
+var transferTimeouts = builder.Configuration.GetSection(TransferTimeouts.SectionName).Get<TransferTimeouts>()
+    ?? new TransferTimeouts();
+transferTimeouts.Validate();
+builder.Services.AddSingleton(transferTimeouts);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<TransferRuns>();
+builder.Services.AddSingleton<IProgressHeartbeat, ProgressHeartbeat>();
 builder.Services.AddSingleton<IProcessRunner, SystemProcessRunner>();
 builder.Services.AddScoped<IChapterExtractor, FfmpegChapterExtractor>();
 builder.Services.AddScoped<GeminiIconGenerationService>();
@@ -307,10 +323,20 @@ using (var scope = app.Services.CreateScope())
         DateTime.UtcNow,
         scope.ServiceProvider.GetRequiredService<ILogger<Program>>());
 
+    // Before the Hangfire server starts too: a transfer whose process died long ago is failed here
+    // rather than left active. One that stopped recently keeps its status, and Hangfire resumes it.
+    await scope.ServiceProvider.GetRequiredService<ITransferWatchdog>().FailStalledAsync(CancellationToken.None);
+
     var ffmpeg = scope.ServiceProvider.GetRequiredService<IChapterExtractor>();
     var ffmpegAvailable = await ffmpeg.IsFfmpegAvailableAsync();
     Log.Information("FFmpeg available: {Available}", ffmpegAvailable);
 }
+
+app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<ITransferWatchdog>(
+    ITransferWatchdog.RecurringJobId,
+    ITransferWatchdog.Queue,
+    watchdog => watchdog.FailStalledAsync(CancellationToken.None),
+    "*/5 * * * *");
 
 if (appliedEnvironmentAliases.Count > 0)
     Log.Information("Configuration read from environment variables: {Variables}", string.Join(", ", appliedEnvironmentAliases));

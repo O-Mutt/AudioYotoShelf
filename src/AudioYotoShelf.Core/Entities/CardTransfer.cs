@@ -49,6 +49,14 @@ public class CardTransfer : BaseEntity
     public string? ErrorMessage { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
 
+    /// <summary>
+    /// When the running transfer last reported progress, written at most every
+    /// <see cref="Configuration.TransferTimeouts.ProgressWriteInterval"/>. The watchdog fails an active
+    /// transfer whose value is older than <see cref="Configuration.TransferTimeouts.StalledAfter"/>.
+    /// Null on transfers that never ran after the column was added.
+    /// </summary>
+    public DateTimeOffset? LastProgressAt { get; set; }
+
     // Navigation
     public ICollection<TrackMapping> TrackMappings { get; set; } = [];
 }

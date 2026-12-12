@@ -26,6 +26,12 @@ public sealed class IntegrationTestFactory : WebApplicationFactory<Program>, IAs
 
     public FakeAudiobookshelfService Abs { get; } = new();
 
+    /// <summary>
+    /// The test database, for a test that has to write rows before the app starts (its startup reads
+    /// them). Valid after <see cref="InitializeAsync"/>.
+    /// </summary>
+    public string PostgresConnectionString => _postgres.GetConnectionString();
+
     /// <summary>The trusted ABS URL configured for admin promotion in these tests.</summary>
     public const string AdminAbsUrl = "http://abs.test";
 

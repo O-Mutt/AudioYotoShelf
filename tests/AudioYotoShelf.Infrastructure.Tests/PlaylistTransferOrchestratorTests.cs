@@ -11,6 +11,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace AudioYotoShelf.Infrastructure.Tests;
@@ -22,6 +23,9 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
     private readonly Mock<IYotoService> _yotoService = new();
     private readonly Mock<IIconGenerationService> _iconService = new();
     private readonly Mock<IChapterExtractor> _chapterExtractor = new();
+    private readonly TransferRuns _runs = new();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    private readonly Mock<IProgressHeartbeat> _heartbeat = new();
     private readonly PlaylistTransferOrchestrator _sut;
     private readonly string _tempDir = Directory.CreateTempSubdirectory("ays-playlist-").FullName;
 
@@ -52,6 +56,7 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Transfer:TempDirectory"] = tempDirectory })
             .Build(),
+        _runs, _heartbeat.Object, new TransferTimeouts(), _clock,
         Mock.Of<ILogger<PlaylistTransferOrchestrator>>());
 
     public void Dispose()
