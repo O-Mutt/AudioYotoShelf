@@ -588,7 +588,7 @@ public partial class TransferOrchestratorTests
     [Fact]
     public async Task RetryTransferAsync_ResetsTheTransferButKeepsItsMappingsIfTheRerunFailsImmediately()
     {
-        var user = TestData.CreateUserConnection(yotoAccessToken: null);   // rerun fails at once: no Yoto connection
+        var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);   // rerun fails at once: no Yoto connection
         _db.UserConnections.Add(user);
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
         failed.ErrorMessage = "old failure";

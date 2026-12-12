@@ -276,6 +276,49 @@ describe('CardsView', () => {
   describe('Yoto session expired', () => {
     const expired = () => httpError(403, 'Your Yoto session has expired.', 'yoto_session_expired')
 
+    beforeEach(() => {
+      // The page reloads the status after a refusal; the server then reports the reconnect state.
+      vi.mocked(authApi.getConnectionStatus).mockResolvedValue({
+        data: { id: 'c1', absConnected: true, yotoConnected: true, yotoNeedsReconnect: true },
+      } as never)
+    })
+
+    it('reloads the status so the nav and Settings also ask to reconnect, without logging out', async () => {
+      api.getCards.mockRejectedValue(expired())
+      const wrapper = await mountView()
+
+      expect(authApi.getConnectionStatus).toHaveBeenCalledTimes(1)
+      expect(useConnectionStore().yotoNeedsReconnect).toBe(true)
+      expect(authApi.logout).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('Yoto session expired')
+    })
+
+    it('does not reload the status when it already asks to reconnect', async () => {
+      useConnectionStore().status = {
+        yotoConnected: true,
+        yotoNeedsReconnect: true,
+      } as ConnectionStatus
+      api.getCards.mockRejectedValue(expired())
+      await mountView()
+
+      expect(authApi.getConnectionStatus).not.toHaveBeenCalled()
+    })
+
+    it('reloads a stale reconnect state once the cards load, as the server renewed the session', async () => {
+      useConnectionStore().status = {
+        yotoConnected: true,
+        yotoNeedsReconnect: true,
+      } as ConnectionStatus
+      vi.mocked(authApi.getConnectionStatus).mockResolvedValue({
+        data: { id: 'c1', absConnected: true, yotoConnected: true, yotoNeedsReconnect: false },
+      } as never)
+      api.getCards.mockResolvedValue({ data: [] } as never)
+      await mountView()
+
+      expect(authApi.getConnectionStatus).toHaveBeenCalledTimes(1)
+      expect(useConnectionStore().yotoNeedsReconnect).toBe(false)
+    })
+
     it('offers Reconnect Yoto, which goes straight to Yoto and back to Cards', async () => {
       api.getCards.mockRejectedValue(expired())
       vi.mocked(authApi.getYotoAuthUrl).mockReturnValue(new Promise(() => {}))

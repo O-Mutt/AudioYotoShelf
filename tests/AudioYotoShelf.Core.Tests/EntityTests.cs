@@ -51,29 +51,81 @@ public class EntityTests
         user.HasValidAbsConnection.Should().BeFalse();
     }
 
-    [Fact]
-    public void UserConnection_HasValidYotoConnection_TrueWhenTokenNotExpired()
+    private static readonly DateTimeOffset Now = new(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
+
+    private static Entities.UserConnection YotoUser(string? access, string? refresh, DateTimeOffset? expiry)
     {
-        var user = TestData.CreateUserConnection(
-            yotoAccessToken: "token",
-            yotoTokenExpiry: DateTimeOffset.UtcNow.AddHours(1));
-        user.HasValidYotoConnection.Should().BeTrue();
+        var user = TestData.CreateUserConnection(yotoAccessToken: access, yotoRefreshToken: refresh);
+        user.YotoTokenExpiresAt = expiry;
+        return user;
     }
 
     [Fact]
-    public void UserConnection_HasValidYotoConnection_FalseWhenExpired()
+    public void UserConnection_UnexpiredAccessToken_IsConnectedAndUsable()
     {
-        var user = TestData.CreateUserConnection(
-            yotoAccessToken: "token",
-            yotoTokenExpiry: DateTimeOffset.UtcNow.AddHours(-1));
-        user.HasValidYotoConnection.Should().BeFalse();
+        var user = YotoUser("token", "refresh", Now.AddHours(1));
+
+        user.IsYotoConnected(Now).Should().BeTrue();
+        user.HasUsableYotoAccessToken(Now).Should().BeTrue();
     }
 
     [Fact]
-    public void UserConnection_HasValidYotoConnection_FalseWhenNoToken()
+    public void UserConnection_ExpiredAccessTokenWithRefreshToken_IsConnectedButNotUsable()
     {
-        var user = TestData.CreateUserConnection(yotoAccessToken: null);
-        user.HasValidYotoConnection.Should().BeFalse();
+        var user = YotoUser("token", "refresh", Now.AddMinutes(-1));
+
+        user.IsYotoConnected(Now).Should().BeTrue();
+        user.HasUsableYotoAccessToken(Now).Should().BeFalse();
+        user.YotoNeedsReconnect(Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void UserConnection_ExpiredAccessTokenWithoutRefreshToken_IsNotConnected()
+    {
+        var user = YotoUser("token", null, Now.AddMinutes(-1));
+
+        user.IsYotoConnected(Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void UserConnection_UnexpiredAccessTokenWithoutRefreshToken_IsConnected()
+    {
+        YotoUser("token", null, Now.AddMinutes(1)).IsYotoConnected(Now).Should().BeTrue();
+    }
+
+    [Fact]
+    public void UserConnection_NoTokens_IsNotConnected()
+    {
+        var user = YotoUser(null, null, null);
+
+        user.IsYotoConnected(Now).Should().BeFalse();
+        user.HasUsableYotoAccessToken(Now).Should().BeFalse();
+        user.YotoNeedsReconnect(Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void UserConnection_RejectedRefreshToken_IsConnectedButNeedsReconnect()
+    {
+        var user = YotoUser("token", "refresh", Now.AddMinutes(-1));
+        user.YotoRefreshRejectedAt = Now.AddMinutes(-1);
+
+        user.IsYotoConnected(Now).Should().BeTrue();
+        user.YotoNeedsReconnect(Now).Should().BeTrue();
+    }
+
+    [Fact]
+    public void UserConnection_RejectedRefreshTokenAfterDisconnect_DoesNotNeedReconnect()
+    {
+        var user = YotoUser(null, null, null);
+        user.YotoRefreshRejectedAt = Now.AddMinutes(-1);
+
+        user.YotoNeedsReconnect(Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void UserConnection_AccessTokenWithoutExpiry_IsNotUsable()
+    {
+        YotoUser("token", "refresh", null).HasUsableYotoAccessToken(Now).Should().BeFalse();
     }
 
     // =========================================================================

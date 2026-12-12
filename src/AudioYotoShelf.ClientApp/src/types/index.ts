@@ -6,6 +6,8 @@ export interface ConnectionStatus {
   absConnected: boolean
   audiobookshelfUrl: string
   yotoConnected: boolean
+  /** Yoto is connected but refused the stored refresh token, so the person must sign in to Yoto again. */
+  yotoNeedsReconnect: boolean
   yotoTokenExpiresAt: string | null
   defaultLibraryId: string | null
   defaultMinAge: number

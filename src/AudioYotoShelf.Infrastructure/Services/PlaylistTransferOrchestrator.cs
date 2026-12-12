@@ -55,7 +55,7 @@ public class PlaylistTransferOrchestrator(
 
         var user = await db.UserConnections.FindAsync([playlist.UserConnectionId], ct)
             ?? throw new InvalidOperationException("User connection not found");
-        EnsureValidConnections(user);
+        EnsureValidConnections(user, clock.GetUtcNow());
 
         // Refresh the stored ABS access token before downloading any book audio for this card.
         await AbsTokens.EnsureValidAsync(db, absService, user, logger, ct);
@@ -87,7 +87,7 @@ public class PlaylistTransferOrchestrator(
 
         try
         {
-            var yotoToken = await YotoTokens.EnsureValidAsync(db, yotoService, user, logger, ct);
+            var yotoToken = await YotoTokens.EnsureValidAsync(db, yotoService, user, clock, logger, ct);
 
             var chapters = new List<YotoChapter>();
             var orderedItems = playlist.Items.OrderBy(i => i.Position).ToList();
@@ -132,7 +132,7 @@ public class PlaylistTransferOrchestrator(
 
             _bookPrefix = "";
             ReportStep("creating the Yoto card");
-            yotoToken = await YotoTokens.EnsureValidAsync(db, yotoService, user, logger, ct);
+            yotoToken = await YotoTokens.EnsureValidAsync(db, yotoService, user, clock, logger, ct);
             var content = new YotoCardContent(
                 Chapters: chapters.ToArray(),
                 Config: new YotoCardConfig(AllowSkip: true, AllowFastForward: true, AllowRewind: true),
@@ -513,11 +513,11 @@ public class PlaylistTransferOrchestrator(
             _ => "audio/mpeg"
         };
 
-    private static void EnsureValidConnections(UserConnection user)
+    private static void EnsureValidConnections(UserConnection user, DateTimeOffset now)
     {
         if (!user.HasValidAbsConnection)
             throw new InvalidOperationException("No valid Audiobookshelf connection");
-        if (!user.HasValidYotoConnection)
+        if (!user.IsYotoConnected(now))
             throw new YotoNotConnectedException();
     }
 

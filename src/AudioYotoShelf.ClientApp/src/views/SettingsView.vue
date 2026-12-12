@@ -73,6 +73,14 @@ const isOpeningYoto = ref(false)
 const isDisconnectingYoto = ref(false)
 const connectYotoButton = ref<HTMLButtonElement | null>(null)
 const yotoError = computed(() => yotoReturnError.value ?? connectionStore.error)
+const yotoSummary = computed(() => {
+  if (connectionStore.yotoNeedsReconnect) return 'Yoto sign-in expired'
+  return connectionStore.isYotoConnected ? 'Signed in to Yoto' : 'Optional'
+})
+const yotoBadge = computed(() => {
+  if (connectionStore.yotoNeedsReconnect) return 'Reconnect needed'
+  return connectionStore.isYotoConnected ? 'Connected' : 'Not connected'
+})
 
 onMounted(() => {
   const { yoto, yotoError: returned, ...rest } = route.query
@@ -217,7 +225,7 @@ async function logout() {
               <div class="min-w-0">
                 <p class="font-medium text-gray-700">Yoto</p>
                 <p class="text-sm text-gray-500">
-                  {{ connectionStore.isYotoConnected ? 'Signed in to Yoto' : 'Optional' }}
+                  {{ yotoSummary }}
                 </p>
               </div>
               <!-- Yoto is optional, so not being connected is a state, not a failure. -->
@@ -225,13 +233,31 @@ async function logout() {
                 data-test="yoto-badge"
                 class="inline-flex shrink-0 items-center gap-1 px-3 py-1 rounded-full text-sm font-medium"
                 :class="
-                  connectionStore.isYotoConnected
-                    ? 'bg-yoto-green/15 text-green-700'
-                    : 'bg-gray-100 text-gray-700'
+                  connectionStore.yotoNeedsReconnect
+                    ? 'bg-amber-100 text-amber-700'
+                    : connectionStore.isYotoConnected
+                      ? 'bg-yoto-green/15 text-green-700'
+                      : 'bg-gray-100 text-gray-700'
                 "
               >
                 <svg
-                  v-if="connectionStore.isYotoConnected"
+                  v-if="connectionStore.yotoNeedsReconnect"
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="2"
+                  stroke="currentColor"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
+                  />
+                </svg>
+                <svg
+                  v-else-if="connectionStore.isYotoConnected"
                   aria-hidden="true"
                   xmlns="http://www.w3.org/2000/svg"
                   class="h-4 w-4"
@@ -254,7 +280,7 @@ async function logout() {
                 >
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
                 </svg>
-                {{ connectionStore.isYotoConnected ? 'Connected' : 'Not connected' }}
+                {{ yotoBadge }}
               </span>
             </div>
             <div class="mt-3 flex flex-wrap gap-2">
@@ -262,7 +288,7 @@ async function logout() {
                 <button
                   type="button"
                   data-test="yoto-reconnect"
-                  class="btn-secondary"
+                  :class="connectionStore.yotoNeedsReconnect ? 'btn-primary' : 'btn-secondary'"
                   :disabled="isOpeningYoto || isDisconnectingYoto"
                   @click="startYotoAuth"
                 >

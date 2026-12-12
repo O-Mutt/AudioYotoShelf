@@ -112,12 +112,19 @@ describe('AppNav', () => {
   it.each([
     [{ yotoConnected: true }, 'bg-yoto-green', 'Connected'],
     [{ yotoConnected: false }, 'bg-yoto-orange', 'Yoto not connected'],
+    [{ yotoConnected: true, yotoNeedsReconnect: true }, 'bg-yoto-orange', 'Reconnect Yoto'],
   ])('shows the connection with theme tokens (%o)', async (status, dot, text) => {
     const nav = await mountNav(status)
 
     expect(nav.wrapper.find('.animate-ping').classes()).toContain(dot)
     expect(nav.wrapper.text()).toContain(text)
     expect(nav.wrapper.text()).not.toContain('ABS Only')
+  })
+
+  it('keeps My Cards while Yoto needs a reconnect, so the page can offer it', async () => {
+    const nav = await mountNav({ yotoConnected: true, yotoNeedsReconnect: true })
+
+    expect(nav.wrapper.findAll('a').map((a) => a.text())).toContain('My Cards')
   })
 
   it('gives the menu button, the menu links and the settings icon a 44px target', async () => {

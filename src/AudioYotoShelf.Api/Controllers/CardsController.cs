@@ -14,6 +14,7 @@ namespace AudioYotoShelf.Api.Controllers;
 public class CardsController(
     IYotoService yotoService,
     AudioYotoShelfDbContext db,
+    TimeProvider clock,
     ILogger<CardsController> logger) : AppControllerBase
 {
     /// <summary>
@@ -29,24 +30,9 @@ public class CardsController(
 
         if (user is null)
             return Unauthorized("No valid Yoto connection");
-        // Require tokens exist, but don't reject on expiry — EnsureYotoTokenAsync will refresh
-        if (string.IsNullOrEmpty(user.YotoRefreshToken))
-            return YotoNotConnected();
 
-        string accessToken;
-        try
-        {
-            accessToken = await EnsureYotoTokenAsync(user, ct);
-        }
-        catch (YotoNotConnectedException)
-        {
-            return YotoNotConnected();
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Yoto token refresh failed for user {Username}", user.Username);
-            return YotoSessionExpired();
-        }
+        var (accessToken, refusal) = await TryGetYotoTokenAsync(user, ct);
+        if (refusal is not null) return refusal;
 
         // Load our transfer records regardless — used for enrichment and as fallback
         var knownCards = await db.CardTransfers
@@ -130,13 +116,9 @@ public class CardsController(
         var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
         if (user is null)
             return Unauthorized("No valid Yoto connection");
-        if (string.IsNullOrEmpty(user.YotoRefreshToken))
-            return YotoNotConnected();
 
-        string accessToken;
-        try { accessToken = await EnsureYotoTokenAsync(user, ct); }
-        catch (YotoNotConnectedException) { return YotoNotConnected(); }
-        catch { return YotoSessionExpired(); }
+        var (accessToken, refusal) = await TryGetYotoTokenAsync(user, ct);
+        if (refusal is not null) return refusal;
 
         var card = await yotoService.GetCardContentAsync(accessToken, cardId, ct);
         return Ok(card);
@@ -151,13 +133,9 @@ public class CardsController(
         var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
         if (user is null)
             return Unauthorized("No valid Yoto connection");
-        if (string.IsNullOrEmpty(user.YotoRefreshToken))
-            return YotoNotConnected();
 
-        string accessToken;
-        try { accessToken = await EnsureYotoTokenAsync(user, ct); }
-        catch (YotoNotConnectedException) { return YotoNotConnected(); }
-        catch { return YotoSessionExpired(); }
+        var (accessToken, refusal) = await TryGetYotoTokenAsync(user, ct);
+        if (refusal is not null) return refusal;
 
         await yotoService.DeleteCardAsync(accessToken, cardId, ct);
 
@@ -172,25 +150,35 @@ public class CardsController(
         new { Code = "yoto_not_connected", Message = YotoTokens.NotConnectedMessage });
 
     private ObjectResult YotoSessionExpired() => StatusCode(StatusCodes.Status403Forbidden,
-        new { Code = "yoto_session_expired", Message = "Your Yoto session has expired. Reconnect Yoto to continue." });
+        new { Code = "yoto_session_expired", Message = YotoTokens.SessionExpiredMessage });
 
     /// <summary>
-    /// Refresh if expiry is unknown or within 5 minutes.
+    /// A usable access token, refreshed first when it has expired or is about to, or the refusal to
+    /// send instead. A Yoto outage during the refresh is not a reason to reconnect, so it is a 502.
     /// </summary>
-    private async Task<string> EnsureYotoTokenAsync(UserConnection user, CancellationToken ct)
+    private async Task<(string AccessToken, IActionResult? Refusal)> TryGetYotoTokenAsync(
+        UserConnection user, CancellationToken ct)
     {
-        if (!user.YotoTokenExpiresAt.HasValue ||
-            user.YotoTokenExpiresAt.Value < DateTimeOffset.UtcNow.AddMinutes(5))
+        if (!user.IsYotoConnected(clock.GetUtcNow()))
+            return ("", YotoNotConnected());
+
+        try
         {
-            logger.LogInformation("Refreshing Yoto token for user {Username} (expiry: {Expiry})",
-                user.Username, user.YotoTokenExpiresAt?.ToString() ?? "null");
-            return await ForceRefreshYotoTokenAsync(user, ct);
+            return (await YotoTokens.EnsureValidAsync(db, yotoService, user, clock, logger, ct), null);
         }
-
-        return user.YotoAccessToken!;
+        catch (YotoNotConnectedException)
+        {
+            return ("", YotoNotConnected());
+        }
+        catch (YotoSessionExpiredException)
+        {
+            return ("", YotoSessionExpired());
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(ex, "Yoto token refresh failed for user {Username}", user.Username);
+            return ("", StatusCode(StatusCodes.Status502BadGateway,
+                new { Message = "Could not reach Yoto to renew your session. Try again in a minute." }));
+        }
     }
-
-    private Task<string> ForceRefreshYotoTokenAsync(UserConnection user, CancellationToken ct) =>
-        YotoTokens.EnsureValidAsync(
-            db, yotoService, user, logger, ct);
 }

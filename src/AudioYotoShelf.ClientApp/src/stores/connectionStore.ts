@@ -29,6 +29,9 @@ export const useConnectionStore = defineStore('connection', () => {
 
   const isAbsConnected = computed(() => status.value?.absConnected ?? false)
   const isYotoConnected = computed(() => status.value?.yotoConnected ?? false)
+  const yotoNeedsReconnect = computed(
+    () => isYotoConnected.value && (status.value?.yotoNeedsReconnect ?? false),
+  )
   const isFullyConnected = computed(() => isAbsConnected.value && isYotoConnected.value)
   const username = computed(() => status.value?.username ?? null)
   const isAdmin = computed(() => status.value?.isAdmin ?? false)
@@ -123,6 +126,7 @@ export const useConnectionStore = defineStore('connection', () => {
     error,
     isAbsConnected,
     isYotoConnected,
+    yotoNeedsReconnect,
     isFullyConnected,
     username,
     isAdmin,

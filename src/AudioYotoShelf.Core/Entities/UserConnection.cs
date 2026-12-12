@@ -29,6 +29,11 @@ public class UserConnection : BaseEntity
     public string? YotoAccessToken { get; set; }
     public string? YotoRefreshToken { get; set; }
     public DateTimeOffset? YotoTokenExpiresAt { get; set; }
+    /// <summary>
+    /// When Yoto last refused <see cref="YotoRefreshToken"/>, because it was revoked or expired.
+    /// Null while the refresh token works. Cleared by the next successful refresh, sign-in or disconnect.
+    /// </summary>
+    public DateTimeOffset? YotoRefreshRejectedAt { get; set; }
     /// <summary>Stores OAuth state nonce during authorization code flow.</summary>
     public string? YotoDeviceCode { get; set; }
     /// <summary>PKCE code verifier for the Yoto authorization in flight; cleared once the code is exchanged.</summary>
@@ -62,9 +67,21 @@ public class UserConnection : BaseEntity
          AudiobookshelfTokenExpiresAt > DateTimeOffset.UtcNow ||
          !string.IsNullOrEmpty(AudiobookshelfRefreshToken));
 
+    /// <summary>
+    /// Yoto is connected: the stored refresh token can mint an access token, or the access token
+    /// still works. An expired access token alone does not disconnect Yoto. Use
+    /// <see cref="HasUsableYotoAccessToken"/> only where a call needs a token at that moment.
+    /// </summary>
+    public bool IsYotoConnected(DateTimeOffset now) =>
+        !string.IsNullOrEmpty(YotoRefreshToken) || HasUsableYotoAccessToken(now);
+
+    /// <summary>Yoto is connected, but refused the refresh token, so the person must sign in to Yoto again.</summary>
+    public bool YotoNeedsReconnect(DateTimeOffset now) =>
+        IsYotoConnected(now) && YotoRefreshRejectedAt.HasValue;
+
     // Stryker disable once Equality : `>` vs `>=` differs only when the expiry equals the current tick, which no test can pin
-    public bool HasValidYotoConnection =>
+    public bool HasUsableYotoAccessToken(DateTimeOffset now) =>
         !string.IsNullOrEmpty(YotoAccessToken) &&
         YotoTokenExpiresAt.HasValue &&
-        YotoTokenExpiresAt > DateTimeOffset.UtcNow;
+        YotoTokenExpiresAt > now;
 }
