@@ -11,6 +11,7 @@ import type {
   TransferResponse,
   TransferStatus,
 } from '@/types'
+import StatusBadge from '@/components/common/StatusBadge.vue'
 import TransfersView from '@/views/TransfersView.vue'
 
 // The SignalR refs are shared, so a page left mounted by one test would react to the next test's pushes.
@@ -429,6 +430,104 @@ describe('TransfersView card sets', () => {
 
     expect(wrapper.find('[data-test="older-card-sets"]').exists()).toBe(false)
   })
+
+  it('draws the set badge with StatusBadge, in the tone of the set', async () => {
+    const queued = (c: CardSetSend['cards'][number]) => ({ ...c, status: 'Queued' as const })
+    const cases: [CardSetSend, string, string][] = [
+      [cardSet('Sending'), 'info', 'Sending'],
+      [cardSet('NeedsAttention'), 'danger', 'Needs attention'],
+      [cardSet('Complete'), 'success', 'Complete'],
+      [cardSet('Draft'), 'neutral', 'Partly sent'],
+      [
+        cardSet('Sending', { cards: cardSet('Sending').cards.map(queued) }),
+        'neutral',
+        'Waiting to start',
+      ],
+    ]
+    for (const [set, tone, label] of cases) {
+      const wrapper = await mountWith(null, [set])
+      const badge = wrapper.findComponent(StatusBadge)
+      expect(badge.attributes('data-test')).toBe('card-set-status')
+      expect(badge.props('tone')).toBe(tone)
+      expect(badge.text()).toBe(label)
+      wrapper.unmount()
+    }
+  })
+
+  it('shows a chevron that turns when the set opens, and points the toggle at its cards', async () => {
+    const wrapper = await mountWith(null, [cardSet('Sending')])
+
+    const toggle = wrapper.find('[data-test="card-set-toggle"]')
+    const chevron = toggle.find('[data-test="card-set-chevron"]')
+    expect(chevron.attributes('aria-hidden')).toBe('true')
+    expect(chevron.classes()).not.toContain('rotate-90')
+    expect(chevron.classes()).toContain('motion-reduce:transition-none')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+
+    await toggle.trigger('click')
+
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(chevron.classes()).toContain('rotate-90')
+    const cards = wrapper.find('[data-test="card-set-cards"]')
+    expect(toggle.attributes('aria-controls')).toBe(cards.attributes('id'))
+    expect(cards.attributes('id')).toBe(`card-set-cards-${SET_ID}`)
+
+    await toggle.trigger('click')
+    expect(chevron.classes()).not.toContain('rotate-90')
+  })
+
+  it('puts the heading around the toggle, with only phrasing content inside the button', async () => {
+    const wrapper = await mountWith(null, [cardSet('NeedsAttention')])
+
+    const heading = wrapper.get('[data-test="card-set-heading"]')
+    expect(heading.element.tagName).toBe('H3')
+    const toggle = heading.get('[data-test="card-set-toggle"]')
+    expect(toggle.element.parentElement).toBe(heading.element)
+    expect(toggle.text()).toContain('PAW Patrol')
+    expect(toggle.text()).toContain('Needs attention')
+    expect(toggle.find('h1, h2, h3, h4, h5, h6, div, p').exists()).toBe(false)
+  })
+
+  it('keeps the transfer title a heading outside any button', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+
+    const title = wrapper.get('[data-test="transfer"] h3')
+    expect(title.text()).toBe(TITLE)
+    expect(title.element.closest('button')).toBeNull()
+  })
+
+  it('marks the last activity up as a machine-readable time, with the exact time on hover', async () => {
+    const at = '2026-12-12T14:00:00.000Z'
+    const wrapper = await mountWith(null, [cardSet('Complete', { lastActivityAt: at })])
+
+    const time = wrapper.find('[data-test="card-set"] time')
+    expect(time.attributes('datetime')).toBe(at)
+    expect(time.attributes('title')).toBeTruthy()
+  })
+
+  it('makes View series and the older-sets toggle 44px tall, in readable text', async () => {
+    const wrapper = await mountWith(null, [cardSet('Complete')], 2)
+
+    for (const target of ['[data-test="card-set-series"]', '[data-test="older-card-sets"]']) {
+      const el = wrapper.find(target)
+      expect(el.classes()).toEqual(expect.arrayContaining(['min-h-11', 'text-sm']))
+      expect(el.classes()).not.toContain('text-xs')
+    }
+  })
+
+  it('colours a sending card in the app blue and a failed one in the app red', async () => {
+    const set = cardSet('NeedsAttention')
+    set.cards[1] = { ...set.cards[1], status: 'Failed', errorMessage: 'Yoto said no' }
+    const wrapper = await mountWith(null, [set])
+    await wrapper.find('[data-test="card-set-toggle"]').trigger('click')
+
+    const statuses = wrapper.findAll('[data-test="card-status"]')
+    expect(statuses[0].classes()).toContain('text-yoto-blue-dark')
+    expect(statuses[1].classes()).toContain('text-yoto-red')
+    expect(wrapper.find('[data-test="card-error"]').classes()).toEqual(
+      expect.arrayContaining(['text-yoto-red', 'bg-yoto-red/5']),
+    )
+  })
 })
 
 const TITLE = "Harry Potter and the Philosopher's Stone"
@@ -463,16 +562,28 @@ describe('TransfersView actions', () => {
     const cancel = wrapper.find('[data-test="cancel-transfer"]')
     expect(cancel.attributes('aria-label')).toBe(`Cancel ${TITLE}`)
     expect(cancel.classes()).toContain('min-h-11')
+    expect(cancel.classes()).toEqual(
+      expect.arrayContaining(['text-yoto-red', 'hover:text-yoto-red-dark']),
+    )
   })
 
-  it('names the book on Clear, in a green dark enough to read', async () => {
+  // Clear removes the record and leaves the Yoto card, as Delete does, so it looks like Delete:
+  // an action, not a green "done" state.
+  it('styles Clear and Clear completed as actions, like Delete, with no check mark', async () => {
     const wrapper = await mountWith(transfer('Completed'))
 
     const clear = wrapper.find('[data-test="clear-transfer"]')
+    const clearAll = wrapper.find('[data-test="clear-completed"]')
     expect(clear.attributes('aria-label')).toBe(`Clear ${TITLE}`)
-    expect(clear.classes()).toContain('min-h-11')
-    expect(clear.classes()).toContain('text-green-700')
-    expect(wrapper.find('[data-test="clear-completed"]').classes()).toContain('text-green-700')
+    expect(clear.text()).toBe('Clear')
+    expect(clearAll.text()).toBe('Clear completed')
+    for (const button of [clear, clearAll]) {
+      expect(button.classes()).toEqual(
+        expect.arrayContaining(['min-h-11', 'text-gray-600', 'hover:text-gray-800']),
+      )
+      expect(button.classes().join(' ')).not.toMatch(/green/)
+      expect(button.find('svg').exists()).toBe(false)
+    }
   })
 })
 
@@ -601,7 +712,7 @@ describe('TransfersView filter, loading, empty and error states', () => {
     expect(label.text()).toBe('Status')
     const options = select.findAll('option').map((o) => o.text())
     expect(options).toEqual([
-      'All Statuses',
+      'All statuses',
       'Pending',
       'Downloading',
       'Uploading & transcoding',
@@ -627,7 +738,7 @@ describe('TransfersView filter, loading, empty and error states', () => {
 
     // The live-updates region is a status too, so pick the spinner's.
     const spinner = '[role="status"]:not([data-test="live-updates-status"])'
-    expect(wrapper.find(spinner).text()).toContain('Loading transfers...')
+    expect(wrapper.find(spinner).text()).toContain('Loading transfers…')
     expect(wrapper.find('[data-test="card-sets"]').exists()).toBe(false)
 
     finish({ data: { results: [], total: 0 } })
@@ -706,12 +817,47 @@ describe('TransfersView details', () => {
     useConnectionStore().userConnectionId = 'c1'
   })
 
-  it('colours a transcoding badge amber, as the rest of the app does', async () => {
-    const wrapper = await mountWith(transfer('AwaitingTranscode'))
+  it('draws the transfer badge with StatusBadge, in the tone of its status', async () => {
+    const tones: [TransferStatus, string][] = [
+      ['AwaitingTranscode', 'warning'],
+      ['UploadingToYoto', 'info'],
+      ['Completed', 'success'],
+      ['Failed', 'danger'],
+      ['Cancelled', 'neutral'],
+    ]
+    for (const [status, tone] of tones) {
+      const wrapper = await mountWith(transfer(status))
+      const badge = wrapper.findComponent(StatusBadge)
+      expect(badge.attributes('data-test')).toBe('transfer-status')
+      expect(badge.props('tone')).toBe(tone)
+      wrapper.unmount()
+    }
+  })
 
-    expect(wrapper.find('[data-test="transfer-status"]').classes()).toEqual(
-      expect.arrayContaining(['bg-amber-100', 'text-amber-700']),
+  it('shows the error in the app red, as Book detail does', async () => {
+    const wrapper = await mountWith({ ...transfer('Failed'), errorMessage: 'Yoto said no' })
+
+    expect(wrapper.find('[data-test="transfer-error"]').classes()).toEqual(
+      expect.arrayContaining(['text-yoto-red', 'bg-yoto-red/5']),
     )
+  })
+
+  it('marks the date up as a machine-readable time', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+
+    expect(wrapper.find('[data-test="transfer"] time').attributes('datetime')).toBe(
+      '2026-09-20T19:11:22Z',
+    )
+  })
+
+  it('uses the colour tokens, not a hand-written red, blue or badge tint', async () => {
+    const set = cardSet('NeedsAttention')
+    set.cards[1] = { ...set.cards[1], status: 'Failed', errorMessage: 'Yoto said no' }
+    const wrapper = await mountWith({ ...transfer('Failed'), errorMessage: 'No' }, [set])
+    await wrapper.find('[data-test="card-set-toggle"]').trigger('click')
+    await wrapper.find('[data-test="tracks-toggle"]').trigger('click')
+
+    expect(wrapper.html()).not.toMatch(/text-(red|blue)-\d|bg-\w+-100 text-/)
   })
 
   it('shows the whole Yoto card ID', async () => {
@@ -1195,5 +1341,79 @@ describe('TransfersView progress, step and quiet warning', () => {
 
       expect(wrapper.html()).not.toMatch(/text-gray-[34]00/)
     })
+  })
+})
+
+describe('TransfersView pagination', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+    vi.mocked(cardSetApi.sends).mockResolvedValue({ data: { sets: [], olderCount: 0 } } as never)
+  })
+
+  async function mountManyPages() {
+    vi.mocked(transferApi.getTransfers).mockResolvedValue({
+      data: { results: [transfer('Completed')], total: 45 },
+    } as never)
+    const wrapper = mount(TransfersView, {
+      attachTo: document.body,
+      global: { stubs: { 'router-link': RouterLinkStub } },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  const button = (wrapper: Awaited<ReturnType<typeof mountManyPages>>, name: string) =>
+    wrapper.findAll('[data-test="pagination"] button').find((b) => b.text() === name)!
+
+  it('wraps the row on a narrow screen instead of spacing it in one line', async () => {
+    const wrapper = await mountManyPages()
+
+    const row = wrapper.get('[data-test="pagination"]')
+    expect(row.classes()).toEqual(expect.arrayContaining(['flex-wrap', 'gap-2', 'justify-center']))
+    expect(row.classes()).not.toContain('space-x-2')
+    expect(row.text()).toContain('Page 1 of 3')
+  })
+
+  it('moves to the top of the list once the next page has loaded', async () => {
+    const wrapper = await mountManyPages()
+    const results = wrapper.get('[data-test="transfer-results"]')
+    expect(results.attributes('tabindex')).toBe('-1')
+    const scrollIntoView = vi.fn()
+    results.element.scrollIntoView = scrollIntoView
+
+    let resolvePage!: (value: unknown) => void
+    vi.mocked(transferApi.getTransfers).mockReturnValueOnce(
+      new Promise((resolve) => (resolvePage = resolve)) as never,
+    )
+    await button(wrapper, 'Next').trigger('click')
+
+    // Not before the page is in: the list is still the spinner.
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(document.activeElement).not.toBe(results.element)
+
+    resolvePage({ data: { results: [transfer('Failed')], total: 45 } })
+    await flushPromises()
+
+    expect(vi.mocked(transferApi.getTransfers).mock.lastCall![0]).toBe(1)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+    expect(document.activeElement).toBe(results.element)
+    expect(wrapper.get('[data-test="pagination"]').text()).toContain('Page 2 of 3')
+  })
+
+  it('moves to the top of the list after Previous too', async () => {
+    const wrapper = await mountManyPages()
+    const results = wrapper.get('[data-test="transfer-results"]')
+    results.element.scrollIntoView = vi.fn()
+    await button(wrapper, 'Next').trigger('click')
+    await flushPromises()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+
+    await button(wrapper, 'Previous').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(transferApi.getTransfers).mock.lastCall![0]).toBe(0)
+    expect(document.activeElement).toBe(results.element)
   })
 })

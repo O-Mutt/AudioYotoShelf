@@ -136,6 +136,21 @@ describe('TransferTracks', () => {
     expect(rows(wrapper)[0].text()).toContain('Yoto is processing')
   })
 
+  it('colours a working track in the app blue and the stopped one in the app red', async () => {
+    const working = mountTracks('UploadingToYoto', [track(0, true), track(1)], {
+      'track-1': { phase: 'Uploading', percent: null },
+    })
+    await toggle(working).trigger('click')
+    expect(rows(working)[0].find('p.text-xs').classes()).toContain('text-green-700')
+    expect(rows(working)[1].find('p.text-xs').classes()).toContain('text-yoto-blue-dark')
+
+    const failed = mountTracks('Failed', [track(0, true), track(1)])
+    await toggle(failed).trigger('click')
+    expect(rows(failed)[1].text()).toContain('Stopped here')
+    expect(rows(failed)[1].find('p.text-xs').classes()).toContain('text-yoto-red')
+    expect(failed.html()).not.toMatch(/text-(red|blue)-\d/)
+  })
+
   it('has nothing to open for a transfer with no tracks yet', () => {
     const wrapper = mountTracks('Pending', [])
 

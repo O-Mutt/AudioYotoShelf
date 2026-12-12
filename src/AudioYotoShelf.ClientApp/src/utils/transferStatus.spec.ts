@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { TransferStatus } from '@/types'
+import { toneFromColour } from '@/components/common/StatusBadge.vue'
 import {
   isActiveTransfer,
   TRANSFER_STATUS_OPTIONS,
-  transferStatusClasses,
   transferStatusLabel,
+  transferStatusTone,
 } from '@/utils/transferStatus'
 
 const ALL: TransferStatus[] = [
@@ -33,23 +34,29 @@ describe('transferStatus', () => {
     expect(labels).toContain('Creating card')
   })
 
-  it('uses the app badge colours: amber to wait, blue to work, then green, red or gray', () => {
-    expect(transferStatusClasses('Pending')).toBe('bg-amber-100 text-amber-700')
-    expect(transferStatusClasses('AwaitingTranscode')).toBe('bg-amber-100 text-amber-700')
+  it('gives StatusBadge a tone: amber to wait, blue to work, then green, red or gray', () => {
+    expect(transferStatusTone('Pending')).toBe('amber')
+    expect(transferStatusTone('AwaitingTranscode')).toBe('amber')
     for (const s of [
       'DownloadingAudio',
       'UploadingToYoto',
       'GeneratingIcons',
       'CreatingCard',
     ] as const)
-      expect(transferStatusClasses(s)).toBe('bg-blue-100 text-blue-700')
-    expect(transferStatusClasses('Completed')).toBe('bg-green-100 text-green-700')
-    expect(transferStatusClasses('Failed')).toBe('bg-red-100 text-red-700')
-    expect(transferStatusClasses('Cancelled')).toBe('bg-gray-100 text-gray-600')
+      expect(transferStatusTone(s)).toBe('blue')
+    expect(transferStatusTone('Completed')).toBe('green')
+    expect(transferStatusTone('Failed')).toBe('red')
+    expect(transferStatusTone('Cancelled')).toBe('gray')
   })
 
-  it('uses no one-off badge colour', () => {
-    for (const s of ALL) expect(transferStatusClasses(s)).not.toMatch(/yellow|purple|indigo/)
+  it('maps every status onto a StatusBadge tone, so no colour class is written here', () => {
+    for (const s of ALL) expect(toneFromColour(transferStatusTone(s))).toBeTruthy()
+    expect(toneFromColour(transferStatusTone('Failed'))).toBe('danger')
+    expect(toneFromColour(transferStatusTone('Completed'))).toBe('success')
+  })
+
+  it('falls back to gray for a status it does not know', () => {
+    expect(transferStatusTone('Unknown' as TransferStatus)).toBe('gray')
   })
 
   it('counts a transfer as active until it completes, fails or is cancelled', () => {

@@ -376,3 +376,104 @@ test.describe('current step and last progress', () => {
     })
   })
 })
+
+// #203: second pass. Card set chevron, 44px links and actions, and pagination on a phone.
+test.describe('card sets, actions and pagination on a 375px phone', () => {
+  test.use({ viewport: { width: 375, height: 740 } })
+
+  const SET = {
+    id: 'set-1',
+    name: 'The Sample Series',
+    absSeriesId: 's1',
+    absLibraryId: 'lib-1',
+    status: 'Complete',
+    cardCount: 1,
+    sentCount: 1,
+    lastActivityAt: '2026-12-01T10:00:00Z',
+    cards: [
+      {
+        playlistId: 'p0',
+        index: 0,
+        title: 'Card 1',
+        status: 'Transferred',
+        yotoCardId: 'yc0',
+        errorMessage: null,
+        transferredAt: null,
+        bookTitles: ['Book 1'],
+        currentStep: null,
+        lastProgressAt: null,
+      },
+    ],
+  }
+
+  async function serveMany(page: Page) {
+    await page.route(
+      (url) => url.pathname === '/api/transfers',
+      (route) => route.fulfill({ json: { results: TRANSFERS, total: 45 } }),
+    )
+    await page.route(
+      (url) => url.pathname === '/api/cardsets/sends',
+      (route) => route.fulfill({ json: { sets: [SET], olderCount: 2 } }),
+    )
+  }
+
+  test('a card set opens from its row, with a chevron that turns', async ({ page }) => {
+    await serveMany(page)
+    await page.goto('/transfers')
+
+    // The heading wraps the disclosure button, so heading navigation reaches the set.
+    const heading = page.getByRole('heading', { level: 3, name: /The Sample Series/ })
+    const toggle = heading.getByRole('button', { name: /The Sample Series/ })
+    await expect(toggle).toHaveAttribute('data-test', 'card-set-toggle')
+    const chevron = toggle.locator('[data-test="card-set-chevron"]')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(chevron).toBeVisible()
+    await expect(chevron).not.toHaveClass(/rotate-90/)
+
+    await toggle.click()
+
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(chevron).toHaveClass(/rotate-90/)
+    const cardsId = await toggle.getAttribute('aria-controls')
+    await expect(page.locator(`#${cardsId}`)).toContainText('Card 1')
+  })
+
+  test('View series, the older-sets toggle and every action are 44px tall', async ({ page }) => {
+    await serveMany(page)
+    await page.goto('/transfers')
+    await expect(page.getByText('The Finished Book')).toBeVisible()
+
+    const targets = [
+      page.getByRole('link', { name: 'View series' }),
+      page.locator('[data-test="older-card-sets"]'),
+      page.getByRole('button', { name: 'Clear completed' }),
+      page.getByRole('button', { name: 'Cancel The Active Book' }),
+      page.getByRole('button', { name: 'Retry The Failed Book' }),
+      page.getByRole('button', { name: 'Delete The Failed Book' }),
+      page.getByRole('button', { name: 'Clear The Finished Book' }),
+    ]
+    for (const target of targets) {
+      const box = await target.boundingBox()
+      expect(box?.height).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  test('pagination fits the phone, and Next shows and focuses the top of the list', async ({
+    page,
+  }) => {
+    await serveMany(page)
+    await page.goto('/transfers')
+
+    const pager = page.locator('[data-test="pagination"]')
+    await expect(pager).toContainText('Page 1 of 3')
+    const fits = await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)
+    expect(fits).toBe(true)
+
+    await pager.getByRole('button', { name: 'Next' }).click()
+
+    await expect(pager).toContainText('Page 2 of 3')
+    const list = page.locator('[data-test="transfer-results"]')
+    await expect(list).toBeFocused()
+    await expect(list).toBeInViewport()
+  })
+})
