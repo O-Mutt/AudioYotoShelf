@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { authApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
 import type { AbsConnectRequest } from '@/types'
+import { yotoSignInErrorText } from '@/utils/yotoSignInError'
 
 type AbsSignInMethod = 'password' | 'apiKey'
 
@@ -22,7 +23,10 @@ const route = useRoute()
 const connectionStore = useConnectionStore()
 
 const ssoNotice = computed(() => SSO_NOTICES.get(String(route.query.sso ?? '')) ?? null)
-const yotoError = typeof route.query.yotoError === 'string' ? route.query.yotoError : null
+// Set when Yoto sends the browser back here after a refused sign-in (?yotoError=).
+const yotoReturnError = ref(
+  typeof route.query.yotoError === 'string' ? yotoSignInErrorText(route.query.yotoError) : null,
+)
 
 // ABS form
 const isServerUrlLocked = ref(false)
@@ -54,13 +58,20 @@ const absError = computed(
   () => formError.value ?? (connectionStore.isAbsConnected ? null : connectionStore.error),
 )
 const yotoStartError = computed(
-  () => yotoError ?? (connectionStore.isAbsConnected ? connectionStore.error : null),
+  () => yotoReturnError.value ?? (connectionStore.isAbsConnected ? connectionStore.error : null),
 )
 // A missing URL is the URL's fault; anything the server rejects is the credentials'.
 const isUrlInvalid = computed(() => formError.value !== null)
 const areCredentialsInvalid = computed(() => formError.value === null && absError.value !== null)
 
+// Drop the Yoto result from the address, so a reload does not say it again.
+function clearYotoReturn() {
+  const { yotoError: returned, ...rest } = route.query
+  if (returned !== undefined) router.replace({ query: rest })
+}
+
 onMounted(async () => {
+  clearYotoReturn()
   try {
     const { data } = await authApi.getAbsConnectOptions()
     isServerUrlLocked.value = data.isServerUrlLocked
@@ -98,6 +109,7 @@ async function connectAbs() {
 }
 
 async function startYotoAuth() {
+  yotoReturnError.value = null
   isOpeningYoto.value = true
   await connectionStore.startYotoAuth()
   // The store stays loading only while the browser is leaving for Yoto; a failure or an early
@@ -167,10 +179,10 @@ function goToLibrary() {
           v-if="!isUsingOtherMethod"
           type="button"
           data-test="other-methods"
-          class="block w-full min-h-11 text-sm text-gray-500 underline"
+          class="block w-full min-h-11 rounded-lg text-sm text-gray-500 underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           @click="isUsingOtherMethod = true"
         >
-          Use a different method
+          Sign in with a password or API key instead
         </button>
       </div>
 
@@ -207,7 +219,7 @@ function goToLibrary() {
             class="flex-1"
             @click="signInMethod = 'password'"
           >
-            Username &amp; password
+            Password
           </button>
           <button
             type="button"
@@ -257,7 +269,7 @@ function goToLibrary() {
               <button
                 type="button"
                 data-test="toggle-password"
-                class="absolute right-0 top-1/2 -translate-y-1/2 h-11 min-w-11 px-3 text-sm font-medium text-yoto-blue rounded-lg"
+                class="absolute right-0 top-1/2 -translate-y-1/2 h-11 min-w-11 px-3 text-sm font-medium text-yoto-blue rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-yoto-blue"
                 aria-controls="abs-password"
                 :aria-pressed="isPasswordShown"
                 @click="isPasswordShown = !isPasswordShown"
@@ -289,7 +301,7 @@ function goToLibrary() {
             <button
               type="button"
               data-test="toggle-api-key"
-              class="absolute right-0 top-1/2 -translate-y-1/2 h-11 min-w-11 px-3 text-sm font-medium text-yoto-blue rounded-lg"
+              class="absolute right-0 top-1/2 -translate-y-1/2 h-11 min-w-11 px-3 text-sm font-medium text-yoto-blue rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-yoto-blue"
               aria-controls="abs-api-key"
               :aria-pressed="isApiKeyShown"
               @click="isApiKeyShown = !isApiKeyShown"
@@ -358,7 +370,7 @@ function goToLibrary() {
         v-if="connectionStore.isAbsConnected && connectionStore.isYotoConnected"
         class="text-sm text-gray-600"
       >
-        Yoto account connected and authorized.
+        Signed in to Yoto.
       </div>
 
       <div v-else>
@@ -399,7 +411,7 @@ function goToLibrary() {
       @click="goToLibrary"
       class="btn-primary w-full text-lg py-3"
     >
-      {{ connectionStore.isYotoConnected ? 'Go to Library' : 'Continue (Yoto optional)' }}
+      {{ connectionStore.isYotoConnected ? 'Go to Library' : 'Continue without Yoto' }}
     </button>
   </div>
 </template>

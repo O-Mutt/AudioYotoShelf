@@ -6,6 +6,7 @@ import StatusBadge, { type StatusBadgeTone } from '@/components/common/StatusBad
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { useConnectionStore } from '@/stores/connectionStore'
+import { yotoSignInErrorText } from '@/utils/yotoSignInError'
 
 const MIN_AGE = 0
 const MAX_AGE = 18
@@ -20,7 +21,7 @@ const toast = useToast()
 const appVersion = import.meta.env.VITE_APP_VERSION
 
 // Status is null until the startup probe in App.vue answers. Every value below falls back to
-// something that looks real (ages 5 to 10, "Disconnected"), so nothing is shown before then.
+// something that looks real (ages 5 to 10, "Not connected"), so nothing is shown before then.
 const isStatusLoaded = computed(() => connectionStore.status !== null)
 
 const minAge = ref(0)
@@ -92,7 +93,7 @@ onMounted(() => {
   const { yoto, yotoError: returned, ...rest } = route.query
   if (yoto === undefined && returned === undefined) return
   if (yoto === 'connected') toast.success('Yoto connected')
-  if (typeof returned === 'string') yotoReturnError.value = `Yoto sign-in failed: ${returned}`
+  if (typeof returned === 'string') yotoReturnError.value = yotoSignInErrorText(returned)
   // Drop the result from the address, so a reload does not say it again.
   router.replace({ query: rest })
 })
@@ -147,7 +148,6 @@ async function logout() {
     title: 'Log out',
     message: 'Log out of AudioYotoShelf? You will need to sign in to Audiobookshelf again.',
     confirmText: 'Log out',
-    variant: 'danger',
   })
   if (!ok) return
   connectionStore.logout()
@@ -162,7 +162,7 @@ async function logout() {
     <LoadingState v-if="!isStatusLoaded" data-test="status-loading" label="Loading settings…" />
 
     <template v-else>
-      <!-- Connection Status -->
+      <!-- Connections -->
       <div class="card">
         <h2 class="text-lg font-semibold mb-4">Connections</h2>
         <div class="divide-y divide-gray-100">
@@ -208,7 +208,7 @@ async function logout() {
                 >
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
                 </svg>
-                {{ connectionStore.isAbsConnected ? 'Connected' : 'Disconnected' }}
+                {{ connectionStore.isAbsConnected ? 'Connected' : 'Not connected' }}
               </StatusBadge>
             </div>
             <div class="mt-3 flex flex-wrap gap-2">
@@ -289,7 +289,7 @@ async function logout() {
                 <button
                   type="button"
                   data-test="yoto-disconnect"
-                  class="btn-secondary text-yoto-red"
+                  class="btn-secondary text-yoto-red-dark"
                   :disabled="isOpeningYoto || isDisconnectingYoto"
                   @click="disconnectYoto"
                 >
@@ -320,16 +320,16 @@ async function logout() {
         </div>
       </div>
 
-      <!-- Default Age Range -->
+      <!-- Default age range -->
       <form class="card" @submit.prevent="saveAges">
-        <h2 class="text-lg font-semibold mb-4">Default Age Range</h2>
+        <h2 class="text-lg font-semibold mb-4">Default age range</h2>
         <p class="text-sm text-gray-500 mb-4">
-          Default age range used when no metadata signals are found.
+          Used for a book when its details do not give an age range.
         </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div>
             <label for="default-min-age" class="block text-sm font-medium text-gray-700 mb-1">
-              Min Age: {{ minAge }}
+              Youngest age: {{ yearsText(minAge) }}
             </label>
             <input
               id="default-min-age"
@@ -346,7 +346,7 @@ async function logout() {
           </div>
           <div>
             <label for="default-max-age" class="block text-sm font-medium text-gray-700 mb-1">
-              Max Age: {{ maxAge }}
+              Oldest age: {{ yearsText(maxAge) }}
             </label>
             <input
               id="default-max-age"
@@ -369,7 +369,7 @@ async function logout() {
           role="alert"
           class="mt-3 text-sm text-yoto-red"
         >
-          {{ isAgeRangeValid ? ageError : 'Min age must be lower than max age.' }}
+          {{ isAgeRangeValid ? ageError : 'The youngest age must be lower than the oldest age.' }}
         </p>
         <button
           type="submit"
@@ -390,7 +390,8 @@ async function logout() {
         </p>
         <div class="mt-3 text-xs text-gray-500 space-y-1">
           <p v-if="appVersion" data-test="app-version">Version {{ appVersion }}</p>
-          <p v-if="connectionStore.status?.hangfireDashboardEnabled">
+          <!-- The dashboard has no login of its own, so only admins are pointed at it. -->
+          <p v-if="connectionStore.isAdmin && connectionStore.status?.hangfireDashboardEnabled">
             <a
               href="/hangfire"
               target="_blank"
@@ -398,7 +399,7 @@ async function logout() {
               data-test="hangfire-link"
               class="inline-flex items-center min-h-11 text-yoto-blue hover:underline"
             >
-              Hangfire Dashboard (Background Jobs, opens in a new tab)
+              Background jobs (Hangfire, opens in a new tab)
             </a>
           </p>
         </div>

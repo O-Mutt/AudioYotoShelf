@@ -42,8 +42,8 @@ test.describe('on a phone', () => {
     await mockBackend(page, { signedIn: true })
     await page.goto('/settings')
 
-    const min = page.getByLabel(/Min Age/)
-    const max = page.getByLabel(/Max Age/)
+    const min = page.getByLabel(/Youngest age/)
+    const max = page.getByLabel(/Oldest age/)
     await expect(min).toHaveAttribute('aria-valuetext', '5 years')
     const minBox = (await min.boundingBox())!
     const maxBox = (await max.boundingBox())!
@@ -60,4 +60,73 @@ test('Settings keeps Log out in an Account section', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Danger Zone' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+})
+
+test('a refused Yoto sign-in reads as a sentence on Setup, and a reload does not show it again', async ({
+  page,
+}) => {
+  await mockBackend(page, { signedIn: true })
+  await page.goto('/setup?yotoError=access_denied')
+
+  const error = page.getByRole('alert').filter({ hasText: 'Yoto' })
+  await expect(error).toHaveText('You cancelled the Yoto sign-in, or Yoto refused it. Try again.')
+  await expect(page).toHaveURL(/\/setup$/)
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '2. Connect Yoto' })).toBeVisible()
+  await expect(page.getByText('You cancelled the Yoto sign-in')).toHaveCount(0)
+})
+
+test('a refused Yoto sign-in reads as a sentence on Settings', async ({ page }) => {
+  await mockBackend(page, { signedIn: true })
+  await page.goto('/settings?yotoError=access_denied')
+
+  await expect(page.getByRole('alert').filter({ hasText: 'Yoto' })).toHaveText(
+    'You cancelled the Yoto sign-in, or Yoto refused it. Try again.',
+  )
+  await expect(page).toHaveURL(/\/settings$/)
+})
+
+test('the Log out confirm button is the blue primary one, not red', async ({ page }) => {
+  await mockBackend(page, { signedIn: true })
+  await page.goto('/settings')
+
+  await page.getByRole('button', { name: 'Log out' }).click()
+  const confirm = page.getByRole('dialog').getByRole('button', { name: 'Log out' })
+  await expect(confirm).toHaveClass(/btn-primary/)
+  await expect(confirm).not.toHaveClass(/btn-danger/)
+})
+
+test.describe('the Hangfire link', () => {
+  test('shows to an admin', async ({ page }) => {
+    await mockBackend(page, { signedIn: true, isAdmin: true, hangfireDashboardEnabled: true })
+    await page.goto('/settings')
+
+    await expect(
+      page.getByRole('link', { name: 'Background jobs (Hangfire, opens in a new tab)' }),
+    ).toBeVisible()
+  })
+
+  test('does not show to a user who is not an admin', async ({ page }) => {
+    await mockBackend(page, { signedIn: true, hangfireDashboardEnabled: true })
+    await page.goto('/settings')
+
+    await expect(page.getByRole('heading', { name: 'About AudioYotoShelf' })).toBeVisible()
+    await expect(page.getByRole('link', { name: /Hangfire/ })).toHaveCount(0)
+  })
+})
+
+test.describe('sign-in method buttons on a phone', () => {
+  test.use({ viewport: { width: 375, height: 812 } })
+
+  test('each label fits on one line', async ({ page }) => {
+    await mockBackend(page)
+    await page.goto('/setup')
+
+    for (const name of ['Password', 'API key']) {
+      const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!
+      // One line of text in a 44px button; a wrapped label makes it taller.
+      expect(box.height).toBeLessThanOrEqual(44)
+    }
+  })
 })
