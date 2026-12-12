@@ -155,7 +155,7 @@ async function transferSeries() {
         data-test="transfer-message"
         :role="isTransferError ? 'alert' : 'status'"
         class="text-sm"
-        :class="isTransferError ? 'text-yoto-red' : 'text-green-700'"
+        :class="isTransferError ? 'text-yoto-red' : 'text-yoto-green-dark'"
       >
         {{ transferMessage }}
       </p>

@@ -40,6 +40,7 @@ describe('ConfirmDialog', () => {
     expect(el.getAttribute('aria-modal')).toBe('true')
     const title = document.getElementById(el.getAttribute('aria-labelledby')!)
     expect(title?.textContent).toBe('Delete card?')
+    expect(title?.tagName).toBe('H2')
     const message = document.getElementById(el.getAttribute('aria-describedby')!)
     expect(message?.textContent).toBe('This cannot be undone.')
   })

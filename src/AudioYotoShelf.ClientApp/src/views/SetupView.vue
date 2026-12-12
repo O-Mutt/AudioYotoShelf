@@ -126,7 +126,7 @@ function goToLibrary() {
         <span
           v-if="connectionStore.isAbsConnected"
           data-test="abs-connected"
-          class="inline-flex items-center gap-1 text-sm text-green-700 font-medium"
+          class="inline-flex items-center gap-1 text-sm text-yoto-green-dark font-medium"
         >
           <svg
             aria-hidden="true"
@@ -337,7 +337,7 @@ function goToLibrary() {
         <span
           v-if="connectionStore.isYotoConnected"
           data-test="yoto-connected"
-          class="inline-flex items-center gap-1 text-sm text-green-700 font-medium"
+          class="inline-flex items-center gap-1 text-sm text-yoto-green-dark font-medium"
         >
           <svg
             aria-hidden="true"

@@ -361,7 +361,7 @@ function cardStatusColor(status: PlaylistStatus): string {
     Draft: 'text-gray-500',
     Queued: 'text-gray-600',
     Transferring: 'text-yoto-blue-dark',
-    Transferred: 'text-green-700',
+    Transferred: 'text-yoto-green-dark',
     Failed: 'text-yoto-red',
   }
   return map[status]

@@ -25,7 +25,7 @@ withDefaults(defineProps<{ tone?: StatusBadgeTone; size?: 'sm' | 'md' }>(), {
 // Each pair is above 4.5:1. green-700 on the light yoto-green tint, because yoto-green itself is
 // about 2:1 as text.
 const TONE_CLASSES: Record<StatusBadgeTone, string> = {
-  success: 'bg-yoto-green/15 text-green-700',
+  success: 'bg-yoto-green/15 text-yoto-green-dark',
   info: 'bg-yoto-blue/10 text-yoto-blue-dark',
   warning: 'bg-amber-100 text-amber-800',
   danger: 'bg-yoto-red/10 text-yoto-red',

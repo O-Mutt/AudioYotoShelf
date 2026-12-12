@@ -165,3 +165,33 @@ test('Settings changes the Audiobookshelf account with the server URL kept', asy
   await expect(page).toHaveURL(/\/setup\?absUrl=/)
   await expect(page.getByLabel('Server URL')).toHaveValue('https://abs.example.com')
 })
+
+// #209: the status dot pings only when the person must act, and a reconnect links to Settings.
+test.describe('the nav status', () => {
+  for (const width of [1280, 375]) {
+    test(`at ${width}px is a still dot when connected, and a pinging link to Settings when Yoto needs a reconnect`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await mockBackend(page, { signedIn: true })
+      await mockYotoConnection(page)
+      await page.goto('/library')
+      const nav = page.getByRole('navigation')
+      await expect(nav.locator('[data-test="status-dot"]')).toBeVisible()
+      await expect(nav.locator('[data-test="status-ping"]')).toHaveCount(0)
+      await expect(nav.getByRole('link', { name: 'Connected' })).toHaveCount(0)
+
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await mockBackend(page, { signedIn: true })
+      await mockYotoConnection(page, { needsReconnect: true })
+      await page.goto('/library')
+      await expect(nav.locator('[data-test="status-ping"]')).toHaveCount(1)
+      const reconnect = nav.getByRole('link', { name: 'Reconnect Yoto' })
+      const box = await reconnect.boundingBox()
+      expect(box!.height).toBeGreaterThanOrEqual(44)
+      expect(box!.width).toBeGreaterThanOrEqual(44)
+      await reconnect.click()
+      await expect(page).toHaveURL(/\/settings$/)
+    })
+  }
+})

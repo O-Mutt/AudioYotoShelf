@@ -239,7 +239,7 @@ describe('AdminView', () => {
     const [abs, yoto] = wrapper.findAll('[data-test="connection"]')
     expect(abs.text()).toBe('Audiobookshelf connected')
     expect(abs.find('svg').attributes('aria-hidden')).toBe('true')
-    expect(abs.classes()).toContain('text-green-700')
+    expect(abs.classes()).toContain('text-yoto-green-dark')
     expect(yoto.text()).toBe('Yoto not connected')
     expect(yoto.classes()).toContain('text-gray-500')
   })
