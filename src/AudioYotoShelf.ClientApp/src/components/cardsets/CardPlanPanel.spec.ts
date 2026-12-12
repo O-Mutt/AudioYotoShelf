@@ -3,8 +3,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cardSetApi } from '@/services/api'
 import { useCardSetStore } from '@/stores/cardSetStore'
+import { useConnectionStore } from '@/stores/connectionStore'
 import CardPlanPanel from '@/components/cardsets/CardPlanPanel.vue'
-import type { CardSetCard, CardSetResponse } from '@/types'
+import type { CardSetBook, CardSetCard, CardSetResponse, ConnectionStatus } from '@/types'
 
 const signalR = vi.hoisted(() => ({
   cardSetUpdate: null as never,
@@ -91,7 +92,7 @@ const books = [0, 1, 2, 3].map((i) => ({
   chapters: null,
 }))
 
-function saved(cards: CardSetCard[]): CardSetResponse {
+function saved(cards: CardSetCard[], setBooks: CardSetBook[] = books): CardSetResponse {
   return {
     id: 'set-1',
     name: 'Dragons',
@@ -100,7 +101,7 @@ function saved(cards: CardSetCard[]): CardSetResponse {
     packingMode: 'Balance',
     excludedItemIds: [],
     status: 'Draft',
-    books,
+    books: setBooks,
     cards,
     withinLimits: true,
     messages: [],
@@ -108,8 +109,14 @@ function saved(cards: CardSetCard[]): CardSetResponse {
   }
 }
 
+const RouterLinkStub = {
+  props: ['to'],
+  template: '<a :data-to="to"><slot /></a>',
+}
+
 function mountPanel() {
   return mount(CardPlanPanel, {
+    global: { stubs: { 'router-link': RouterLinkStub } },
     props: {
       seriesId: 'ser-1',
       libraryId: 'lib-1',
@@ -218,5 +225,130 @@ describe('CardPlanPanel', () => {
 
     expect(api.refresh).toHaveBeenCalledWith('set-1')
     expect(wrapper.find('[data-testid="new-books"]').exists()).toBe(false)
+  })
+
+  it('names each break button and hides its arrow from screen readers', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 1), card(1, 2, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const earlier = wrapper.find('[data-testid="break-1-earlier"]')
+    const later = wrapper.find('[data-testid="break-1-later"]')
+    expect(earlier.attributes('aria-label')).toBe(
+      'Move the break between card 1 and card 2 one book earlier',
+    )
+    expect(later.attributes('aria-label')).toBe(
+      'Move the break between card 1 and card 2 one book later',
+    )
+    expect(earlier.find('[aria-hidden="true"]').text()).toBe('◀')
+    expect(later.find('[aria-hidden="true"]').text()).toBe('▶')
+    expect(earlier.classes()).toContain('min-h-11')
+  })
+
+  it('says in words when a card is over the limit', async () => {
+    const over = card(1, 2, 3)
+    over.capacity = {
+      ...over.capacity,
+      bytes: 600_000_000,
+      withinLimits: false,
+      exceedsBytes: true,
+    }
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 1), over])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="card-0-capacity"]').text()).not.toContain(
+      'Over the card limit',
+    )
+    expect(wrapper.find('[data-testid="card-1-capacity"]').text()).toContain('Over the card limit')
+  })
+
+  it('explains why Make is disabled when Yoto is not connected, and links to connect it', async () => {
+    api.list.mockReturnValue(ok([]))
+    api.plan.mockReturnValue(
+      ok({
+        seriesName: 'Dragons',
+        books,
+        excludedBooks: [],
+        cards: [card(0, 0, 3)],
+        withinLimits: true,
+        unsplittableBookIds: [],
+        messages: [],
+      }),
+    )
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="make-cards"]').attributes('disabled')).toBeDefined()
+    const hint = wrapper.find('[data-testid="connect-yoto-hint"]')
+    expect(hint.text()).toBe('Connect Yoto on the Setup page to make cards.')
+    expect(hint.find('[data-to="/setup"]').exists()).toBe(true)
+  })
+
+  it('hides the Yoto hint once Yoto is connected', async () => {
+    useConnectionStore().status = { yotoConnected: true } as ConnectionStatus
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="connect-yoto-hint"]').exists()).toBe(false)
+  })
+
+  it('shows the selected packing mode in words under the switch', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="mode-description"]').text()).toBe(
+      'Balance: Fewest cards, evenly filled',
+    )
+  })
+
+  it('names each title input by its card number', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 1), card(1, 2, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const labels = wrapper.findAll('input[aria-label]').map((i) => i.attributes('aria-label'))
+    expect(labels).toEqual(['Card 1 title', 'Card 2 title'])
+  })
+
+  it('describes a split book’s parts in words', async () => {
+    const chapters = [0, 1, 2, 3].map((index) => ({
+      index,
+      title: `Chapter ${index + 1}`,
+      durationSeconds: 900,
+    }))
+    const splitBooks = [{ ...books[0]!, split: true, chapters }]
+    const part = (index: number, first: number, last: number, partNumber: number) =>
+      card(index, 0, 0, {
+        firstChapterIndex: first,
+        lastChapterIndex: last,
+        partNumber,
+        partCount: 2,
+      })
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([part(0, 0, 2, 1), part(1, 3, 3, 2)], splitBooks)))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const bar = wrapper.find('[data-testid="split-bar-b0"]')
+    expect(bar.attributes('role')).toBe('img')
+    expect(bar.attributes('aria-label')).toBe('Part 1: chapters 1 to 3. Part 2: chapter 4.')
+    expect(wrapper.find('[data-testid="split-1-earlier"]').attributes('aria-label')).toBe(
+      'Move the split between card 1 and card 2 one chapter earlier',
+    )
   })
 })

@@ -31,6 +31,10 @@ onBeforeUnmount(() => store.stopPolling())
 
 const MIB = 1024 * 1024
 const modes: PackingMode[] = ['Balance', 'Fill']
+const modeDescriptions: Record<PackingMode, string> = {
+  Balance: 'Fewest cards, evenly filled',
+  Fill: 'Fewest cards, each filled before the next',
+}
 
 /** Books sharing a sequence number are usually two editions of one book. */
 const duplicateSequences = computed(() => {
@@ -51,19 +55,42 @@ const splitBooks = computed(() =>
         (c) => c.firstBookIndex === bookIndex && c.partNumber != null,
       )
       const total = book.chapters!.reduce((sum, c) => sum + c.durationSeconds, 0) || 1
-      return {
-        book,
-        chapters: book.chapters!.map((chapter) => ({
-          ...chapter,
-          widthPercent: (chapter.durationSeconds / total) * 100,
-          part:
-            parts.find(
-              (p) => chapter.index >= p.firstChapterIndex! && chapter.index <= p.lastChapterIndex!,
-            )?.partNumber ?? 0,
-        })),
-      }
+      const chapters = book.chapters!.map((chapter) => ({
+        ...chapter,
+        widthPercent: (chapter.durationSeconds / total) * 100,
+        part:
+          parts.find(
+            (p) => chapter.index >= p.firstChapterIndex! && chapter.index <= p.lastChapterIndex!,
+          )?.partNumber ?? 0,
+      }))
+      return { book, chapters, label: partsLabel(chapters) }
     }),
 )
+
+/** The split bar in words, because the bar shows each part only by colour. */
+function partsLabel(chapters: { index: number; part: number }[]): string {
+  const ranges: { part: number; first: number; last: number }[] = []
+  for (const { index, part } of chapters) {
+    const current = ranges[ranges.length - 1]
+    if (current && current.part === part) current.last = index
+    else ranges.push({ part, first: index, last: index })
+  }
+  return ranges
+    .map(({ part, first, last }) => {
+      const chapterText =
+        first === last ? `chapter ${first + 1}` : `chapters ${first + 1} to ${last + 1}`
+      return part ? `Part ${part}: ${chapterText}.` : `Not on a card: ${chapterText}.`
+    })
+    .join(' ')
+}
+
+/** Names the break a move button shifts, so each button makes sense on its own. */
+function moveLabel(index: number, unit: 'book' | 'chapter', direction: -1 | 1): string {
+  const where = unit === 'book' ? 'break' : 'split'
+  return `Move the ${where} between card ${index} and card ${index + 1} one ${unit} ${
+    direction < 0 ? 'earlier' : 'later'
+  }`
+}
 
 function booksOn(card: CardSetCard): CardSetBook[] {
   return store.books.slice(card.firstBookIndex, card.lastBookIndex + 1)
@@ -145,23 +172,21 @@ async function deleteSet() {
           :data-testid="`mode-${m}`"
           :aria-pressed="store.mode === m"
           :disabled="store.isSaving"
-          class="px-3 py-1 text-sm rounded-md"
+          class="min-h-11 sm:min-h-8 px-3 py-1 text-sm rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           :class="store.mode === m ? 'bg-yoto-blue text-white' : 'text-gray-600 hover:bg-gray-100'"
-          :title="
-            m === 'Balance'
-              ? 'Fewest cards, evenly filled'
-              : 'Fewest cards, each filled before the next'
-          "
           @click="store.setMode(m)"
         >
           {{ m }}
         </button>
       </div>
     </div>
+    <p class="-mt-2 text-xs text-gray-500 sm:text-right" data-testid="mode-description">
+      {{ store.mode }}: {{ modeDescriptions[store.mode] }}
+    </p>
 
-    <p v-if="store.isLoading" class="text-sm text-gray-400">Planning cards…</p>
+    <p v-if="store.isLoading" role="status" class="text-sm text-gray-500">Planning cards…</p>
 
-    <p v-if="store.error" class="text-sm text-red-600" role="alert" data-testid="card-plan-error">
+    <p v-if="store.error" class="text-sm text-yoto-red" role="alert" data-testid="card-plan-error">
       {{ store.error }}
     </p>
     <ul v-if="store.messages.length" class="text-sm text-amber-700 list-disc pl-5">
@@ -184,7 +209,7 @@ async function deleteSet() {
       </p>
       <button
         type="button"
-        class="btn-primary text-sm"
+        class="btn-primary min-h-11 text-sm"
         data-testid="add-new-books"
         :disabled="store.isSaving"
         @click="store.addNewBooks()"
@@ -204,20 +229,24 @@ async function deleteSet() {
           <template v-if="isBoundaryOfSplit(index)">
             <button
               type="button"
-              class="px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40"
+              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              :data-testid="`split-${index}-earlier`"
+              :aria-label="moveLabel(index, 'chapter', -1)"
               :disabled="!store.canMoveSplit(index, -1)"
               @click="store.moveSplit(index, -1)"
             >
-              ◀ One chapter earlier
+              <span aria-hidden="true">◀</span> One chapter earlier
             </button>
             <span>split</span>
             <button
               type="button"
-              class="px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40"
+              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              :data-testid="`split-${index}-later`"
+              :aria-label="moveLabel(index, 'chapter', 1)"
               :disabled="!store.canMoveSplit(index, 1)"
               @click="store.moveSplit(index, 1)"
             >
-              One chapter later ▶
+              One chapter later <span aria-hidden="true">▶</span>
             </button>
           </template>
           <template
@@ -225,41 +254,45 @@ async function deleteSet() {
           >
             <button
               type="button"
-              class="px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40"
+              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               :data-testid="`break-${index}-earlier`"
+              :aria-label="moveLabel(index, 'book', -1)"
               :disabled="!store.canMoveBreak(index, -1)"
               @click="store.moveBreak(index, -1)"
             >
-              ◀ One book earlier
+              <span aria-hidden="true">◀</span> One book earlier
             </button>
             <span>break</span>
             <button
               type="button"
-              class="px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40"
+              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               :data-testid="`break-${index}-later`"
+              :aria-label="moveLabel(index, 'book', 1)"
               :disabled="!store.canMoveBreak(index, 1)"
               @click="store.moveBreak(index, 1)"
             >
-              One book later ▶
+              One book later <span aria-hidden="true">▶</span>
             </button>
           </template>
         </li>
 
         <li
           class="rounded-xl border p-4"
-          :class="card.capacity.withinLimits ? 'border-gray-200' : 'border-red-300 bg-red-50'"
+          :class="
+            card.capacity.withinLimits ? 'border-gray-200' : 'border-yoto-red/40 bg-yoto-red/5'
+          "
           :data-testid="`card-${index}`"
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
-              <p class="text-xs uppercase tracking-wide text-gray-400">
+              <p class="text-xs uppercase tracking-wide text-gray-500">
                 Card {{ index + 1 }} of {{ store.cards.length }}
               </p>
               <input
                 v-if="store.isSaved && !card.locked && card.playlistId"
                 :value="card.title"
-                class="w-full font-medium text-gray-900 bg-transparent border-b border-transparent hover:border-gray-200 focus:border-yoto-blue focus:outline-none"
-                aria-label="Card title"
+                class="w-full font-medium text-gray-900 bg-transparent border-b border-gray-200 hover:border-gray-400 focus:border-yoto-blue focus:outline-none"
+                :aria-label="`Card ${index + 1} title`"
                 @change="rename(card, $event)"
               />
               <p v-else class="font-medium text-gray-900 truncate">{{ card.title }}</p>
@@ -271,7 +304,7 @@ async function deleteSet() {
                 'bg-green-100 text-green-700': card.status === 'Transferred',
                 'bg-blue-100 text-blue-700':
                   card.status === 'Transferring' || card.status === 'Queued',
-                'bg-red-100 text-red-700': card.status === 'Failed',
+                'bg-yoto-red/10 text-yoto-red': card.status === 'Failed',
                 'bg-gray-100 text-gray-600': card.status === 'Draft',
               }"
               :data-testid="`card-${index}-status`"
@@ -280,14 +313,17 @@ async function deleteSet() {
             </span>
           </div>
 
-          <div class="mt-3 h-2 rounded-full bg-gray-100 overflow-hidden">
+          <div class="mt-3 h-2 rounded-full bg-gray-100 overflow-hidden" aria-hidden="true">
             <div
               class="h-full rounded-full"
-              :class="card.capacity.withinLimits ? 'bg-yoto-blue' : 'bg-red-500'"
+              :class="card.capacity.withinLimits ? 'bg-yoto-blue' : 'bg-yoto-red'"
               :style="{ width: `${fullPercent(card)}%` }"
             />
           </div>
-          <p class="mt-1 text-xs text-gray-500">
+          <p class="mt-1 text-xs text-gray-500" :data-testid="`card-${index}-capacity`">
+            <span v-if="!card.capacity.withinLimits" class="font-medium text-yoto-red"
+              >Over the card limit ·
+            </span>
             ≈ {{ mib(card.capacity.bytes) }} MB of {{ mib(card.capacity.maxBytes) }} MB ·
             {{ card.capacity.tracks }} tracks · {{ formatDuration(card.capacity.durationSeconds) }}
             <template v-if="card.partNumber != null">
@@ -297,16 +333,16 @@ async function deleteSet() {
 
           <ul class="mt-2 text-sm text-gray-700 space-y-0.5">
             <li v-for="book in booksOn(card)" :key="book.absLibraryItemId" class="truncate">
-              <span v-if="book.sequence != null" class="text-gray-400">#{{ book.sequence }}</span>
+              <span v-if="book.sequence != null" class="text-gray-500">#{{ book.sequence }}</span>
               {{ book.title }}
             </li>
           </ul>
 
-          <p v-if="card.errorMessage" class="mt-2 text-xs text-red-600">{{ card.errorMessage }}</p>
+          <p v-if="card.errorMessage" class="mt-2 text-xs text-yoto-red">{{ card.errorMessage }}</p>
           <button
             v-if="card.status === 'Failed' && card.playlistId"
             type="button"
-            class="btn-secondary mt-2 text-sm"
+            class="btn-secondary mt-2 min-h-11 text-sm"
             :disabled="store.isSaving"
             @click="store.send([card.playlistId])"
           >
@@ -319,7 +355,12 @@ async function deleteSet() {
     <!-- Split editor: where each split book's chapters fall -->
     <div v-for="split in splitBooks" :key="split.book.absLibraryItemId" class="space-y-1">
       <p class="text-sm font-medium text-gray-700">{{ split.book.title }}: chapters by card</p>
-      <div class="flex h-6 rounded overflow-hidden border border-gray-200">
+      <div
+        class="flex h-6 rounded overflow-hidden border border-gray-200"
+        role="img"
+        :aria-label="split.label"
+        :data-testid="`split-bar-${split.book.absLibraryItemId}`"
+      >
         <div
           v-for="chapter in split.chapters"
           :key="chapter.index"
@@ -347,18 +388,18 @@ async function deleteSet() {
             @change="store.toggleExcluded(book.id)"
           />
           <label :for="`include-${book.id}`" class="text-gray-700">
-            <span v-if="book.sequence" class="text-gray-400">#{{ book.sequence }}</span>
+            <span v-if="book.sequence" class="text-gray-500">#{{ book.sequence }}</span>
             {{ book.title }}
           </label>
           <span
             v-if="book.sequence && duplicateSequences.has(book.sequence)"
-            class="text-xs text-amber-600"
+            class="text-xs text-amber-700"
           >
             duplicate?
           </span>
           <span
             v-if="store.unsplittable.includes(book.id)"
-            class="text-xs text-red-600"
+            class="text-xs text-yoto-red"
             :data-testid="`unsplittable-${book.id}`"
           >
             a chapter is longer than one card; leave it out to make the cards
@@ -371,7 +412,7 @@ async function deleteSet() {
       <button
         v-if="!store.isSaved"
         type="button"
-        class="btn-primary"
+        class="btn-primary min-h-11"
         data-testid="make-cards"
         :disabled="
           !store.cards.length ||
@@ -391,7 +432,7 @@ async function deleteSet() {
       <template v-else>
         <button
           type="button"
-          class="btn-primary"
+          class="btn-primary min-h-11"
           data-testid="send-cards"
           :disabled="
             !store.unsentCards.length ||
@@ -409,11 +450,28 @@ async function deleteSet() {
                 : 'All cards on Yoto'
           }}
         </button>
-        <button type="button" class="btn-secondary" :disabled="store.isSaving" @click="deleteSet">
+        <button
+          type="button"
+          class="btn-secondary min-h-11"
+          :disabled="store.isSaving"
+          @click="deleteSet"
+        >
           Delete set
         </button>
       </template>
       <slot name="secondary-actions" />
     </div>
+    <p
+      v-if="!connectionStore.isYotoConnected"
+      class="-mt-2 text-sm text-gray-500"
+      data-testid="connect-yoto-hint"
+    >
+      <router-link
+        to="/setup"
+        class="font-medium text-yoto-blue underline hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+        >Connect Yoto</router-link
+      >
+      on the Setup page to make cards.
+    </p>
   </section>
 </template>
