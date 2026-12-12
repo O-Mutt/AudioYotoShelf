@@ -150,3 +150,27 @@ test.describe('on a 375px phone', () => {
     expect(fits).toBe(true)
   })
 })
+
+test('with the hub unreachable, says live updates paused and reloads every 15 seconds', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.route('**/hubs/**', (route) => route.fulfill({ status: 503, body: '' }))
+  let loads = 0
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname === '/api/transfers') loads++
+  })
+  await mockTransfers(page)
+  await page.goto('/transfers')
+
+  await expect(page.getByRole('status').filter({ hasText: 'Live updates paused' })).toHaveText(
+    'Live updates paused. Reconnecting…',
+  )
+  await expect(page.getByText('The Active Book')).toBeVisible()
+  const before = loads
+
+  await page.clock.runFor(15_000)
+  await expect.poll(() => loads).toBe(before + 1)
+  await page.clock.runFor(15_000)
+  await expect.poll(() => loads).toBe(before + 2)
+})

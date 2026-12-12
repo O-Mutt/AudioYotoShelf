@@ -29,11 +29,15 @@ const {
   progressUpdates,
   trackStates,
   joinTransfer,
+  leaveTransfer,
   connect,
   listChangedAt,
   cardSetUpdate,
   joinCardSet,
   leaveCardSet,
+  isConnected,
+  reconnectedAt,
+  stopReconnecting,
 } = useSignalR()
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -56,6 +60,9 @@ const olderSetCount = ref(0)
 const showOlderSets = ref(false)
 const expandedSets = ref<Record<string, boolean>>({})
 const joinedSets = new Set<string>()
+// Transfer groups this page joined. Each is left once its transfer ends, leaves the page, or the
+// page closes, so the hub client does not keep rejoining it after every reconnect.
+const joinedTransfers = new Set<string>()
 
 // Track last SignalR update time per transfer for the activity indicator
 const lastUpdateTime = ref<Record<string, number>>({})
@@ -63,6 +70,12 @@ const lastUpdateTime = ref<Record<string, number>>({})
 const liveStep = ref<Record<string, string | null>>({})
 const now = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval>
+
+// Without the hub no progress is pushed, so the page reads it from the API until the hub is back.
+const POLL_WHILE_DISCONNECTED_MS = 15_000
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let unmounted = false
+const liveUpdatesPaused = computed(() => hasLoaded.value && !isConnected.value)
 
 onMounted(async () => {
   // Connect up front so we receive list-changed broadcasts even with no active transfers.
@@ -74,16 +87,36 @@ onMounted(async () => {
   }, 10_000)
 })
 
-// A transfer or a card set send was queued or ended (possibly from another page) — refresh both.
-watch(listChangedAt, () => {
+function refreshQuietly() {
   // A refresh nobody asked for keeps the list on screen instead of flashing the spinner.
   void loadTransfers(currentPage.value, { quiet: true })
   void loadCardSets()
+}
+
+watch(liveUpdatesPaused, (paused) => {
+  if (paused && !pollTimer && !unmounted) {
+    pollTimer = setInterval(refreshQuietly, POLL_WHILE_DISCONNECTED_MS)
+  } else if (!paused && pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
 })
 
+// Pushes sent while the hub was down are lost, so read the page once when it comes back.
+watch(reconnectedAt, () => {
+  if (hasLoaded.value) refreshQuietly()
+})
+
+// A transfer or a card set send was queued or ended (possibly from another page) — refresh both.
+watch(listChangedAt, refreshQuietly)
+
 onUnmounted(() => {
+  unmounted = true
   clearInterval(nowTimer)
+  if (pollTimer) clearInterval(pollTimer)
+  stopReconnecting()
   for (const id of [...joinedSets]) void leaveSet(id)
+  for (const id of [...joinedTransfers]) void unwatchTransfer(id)
 })
 
 watch(cardSetUpdate, (update) => {
@@ -156,10 +189,14 @@ async function loadTransfers(page = 0, { quiet = false } = {}) {
     transfers.value = data.results
     totalTransfers.value = data.total
     currentPage.value = page
-    // Subscribe to live SignalR updates for any active transfers on this page
+    // Subscribe to live SignalR updates for the active transfers on this page, and drop the rest
     // (joinTransfer opens the connection if needed).
-    for (const t of transfers.value.filter((t) => isActive(t.status))) {
-      await joinTransfer(t.id)
+    const active = new Set(transfers.value.filter((t) => isActive(t.status)).map((t) => t.id))
+    for (const id of active) {
+      if (!joinedTransfers.has(id)) await watchTransfer(id)
+    }
+    for (const id of [...joinedTransfers]) {
+      if (!active.has(id)) await unwatchTransfer(id)
     }
   } catch (err: unknown) {
     // A quiet refresh that fails keeps the list it has; the next list change tries again.
@@ -200,6 +237,23 @@ async function joinSet(cardSetId: string) {
     joinedSets.add(cardSetId)
   } catch {
     /* the list still refreshes when the send ends */
+  }
+  // The page may have closed while the join was on its way.
+  if (unmounted) await leaveSet(cardSetId)
+}
+
+async function watchTransfer(transferId: string) {
+  await joinTransfer(transferId)
+  joinedTransfers.add(transferId)
+  if (unmounted) await unwatchTransfer(transferId)
+}
+
+async function unwatchTransfer(transferId: string) {
+  joinedTransfers.delete(transferId)
+  try {
+    await leaveTransfer(transferId)
+  } catch {
+    /* nothing to undo */
   }
 }
 
@@ -276,7 +330,7 @@ async function handleRetry(transferId: string, title: string) {
       t.progressPercent = 0
       t.errorMessage = null
     }
-    await joinTransfer(transferId)
+    await watchTransfer(transferId)
   } catch {
     toast.error('Failed to queue retry')
   }
@@ -433,6 +487,22 @@ function formatDate(iso: string): string {
           </select>
         </div>
       </div>
+    </div>
+
+    <!-- The status region stays in the page so a screen reader hears the notice when it appears;
+         while empty it is sr-only, which takes it out of the flow and the space-y gap. -->
+    <div role="status" data-test="live-updates-status" :class="{ 'sr-only': !liveUpdatesPaused }">
+      <p
+        v-if="liveUpdatesPaused"
+        data-test="live-updates-paused"
+        class="flex items-center gap-2 rounded border border-yoto-orange/50 bg-yoto-orange/10 px-3 py-2 text-sm text-gray-700"
+      >
+        <span
+          class="inline-block h-2 w-2 flex-shrink-0 rounded-full bg-yoto-orange"
+          aria-hidden="true"
+        />
+        Live updates paused. Reconnecting…
+      </p>
     </div>
 
     <section

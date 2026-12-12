@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useSignalR } from '@/composables/useSignalR'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { transferApi } from '@/services/api'
+import { isActiveTransfer } from '@/utils/transferStatus'
 import { capacityRefusalMessage, errorMessage } from '@/utils/errors'
 import { onCoverError } from '@/utils/coverPlaceholder'
 import LoadingState from '@/components/common/LoadingState.vue'
@@ -16,7 +17,7 @@ const props = defineProps<{ itemId: string }>()
 
 const libraryStore = useLibraryStore()
 const connectionStore = useConnectionStore()
-const { connect, joinTransfer, progressUpdates } = useSignalR()
+const { connect, joinTransfer, leaveTransfer, progressUpdates } = useSignalR()
 const toast = useToast()
 const { confirm } = useConfirm()
 
@@ -59,6 +60,35 @@ const liveProgress = computed<TransferProgressUpdate | null>(() => {
   return progressUpdates.value.get(activeTransferId.value) ?? null
 })
 
+// The transfer group this page joined. It is left when the transfer ends or the page closes, so
+// the hub client does not keep rejoining it after every reconnect.
+let watchedTransferId: string | null = null
+let unmounted = false
+
+async function watchTransfer(transferId: string) {
+  if (watchedTransferId && watchedTransferId !== transferId) unwatchTransfer()
+  watchedTransferId = transferId
+  await connect()
+  await joinTransfer(transferId)
+  // The page may have closed while the join was on its way.
+  if (unmounted) unwatchTransfer()
+}
+
+function unwatchTransfer() {
+  const transferId = watchedTransferId
+  watchedTransferId = null
+  if (transferId) leaveTransfer(transferId).catch(() => {})
+}
+
+watch(liveProgress, (update) => {
+  if (update && !isActiveTransfer(update.status)) unwatchTransfer()
+})
+
+onUnmounted(() => {
+  unmounted = true
+  unwatchTransfer()
+})
+
 async function loadBook() {
   await libraryStore.loadBookDetail(props.itemId)
 }
@@ -71,8 +101,7 @@ onMounted(async () => {
     !['Completed', 'Failed', 'Cancelled'].includes(book.value.existingTransfer.status)
   ) {
     activeTransferId.value = book.value.existingTransfer.id
-    await connect()
-    await joinTransfer(book.value.existingTransfer.id)
+    await watchTransfer(book.value.existingTransfer.id)
   }
 })
 
@@ -114,10 +143,7 @@ async function queueTransfer(allowOversized: boolean) {
 
     // Subscribe to SignalR for live progress
     activeTransferId.value = data.transferId ?? null
-    if (activeTransferId.value) {
-      await connect()
-      await joinTransfer(activeTransferId.value)
-    }
+    if (activeTransferId.value) await watchTransfer(activeTransferId.value)
   } catch (err: unknown) {
     // A capacity refusal says what to do instead (split it from the series page, or send it
     // anyway); a toast would disappear before that is read.
