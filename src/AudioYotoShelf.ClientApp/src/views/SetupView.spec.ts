@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/services/api'
+import { useConnectionStore } from '@/stores/connectionStore'
+import type { ConnectionStatus } from '@/types'
 import SetupView from '@/views/SetupView.vue'
 
 const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
@@ -175,6 +177,177 @@ describe('SetupView', () => {
       const wrapper = await mountWithServerUrlLocked(true)
 
       expect(wrapper.find('[data-test="sso-notice"]').exists()).toBe(false)
+    })
+  })
+
+  describe('accessibility', () => {
+    it.each(['abs-url', 'abs-username', 'abs-password'])(
+      'ties a label to the %s input',
+      async (id) => {
+        const wrapper = await mountWithServerUrlLocked(false)
+
+        expect(wrapper.find(`#${id}`).exists()).toBe(true)
+        expect(wrapper.find(`label[for="${id}"]`).exists()).toBe(true)
+      },
+    )
+
+    it('ties a label and its help text to the API key input', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+
+      await wrapper.find('[data-test="method-api-key"]').trigger('click')
+
+      const input = wrapper.find('#abs-api-key')
+      expect(wrapper.find('label[for="abs-api-key"]').exists()).toBe(true)
+      expect(input.attributes('aria-describedby')).toBe('abs-api-key-help')
+      expect(wrapper.find('#abs-api-key-help').text()).toContain('single sign-on')
+      expect(input.attributes('autocomplete')).toBe('off')
+    })
+
+    it('gives password managers the hints they need', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+
+      expect(wrapper.find('#abs-url').attributes('autocomplete')).toBe('url')
+      expect(wrapper.find('#abs-username').attributes('autocomplete')).toBe('username')
+      expect(wrapper.find('#abs-password').attributes('autocomplete')).toBe('current-password')
+    })
+
+    it('announces a missing URL and marks the URL field invalid', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+
+      await wrapper.find('form').trigger('submit')
+
+      const error = wrapper.find('[data-test="abs-error"]')
+      expect(error.attributes('role')).toBe('alert')
+      expect(wrapper.find('#abs-url').attributes('aria-invalid')).toBe('true')
+      expect(wrapper.find('#abs-url').attributes('aria-describedby')).toBe(error.attributes('id'))
+      expect(wrapper.find('#abs-username').attributes('aria-invalid')).toBe('false')
+    })
+
+    it('marks the credentials invalid when the server rejects them', async () => {
+      vi.mocked(authApi.connectAbs).mockRejectedValue({ response: { data: 'Invalid password' } })
+      const wrapper = await mountWithServerUrlLocked(false)
+
+      await wrapper.find('[data-test="abs-url"]').setValue('http://abs.local')
+      await wrapper.find('[data-test="abs-username"]').setValue('alice')
+      await wrapper.find('[data-test="abs-password"]').setValue('wrong')
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="abs-error"]').text()).toBe('Invalid password')
+      expect(wrapper.find('#abs-username').attributes('aria-invalid')).toBe('true')
+      expect(wrapper.find('#abs-password').attributes('aria-invalid')).toBe('true')
+      expect(wrapper.find('#abs-password').attributes('aria-describedby')).toBe('abs-error')
+      expect(wrapper.find('#abs-url').attributes('aria-invalid')).toBe('false')
+    })
+  })
+
+  describe('loading', () => {
+    it('shows neither the form nor single sign-on until the connect options load', async () => {
+      let resolveOptions: (value: unknown) => void = () => {}
+      vi.mocked(authApi.getAbsConnectOptions).mockReturnValue(
+        new Promise((resolve) => (resolveOptions = resolve)) as never,
+      )
+      const wrapper = mount(SetupView)
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="options-loading"]').text()).toBe('Checking server...')
+      expect(wrapper.find('form').exists()).toBe(false)
+      expect(wrapper.find('[data-test="sso-connect"]').exists()).toBe(false)
+
+      resolveOptions({ data: { isServerUrlLocked: true } })
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="options-loading"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="sso-connect"]').exists()).toBe(true)
+    })
+  })
+
+  describe('Yoto step', () => {
+    function connectedStatus(overrides: Partial<ConnectionStatus> = {}): ConnectionStatus {
+      return {
+        id: 'c1',
+        username: 'alice',
+        absConnected: true,
+        audiobookshelfUrl: 'http://abs.local',
+        yotoConnected: false,
+        yotoTokenExpiresAt: null,
+        defaultLibraryId: null,
+        defaultMinAge: 5,
+        defaultMaxAge: 10,
+        isAdmin: false,
+        hangfireDashboardEnabled: false,
+        ...overrides,
+      }
+    }
+
+    it('keeps the card readable and the button disabled before Audiobookshelf connects', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+
+      expect(wrapper.html()).not.toContain('opacity-50')
+      const hint = wrapper.find('[data-test="yoto-hint"]')
+      expect(hint.classes()).toContain('text-gray-500')
+      const button = wrapper.find('[data-test="yoto-connect"]')
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    })
+
+    it('says it is opening Yoto while the redirect starts', async () => {
+      let resolveUrl: (value: unknown) => void = () => {}
+      vi.mocked(authApi.getYotoAuthUrl).mockReturnValue(
+        new Promise((resolve) => (resolveUrl = resolve)) as never,
+      )
+      const wrapper = await mountWithServerUrlLocked(false)
+      const store = useConnectionStore()
+      store.status = connectedStatus()
+      store.userConnectionId = 'c1'
+      await flushPromises()
+
+      const button = wrapper.find('[data-test="yoto-connect"]')
+      expect(button.text()).toBe('Authorize with Yoto')
+      await button.trigger('click')
+
+      expect(button.text()).toBe('Opening Yoto...')
+      expect(button.attributes('disabled')).toBeDefined()
+      resolveUrl({ data: { authUrl: '#' } })
+      await flushPromises()
+    })
+
+    it('brings the button back and announces the error when the redirect fails', async () => {
+      vi.mocked(authApi.getYotoAuthUrl).mockRejectedValue(new Error('Yoto is down'))
+      const wrapper = await mountWithServerUrlLocked(false)
+      const store = useConnectionStore()
+      store.status = connectedStatus()
+      store.userConnectionId = 'c1'
+      await flushPromises()
+
+      await wrapper.find('[data-test="yoto-connect"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="yoto-connect"]').text()).toBe('Authorize with Yoto')
+      const error = wrapper.find('[data-test="yoto-error"]')
+      expect(error.attributes('role')).toBe('alert')
+      expect(error.text()).toBe('Yoto is down')
+      expect(wrapper.find('[data-test="abs-error"]').exists()).toBe(false)
+    })
+
+    it('announces the error Yoto sent back', async () => {
+      route.query = { yotoError: 'access_denied' }
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus()
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="yoto-error"]').attributes('role')).toBe('alert')
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe('access_denied')
+    })
+
+    it('shows "Connected" in a colour that is readable on white', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus({ yotoConnected: true })
+      await flushPromises()
+
+      const badges = wrapper.findAll('span').filter((s) => s.text() === 'Connected')
+      expect(badges).toHaveLength(2)
+      for (const badge of badges) expect(badge.classes()).toContain('text-green-700')
     })
   })
 })

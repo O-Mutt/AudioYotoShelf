@@ -39,6 +39,22 @@ const absUsername = ref('')
 const absPassword = ref('')
 const absApiKey = ref('')
 const formError = ref<string | null>(null)
+// Until the options arrive we cannot tell the URL form from single sign-on; showing either one
+// first makes the card jump when the answer is the other.
+const areOptionsLoaded = ref(false)
+const isOpeningYoto = ref(false)
+
+// The store's error belongs to whichever step made the last request: before Audiobookshelf
+// connects that is the connect, after it the Yoto redirect.
+const absError = computed(
+  () => formError.value ?? (connectionStore.isAbsConnected ? null : connectionStore.error),
+)
+const yotoStartError = computed(
+  () => yotoError ?? (connectionStore.isAbsConnected ? connectionStore.error : null),
+)
+// A missing URL is the URL's fault; anything the server rejects is the credentials'.
+const isUrlInvalid = computed(() => formError.value !== null)
+const areCredentialsInvalid = computed(() => formError.value === null && absError.value !== null)
 
 onMounted(async () => {
   try {
@@ -48,6 +64,8 @@ onMounted(async () => {
     // Older servers lack this endpoint; asking for the URL is the safe fallback.
     console.warn('Could not load Audiobookshelf connect options', err)
     isServerUrlLocked.value = false
+  } finally {
+    areOptionsLoaded.value = true
   }
 })
 
@@ -71,7 +89,11 @@ async function connectAbs() {
 }
 
 async function startYotoAuth() {
+  isOpeningYoto.value = true
   await connectionStore.startYotoAuth()
+  // The store stays loading only while the browser is leaving for Yoto; a failure or an early
+  // return clears it, and then the button must come back.
+  isOpeningYoto.value = connectionStore.isLoading
 }
 
 function goToLibrary() {
@@ -92,12 +114,21 @@ function goToLibrary() {
     <div class="card">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold">1. Connect Audiobookshelf</h2>
-        <span v-if="connectionStore.isAbsConnected" class="text-sm text-green-600 font-medium">
+        <span v-if="connectionStore.isAbsConnected" class="text-sm text-green-700 font-medium">
           Connected
         </span>
       </div>
 
-      <div v-if="!connectionStore.isAbsConnected && isSsoOffered" class="space-y-3">
+      <p
+        v-if="!connectionStore.isAbsConnected && !areOptionsLoaded"
+        data-test="options-loading"
+        role="status"
+        class="text-sm text-gray-500"
+      >
+        Checking server...
+      </p>
+
+      <div v-else-if="!connectionStore.isAbsConnected && isSsoOffered" class="space-y-3">
         <p v-if="ssoNotice" data-test="sso-notice" role="status" class="text-sm text-amber-700">
           {{ ssoNotice }}
         </p>
@@ -120,19 +151,25 @@ function goToLibrary() {
       </div>
 
       <form
-        v-if="!connectionStore.isAbsConnected && isFormShown"
+        v-if="!connectionStore.isAbsConnected && areOptionsLoaded && isFormShown"
         @submit.prevent="connectAbs"
         :class="{ 'mt-4': isSsoOffered }"
         class="space-y-4"
       >
         <div v-if="!isServerUrlLocked">
-          <label class="block text-sm font-medium text-gray-700 mb-1">Server URL</label>
+          <label for="abs-url" class="block text-sm font-medium text-gray-700 mb-1">
+            Server URL
+          </label>
           <input
+            id="abs-url"
             v-model="absUrl"
             data-test="abs-url"
             type="url"
             class="input-field"
             placeholder="http://localhost:13378"
+            autocomplete="url"
+            :aria-invalid="isUrlInvalid"
+            :aria-describedby="isUrlInvalid ? 'abs-error' : undefined"
             required
           />
         </div>
@@ -162,38 +199,57 @@ function goToLibrary() {
 
         <template v-if="signInMethod === 'password'">
           <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Username</label>
+            <label for="abs-username" class="block text-sm font-medium text-gray-700 mb-1">
+              Username
+            </label>
             <input
+              id="abs-username"
               v-model="absUsername"
               data-test="abs-username"
               type="text"
               class="input-field"
+              autocomplete="username"
+              :aria-invalid="areCredentialsInvalid"
+              :aria-describedby="areCredentialsInvalid ? 'abs-error' : undefined"
               required
             />
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <label for="abs-password" class="block text-sm font-medium text-gray-700 mb-1">
+              Password
+            </label>
             <input
+              id="abs-password"
               v-model="absPassword"
               data-test="abs-password"
               type="password"
               class="input-field"
+              autocomplete="current-password"
+              :aria-invalid="areCredentialsInvalid"
+              :aria-describedby="areCredentialsInvalid ? 'abs-error' : undefined"
               required
             />
           </div>
         </template>
 
         <div v-else>
-          <label class="block text-sm font-medium text-gray-700 mb-1">API key</label>
+          <label for="abs-api-key" class="block text-sm font-medium text-gray-700 mb-1">
+            API key
+          </label>
           <input
+            id="abs-api-key"
             v-model="absApiKey"
             data-test="abs-api-key"
             type="password"
             class="input-field"
             autocomplete="off"
+            :aria-invalid="areCredentialsInvalid"
+            :aria-describedby="
+              areCredentialsInvalid ? 'abs-api-key-help abs-error' : 'abs-api-key-help'
+            "
             required
           />
-          <p class="mt-1 text-xs text-gray-500">
+          <p id="abs-api-key-help" class="mt-1 text-xs text-gray-500">
             For accounts that sign in to Audiobookshelf with single sign-on. An Audiobookshelf admin
             creates one under Settings &rarr; API Keys.
           </p>
@@ -209,44 +265,60 @@ function goToLibrary() {
       </div>
 
       <p
-        v-if="formError || connectionStore.error"
+        v-if="absError"
+        id="abs-error"
         data-test="abs-error"
+        role="alert"
         class="mt-2 text-sm text-red-600"
       >
-        {{ formError ?? connectionStore.error }}
+        {{ absError }}
       </p>
     </div>
 
     <!-- Step 2: Yoto -->
-    <div class="card" :class="{ 'opacity-50': !connectionStore.isAbsConnected }">
+    <div class="card">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold">2. Connect Yoto</h2>
-        <span v-if="connectionStore.isYotoConnected" class="text-sm text-green-600 font-medium">
+        <span v-if="connectionStore.isYotoConnected" class="text-sm text-green-700 font-medium">
           Connected
         </span>
       </div>
 
-      <div v-if="!connectionStore.isAbsConnected" class="text-sm text-gray-400">
-        Connect to Audiobookshelf first.
-      </div>
-
-      <div v-else-if="connectionStore.isYotoConnected" class="text-sm text-gray-600">
+      <div
+        v-if="connectionStore.isAbsConnected && connectionStore.isYotoConnected"
+        class="text-sm text-gray-600"
+      >
         Yoto account connected and authorized.
       </div>
 
       <div v-else>
-        <p class="text-sm text-gray-600 mb-4">
+        <p
+          v-if="!connectionStore.isAbsConnected"
+          id="yoto-hint"
+          data-test="yoto-hint"
+          class="text-sm text-gray-500 mb-4"
+        >
+          Connect to Audiobookshelf first.
+        </p>
+        <p v-else class="text-sm text-gray-600 mb-4">
           Authorize AudioYotoShelf to manage your Yoto MYO cards.
         </p>
         <button
-          @click="startYotoAuth"
+          data-test="yoto-connect"
           class="btn-primary w-full"
-          :disabled="!connectionStore.isAbsConnected || connectionStore.isLoading"
+          :disabled="!connectionStore.isAbsConnected || isOpeningYoto"
+          :aria-describedby="connectionStore.isAbsConnected ? undefined : 'yoto-hint'"
+          @click="startYotoAuth"
         >
-          Authorize with Yoto
+          {{ isOpeningYoto ? 'Opening Yoto...' : 'Authorize with Yoto' }}
         </button>
-        <p v-if="yotoError" class="mt-2 text-sm text-red-600">
-          {{ yotoError }}
+        <p
+          v-if="yotoStartError"
+          data-test="yoto-error"
+          role="alert"
+          class="mt-2 text-sm text-red-600"
+        >
+          {{ yotoStartError }}
         </p>
       </div>
     </div>

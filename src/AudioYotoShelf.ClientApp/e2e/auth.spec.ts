@@ -44,3 +44,23 @@ test('logging out returns to the setup screen', async ({ page }) => {
 
   await expect(page).toHaveURL(/\/setup/)
 })
+
+test('logging out from Settings asks first', async ({ page }) => {
+  await mockBackend(page)
+
+  await page.goto('/')
+  await page.getByLabel('Server URL').fill('http://localhost:13378')
+  await page.getByLabel('Username').fill('alice')
+  await page.getByLabel('Password').fill('password')
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await page.getByRole('button', { name: /Continue/ }).click()
+  await page.goto('/settings')
+
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL(/\/settings/)
+
+  await page.getByRole('button', { name: 'Log out' }).first().click()
+  await page.getByRole('button', { name: 'Log out' }).last().click()
+  await expect(page).toHaveURL(/\/setup/)
+})
