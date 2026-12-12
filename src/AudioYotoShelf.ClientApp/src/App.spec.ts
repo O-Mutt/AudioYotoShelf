@@ -106,4 +106,91 @@ describe('App', () => {
       expect(useToast().toasts.value).toEqual([])
     })
   })
+
+  describe('focus after a navigation', () => {
+    /** Signed in, on /library, with pages that have a heading, none, or take a query. */
+    async function mountSignedIn() {
+      vi.mocked(authApi.getConnectionStatus).mockResolvedValue({
+        data: { absConnected: true, yotoConnected: true, username: 'reader', isAdmin: false },
+      } as never)
+      const page = (heading: string | null) => ({
+        template: heading ? `<div><h1>${heading}</h1><button>Act</button></div>` : '<div />',
+      })
+      const history = createMemoryHistory()
+      history.replace('/library')
+      const router = createRouter({
+        history,
+        routes: [
+          { path: '/setup', name: 'setup', component: page('Connect') },
+          { path: '/library', name: 'library', component: page('Library') },
+          { path: '/transfers', name: 'transfers', component: page('Transfers') },
+          { path: '/blank', name: 'blank', component: page(null) },
+        ],
+      })
+      const wrapper = mount(App, {
+        attachTo: document.body,
+        global: {
+          plugins: [router],
+          stubs: { AppNav: true, ToastContainer: true, ConfirmDialog: true },
+        },
+      })
+      await flushPromises()
+      return { wrapper, router }
+    }
+
+    it('leaves focus alone on the first load', async () => {
+      const { wrapper } = await mountSignedIn()
+
+      expect(document.activeElement).toBe(document.body)
+      wrapper.unmount()
+    })
+
+    it("moves focus to the new page's heading after a navigation", async () => {
+      const { wrapper, router } = await mountSignedIn()
+
+      await router.push('/transfers')
+      await flushPromises()
+
+      expect(document.activeElement?.tagName).toBe('H1')
+      expect(document.activeElement?.textContent).toBe('Transfers')
+      expect(document.activeElement?.getAttribute('tabindex')).toBe('-1')
+      wrapper.unmount()
+    })
+
+    it('moves focus to main when the page has no heading', async () => {
+      const { wrapper, router } = await mountSignedIn()
+
+      await router.push('/blank')
+      await flushPromises()
+
+      expect(document.activeElement).toBe(wrapper.find('main#main').element)
+      wrapper.unmount()
+    })
+
+    it('keeps focus where it is when only the query changes', async () => {
+      const { wrapper, router } = await mountSignedIn()
+      const button = wrapper.find('main button').element as HTMLButtonElement
+      button.focus()
+
+      await router.push('/library?search=hobbit')
+      await flushPromises()
+
+      expect(document.activeElement).toBe(button)
+      wrapper.unmount()
+    })
+
+    it('starts with a skip link that moves focus to the main content', async () => {
+      const { wrapper } = await mountSignedIn()
+
+      const first = wrapper.element.querySelector('a, button, [tabindex]:not([tabindex="-1"])')
+      expect(first?.textContent?.trim()).toBe('Skip to content')
+      expect(first?.getAttribute('href')).toBe('#main')
+      expect(wrapper.find('main').attributes('tabindex')).toBe('-1')
+
+      await wrapper.find('a[href="#main"]').trigger('click')
+
+      expect(document.activeElement?.textContent).toBe('Library')
+      wrapper.unmount()
+    })
+  })
 })

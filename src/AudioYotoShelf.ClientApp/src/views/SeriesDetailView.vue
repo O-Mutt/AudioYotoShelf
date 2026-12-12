@@ -7,6 +7,7 @@ import { onCoverError } from '@/utils/coverPlaceholder'
 import { errorMessage, statusCode } from '@/utils/errors'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import { usePageTitle } from '@/router/pageTitle'
 import CardPlanPanel, { type SeriesBookOption } from '@/components/cardsets/CardPlanPanel.vue'
 import type { AbsSeriesItem } from '@/types'
 
@@ -15,6 +16,7 @@ const libraryStore = useLibraryStore()
 const connectionStore = useConnectionStore()
 
 const seriesDetail = ref<AbsSeriesItem | null>(null)
+usePageTitle(() => seriesDetail.value?.name)
 const isLoading = ref(true)
 const loadError = ref<string | null>(null)
 const isNotFound = ref(false)

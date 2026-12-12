@@ -75,4 +75,54 @@ describe('ToastContainer', () => {
     expect(items[0]!.className).toContain('bg-yoto-blue')
     expect(items[1]!.className).toContain('bg-yoto-red')
   })
+
+  it('uses the dark green token for success, which reaches 4.5:1 with white text', async () => {
+    toast.success('Card sent')
+    await flushPromises()
+
+    const item = region().querySelector<HTMLElement>('.rounded-lg')!
+    expect(item.className).toContain('bg-yoto-green-dark')
+    expect(item.className).not.toContain('bg-green-600')
+  })
+
+  it('gives the Dismiss button a 44px target', async () => {
+    toast.info('Scanning library')
+    await flushPromises()
+
+    const button = region().querySelector('button[aria-label="Dismiss"]')!
+    expect(button.className).toContain('min-h-11')
+    expect(button.className).toContain('min-w-11')
+  })
+
+  it('stays open while the pointer is over it', async () => {
+    toast.success('Card sent')
+    await flushPromises()
+    const item = region().querySelector<HTMLElement>('.rounded-lg')!
+
+    item.dispatchEvent(new MouseEvent('mouseenter'))
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(region().textContent).toContain('Card sent')
+
+    item.dispatchEvent(new MouseEvent('mouseleave'))
+    vi.advanceTimersByTime(5000)
+    await flushPromises()
+    expect(toast.toasts.value).toHaveLength(0)
+  })
+
+  it('stays open while focus is inside it', async () => {
+    toast.success('Card sent')
+    await flushPromises()
+    const button = region().querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!
+
+    button.focus()
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(region().textContent).toContain('Card sent')
+
+    button.blur()
+    vi.advanceTimersByTime(5000)
+    await flushPromises()
+    expect(toast.toasts.value).toHaveLength(0)
+  })
 })

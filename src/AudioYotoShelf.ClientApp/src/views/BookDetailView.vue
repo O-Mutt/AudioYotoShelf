@@ -11,6 +11,7 @@ import { capacityRefusalMessage, errorMessage } from '@/utils/errors'
 import { onCoverError } from '@/utils/coverPlaceholder'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import { usePageTitle } from '@/router/pageTitle'
 import type { TransferProgressUpdate, TransferStatus } from '@/types'
 
 const props = defineProps<{ itemId: string }>()
@@ -29,6 +30,7 @@ const transferRefusal = ref<string | null>(null)
 
 const book = computed(() => libraryStore.currentBookDetail)
 const metadata = computed(() => book.value?.item?.media?.metadata)
+usePageTitle(() => (book.value?.item.id === props.itemId ? metadata.value?.title : undefined))
 const ageSuggestion = computed(() => book.value?.ageSuggestion)
 
 const effectiveMinAge = computed(
