@@ -118,6 +118,36 @@ describe('useSignalR after a reconnect', () => {
     expect(signalR.reconnectedAt.value).toBe(1)
   })
 
+  it('does not rejoin a group that was left, and sends the leave to the hub', async () => {
+    const signalR = await load()
+    await signalR.joinTransfer('t-1')
+    await signalR.joinCardSet('set-1')
+    await signalR.leaveTransfer('t-1')
+    await signalR.leaveCardSet('set-1')
+    const conn = latest()
+    expect(conn.joined('LeaveTransferGroup')).toEqual(['t-1'])
+    expect(conn.joined('LeaveCardSetGroup')).toEqual(['set-1'])
+    conn.invoke.mockClear()
+
+    conn.dropAndReconnect()
+    conn.reconnected()
+    await vi.runAllTimersAsync()
+
+    expect(conn.invoke).not.toHaveBeenCalled()
+  })
+
+  it('forgets a group left while disconnected, so the restart does not join it', async () => {
+    const signalR = await load()
+    await signalR.joinTransfer('t-1')
+    latest().close()
+
+    await signalR.leaveTransfer('t-1')
+    await vi.advanceTimersByTimeAsync(2_000)
+
+    expect(hub.built).toHaveLength(2)
+    expect(latest().invoke).not.toHaveBeenCalled()
+  })
+
   it('does not count the first connect as a reconnect', async () => {
     const signalR = await load()
     await signalR.connect()

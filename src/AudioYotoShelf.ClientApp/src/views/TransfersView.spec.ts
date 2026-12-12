@@ -25,6 +25,8 @@ const signalR = vi.hoisted(() => ({
   reconnectedAt: null as never,
   joinCardSet: vi.fn(),
   leaveCardSet: vi.fn(),
+  joinTransfer: vi.fn(() => Promise.resolve()),
+  leaveTransfer: vi.fn(() => Promise.resolve()),
   stopReconnecting: vi.fn(),
 }))
 
@@ -48,7 +50,8 @@ vi.mock('@/composables/useSignalR', async () => {
       reconnectedAt: signalR.reconnectedAt,
       stopReconnecting: signalR.stopReconnecting,
       connect: vi.fn(() => Promise.resolve()),
-      joinTransfer: vi.fn(() => Promise.resolve()),
+      joinTransfer: signalR.joinTransfer,
+      leaveTransfer: signalR.leaveTransfer,
     }),
   }
 })
@@ -882,5 +885,74 @@ describe('TransfersView while the hub is disconnected', () => {
 
     expect(loads()).toEqual(before)
     expect(signalR.stopReconnecting).toHaveBeenCalled()
+  })
+})
+
+describe('TransfersView transfer groups', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+  })
+
+  function serve(t: TransferResponse) {
+    vi.mocked(transferApi.getTransfers).mockResolvedValue({
+      data: { results: [t], total: 1 },
+    } as never)
+  }
+
+  async function listChanged() {
+    const at = signalR.listChangedAt as unknown as Ref<number>
+    at.value++
+    await flushPromises()
+  }
+
+  it('joins an active transfer once, however often the list reloads', async () => {
+    await mountWith(transfer('UploadingToYoto'))
+    await listChanged()
+    await listChanged()
+
+    expect(signalR.joinTransfer).toHaveBeenCalledTimes(1)
+    expect(signalR.joinTransfer).toHaveBeenCalledWith(TRANSFER_ID)
+    expect(signalR.leaveTransfer).not.toHaveBeenCalled()
+  })
+
+  it('leaves a transfer when a reload shows it has ended', async () => {
+    await mountWith(transfer('UploadingToYoto'))
+
+    serve(transfer('Completed'))
+    await listChanged()
+
+    expect(signalR.leaveTransfer).toHaveBeenCalledTimes(1)
+    expect(signalR.leaveTransfer).toHaveBeenCalledWith(TRANSFER_ID)
+  })
+
+  it('leaves a transfer the filter takes off the page', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    vi.mocked(transferApi.getTransfers).mockResolvedValue({
+      data: { results: [], total: 0 },
+    } as never)
+    await wrapper.get('[data-test="status-filter"]').setValue('Failed')
+    await flushPromises()
+
+    expect(signalR.leaveTransfer).toHaveBeenCalledWith(TRANSFER_ID)
+  })
+
+  it('leaves every joined transfer when the page closes', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+
+    wrapper.unmount()
+
+    expect(signalR.leaveTransfer).toHaveBeenCalledTimes(1)
+    expect(signalR.leaveTransfer).toHaveBeenCalledWith(TRANSFER_ID)
+  })
+
+  it('joins nothing for a page of ended transfers', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+    wrapper.unmount()
+
+    expect(signalR.joinTransfer).not.toHaveBeenCalled()
+    expect(signalR.leaveTransfer).not.toHaveBeenCalled()
   })
 })

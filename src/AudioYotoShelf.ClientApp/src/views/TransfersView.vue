@@ -29,6 +29,7 @@ const {
   progressUpdates,
   trackStates,
   joinTransfer,
+  leaveTransfer,
   connect,
   listChangedAt,
   cardSetUpdate,
@@ -59,6 +60,9 @@ const olderSetCount = ref(0)
 const showOlderSets = ref(false)
 const expandedSets = ref<Record<string, boolean>>({})
 const joinedSets = new Set<string>()
+// Transfer groups this page joined. Each is left once its transfer ends, leaves the page, or the
+// page closes, so the hub client does not keep rejoining it after every reconnect.
+const joinedTransfers = new Set<string>()
 
 // Track last SignalR update time per transfer for the activity indicator
 const lastUpdateTime = ref<Record<string, number>>({})
@@ -112,6 +116,7 @@ onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer)
   stopReconnecting()
   for (const id of [...joinedSets]) void leaveSet(id)
+  for (const id of [...joinedTransfers]) void unwatchTransfer(id)
 })
 
 watch(cardSetUpdate, (update) => {
@@ -184,10 +189,14 @@ async function loadTransfers(page = 0, { quiet = false } = {}) {
     transfers.value = data.results
     totalTransfers.value = data.total
     currentPage.value = page
-    // Subscribe to live SignalR updates for any active transfers on this page
+    // Subscribe to live SignalR updates for the active transfers on this page, and drop the rest
     // (joinTransfer opens the connection if needed).
-    for (const t of transfers.value.filter((t) => isActive(t.status))) {
-      await joinTransfer(t.id)
+    const active = new Set(transfers.value.filter((t) => isActive(t.status)).map((t) => t.id))
+    for (const id of active) {
+      if (!joinedTransfers.has(id)) await watchTransfer(id)
+    }
+    for (const id of [...joinedTransfers]) {
+      if (!active.has(id)) await unwatchTransfer(id)
     }
   } catch (err: unknown) {
     // A quiet refresh that fails keeps the list it has; the next list change tries again.
@@ -228,6 +237,23 @@ async function joinSet(cardSetId: string) {
     joinedSets.add(cardSetId)
   } catch {
     /* the list still refreshes when the send ends */
+  }
+  // The page may have closed while the join was on its way.
+  if (unmounted) await leaveSet(cardSetId)
+}
+
+async function watchTransfer(transferId: string) {
+  await joinTransfer(transferId)
+  joinedTransfers.add(transferId)
+  if (unmounted) await unwatchTransfer(transferId)
+}
+
+async function unwatchTransfer(transferId: string) {
+  joinedTransfers.delete(transferId)
+  try {
+    await leaveTransfer(transferId)
+  } catch {
+    /* nothing to undo */
   }
 }
 
@@ -304,7 +330,7 @@ async function handleRetry(transferId: string, title: string) {
       t.progressPercent = 0
       t.errorMessage = null
     }
-    await joinTransfer(transferId)
+    await watchTransfer(transferId)
   } catch {
     toast.error('Failed to queue retry')
   }

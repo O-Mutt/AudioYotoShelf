@@ -1,7 +1,7 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { libraryApi, transferApi } from '@/services/api'
 import { useToast } from '@/composables/useToast'
@@ -9,15 +9,26 @@ import { useConnectionStore } from '@/stores/connectionStore'
 import type { BookDetailResponse, ConnectionStatus, TransferProgressUpdate } from '@/types'
 import BookDetailView from '@/views/BookDetailView.vue'
 
-const signalR = vi.hoisted(() => ({ updates: new Map<string, unknown>() }))
+// The progress map is shared, so a page left mounted by one test would react to the next test's pushes.
+enableAutoUnmount(afterEach)
+
+const signalR = vi.hoisted(() => ({
+  updates: new Map<string, unknown>(),
+  // The reactive view of updates, so a test can push one after the page has mounted.
+  progress: null as unknown as { value: Map<string, unknown> },
+  joinTransfer: vi.fn(() => Promise.resolve()),
+  leaveTransfer: vi.fn(() => Promise.resolve()),
+}))
 
 vi.mock('@/composables/useSignalR', async () => {
   const { ref } = await import('vue')
+  signalR.progress = ref(signalR.updates)
   return {
     useSignalR: () => ({
-      progressUpdates: ref(signalR.updates),
+      progressUpdates: signalR.progress,
       connect: vi.fn(() => Promise.resolve()),
-      joinTransfer: vi.fn(() => Promise.resolve()),
+      joinTransfer: signalR.joinTransfer,
+      leaveTransfer: signalR.leaveTransfer,
     }),
   }
 })
@@ -295,5 +306,60 @@ describe('BookDetailView', () => {
     const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
 
     expect(wrapper.html()).not.toContain('text-gray-400')
+  })
+
+  describe('transfer group', () => {
+    const running = () =>
+      bookDetail({
+        existingTransfer: {
+          id: 't1',
+          status: 'UploadingToYoto',
+          yotoCardId: null,
+          completedAt: null,
+        },
+      } as never)
+
+    it('joins a running transfer and leaves it when the page closes', async () => {
+      const wrapper = await mountBook(running())
+      expect(signalR.joinTransfer).toHaveBeenCalledWith('t1')
+      expect(signalR.leaveTransfer).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+
+      expect(signalR.leaveTransfer).toHaveBeenCalledTimes(1)
+      expect(signalR.leaveTransfer).toHaveBeenCalledWith('t1')
+    })
+
+    it.each(['Completed', 'Failed', 'Cancelled'])(
+      'leaves the group once the transfer is %s, and only once',
+      async (status) => {
+        const wrapper = await mountBook(running())
+
+        signalR.progress.value.set('t1', {
+          transferId: 't1',
+          status,
+          progressPercent: 100,
+          currentStep: null,
+          errorMessage: null,
+        })
+        await flushPromises()
+        expect(signalR.leaveTransfer).toHaveBeenCalledWith('t1')
+
+        wrapper.unmount()
+        expect(signalR.leaveTransfer).toHaveBeenCalledTimes(1)
+      },
+    )
+
+    it('joins nothing, and leaves nothing, for a finished transfer', async () => {
+      const wrapper = await mountBook(
+        bookDetail({
+          existingTransfer: { id: 't1', status: 'Completed', yotoCardId: null, completedAt: null },
+        } as never),
+      )
+      wrapper.unmount()
+
+      expect(signalR.joinTransfer).not.toHaveBeenCalled()
+      expect(signalR.leaveTransfer).not.toHaveBeenCalled()
+    })
   })
 })
