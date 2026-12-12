@@ -16,6 +16,9 @@ const isFirstLoad = ref(true)
 const loading = reactive<Record<Part, boolean>>({ overview: true, users: true, usage: true })
 const errors = reactive<Record<Part, string | null>>({ overview: null, users: null, usage: null })
 
+// Each part shows its own inline error, so the global handler must not toast the same failure.
+const SHOWS_OWN_ERROR = { silentErrors: true } as const
+
 const ERROR_MESSAGES: Record<Part, string> = {
   overview: 'Could not load the usage totals.',
   users: 'Could not load the users.',
@@ -36,15 +39,15 @@ async function load(part: Part, fetch: () => Promise<void>) {
 
 const loadOverview = () =>
   load('overview', async () => {
-    overview.value = (await adminApi.getOverview()).data
+    overview.value = (await adminApi.getOverview(SHOWS_OWN_ERROR)).data
   })
 const loadUsers = () =>
   load('users', async () => {
-    users.value = (await adminApi.getUsers()).data
+    users.value = (await adminApi.getUsers(SHOWS_OWN_ERROR)).data
   })
 const loadUsage = () =>
   load('usage', async () => {
-    usage.value = (await adminApi.getUsage(14)).data
+    usage.value = (await adminApi.getUsage(14, SHOWS_OWN_ERROR)).data
   })
 
 onMounted(async () => {

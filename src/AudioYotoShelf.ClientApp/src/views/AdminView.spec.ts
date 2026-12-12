@@ -12,6 +12,11 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }))
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ error: toastError, success: vi.fn(), info: vi.fn() }),
+}))
+
 function overview(overrides: Partial<AdminOverview> = {}): AdminOverview {
   return {
     totalUsers: 7,
@@ -115,6 +120,32 @@ describe('AdminView', () => {
     expect(adminApi.getUsers).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="usage-chart"]').exists()).toBe(true)
+  })
+
+  // App.vue's axios handler toasts every 5xx unless the request carries silentErrors (App.spec.ts
+  // covers that). Each part already shows an inline error, so a toast would say it twice.
+  it('a failed admin request raises no toast', async () => {
+    const serverError = Object.assign(new Error('Request failed with status code 500'), {
+      response: { status: 500 },
+    })
+    vi.mocked(adminApi.getOverview).mockRejectedValue(serverError)
+    vi.mocked(adminApi.getUsers).mockRejectedValue(serverError)
+    vi.mocked(adminApi.getUsage).mockRejectedValue(serverError)
+
+    const wrapper = mount(AdminView)
+    await flushPromises()
+    await wrapper.find('[data-test="usage"] [data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    const silent = { silentErrors: true }
+    expect(adminApi.getOverview).toHaveBeenCalledWith(silent)
+    expect(adminApi.getUsers).toHaveBeenCalledWith(silent)
+    expect(vi.mocked(adminApi.getUsage).mock.calls).toEqual([
+      [14, silent],
+      [14, silent],
+    ])
+    expect(toastError).not.toHaveBeenCalled()
+    expect(wrapper.findAll('[data-test="load-error"]')).toHaveLength(3)
   })
 
   it('shows an error per failed part and never a blank page', async () => {

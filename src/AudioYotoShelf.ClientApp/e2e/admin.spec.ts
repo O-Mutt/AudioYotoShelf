@@ -92,6 +92,8 @@ test('a failed usage request leaves the totals and users on screen, and Try agai
 
   const loadError = page.locator('[data-test="load-error"]')
   await expect(loadError).toContainText('Could not load the last 14 days.')
+  // The inline error is the only message: the global handler must not toast the same 5xx.
+  await expect(page.getByText('Server error')).toHaveCount(0)
   await expect(page.getByText('Total users')).toBeVisible()
   await expect(page.getByRole('table', { name: 'Users' })).toContainText('adminuser')
 
