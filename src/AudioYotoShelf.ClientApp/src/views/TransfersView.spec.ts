@@ -61,6 +61,8 @@ function transfer(status: TransferStatus, uploadedTracks = 1, trackCount = 3): T
     bookAuthor: 'J.K. Rowling',
     seriesName: null,
     seriesSequence: null,
+    absSeriesId: null,
+    absLibraryId: null,
     status,
     progressPercent: 21,
     errorMessage: null,
@@ -701,7 +703,26 @@ describe('TransfersView details', () => {
     expect(id.find('.sr-only').text()).toBe('Yoto card')
   })
 
-  it('shows the series name as text, not in link blue', async () => {
+  it('links the series name to Series detail in its library when the transfer has both ids', async () => {
+    const wrapper = await mountWith({
+      ...transfer('Completed'),
+      seriesName: 'Harry Potter',
+      seriesSequence: 1,
+      absSeriesId: 'ser-hp',
+      absLibraryId: 'lib-2',
+    })
+
+    const series = wrapper.find('[data-test="transfer-series"]')
+    expect(series.element.tagName).toBe('A')
+    expect(series.text()).toBe('Harry Potter #1')
+    expect(JSON.parse(series.attributes('data-to')!)).toEqual({
+      name: 'series-detail',
+      params: { seriesId: 'ser-hp' },
+      query: { libraryId: 'lib-2' },
+    })
+  })
+
+  it('shows the series name of an older transfer, with no ids, as plain grey text', async () => {
     const wrapper = await mountWith({
       ...transfer('Completed'),
       seriesName: 'Harry Potter',
@@ -709,8 +730,25 @@ describe('TransfersView details', () => {
     })
 
     const series = wrapper.find('[data-test="transfer-series"]')
+    expect(series.element.tagName).toBe('SPAN')
     expect(series.text()).toBe('Harry Potter #1')
     expect(series.classes()).not.toContain('text-yoto-blue')
+  })
+
+  it('keeps the series name plain when only the series id is known', async () => {
+    const wrapper = await mountWith({
+      ...transfer('Completed'),
+      seriesName: 'Harry Potter',
+      absSeriesId: 'ser-hp',
+    })
+
+    expect(wrapper.find('[data-test="transfer-series"]').element.tagName).toBe('SPAN')
+  })
+
+  it('shows no series for a book with no series', async () => {
+    const wrapper = await mountWith({ ...transfer('Completed'), absLibraryId: 'lib-2' })
+
+    expect(wrapper.find('[data-test="transfer-series"]').exists()).toBe(false)
   })
 
   it('links to the book by route name, with the arrow hidden from screen readers', async () => {

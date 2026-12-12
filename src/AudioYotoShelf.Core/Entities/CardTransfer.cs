@@ -18,6 +18,10 @@ public class CardTransfer : BaseEntity
     public string? SeriesName { get; set; }
     public float? SeriesSequence { get; set; }
 
+    /// <summary>Null on transfers made before the ID was stored, and for a book with no series.</summary>
+    public string? AbsSeriesId { get; set; }
+    public string? AbsLibraryId { get; set; }
+
     // Yoto target
     public string? YotoCardId { get; set; }
     public YotoCategory Category { get; set; } = YotoCategory.Stories;

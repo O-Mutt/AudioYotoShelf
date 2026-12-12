@@ -600,8 +600,22 @@ function formatDate(iso: string): string {
             <!-- Meta row -->
             <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
               <span>{{ formatDate(transfer.createdAt) }}</span>
-              <!-- Plain text: a transfer records the series name but not its id, so it cannot link. -->
-              <span v-if="transfer.seriesName" data-test="transfer-series">
+              <router-link
+                v-if="transfer.seriesName && transfer.absSeriesId && transfer.absLibraryId"
+                data-test="transfer-series"
+                :to="{
+                  name: 'series-detail',
+                  params: { seriesId: transfer.absSeriesId },
+                  query: { libraryId: transfer.absLibraryId },
+                }"
+                class="text-yoto-blue hover:underline"
+                @click.stop
+              >
+                {{ transfer.seriesName
+                }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
+              </router-link>
+              <!-- Transfers made before the series id was stored, and books with no series id, cannot link. -->
+              <span v-else-if="transfer.seriesName" data-test="transfer-series">
                 {{ transfer.seriesName
                 }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
               </span>

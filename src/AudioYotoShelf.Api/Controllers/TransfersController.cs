@@ -275,6 +275,8 @@ public class TransfersController(
         t.TrackMappings.Select(tm => new TrackMappingResponse(
             tm.Id, tm.ChapterTitle, tm.ChapterIndex,
             tm.EndTime - tm.StartTime, tm.IsUploaded,
-            tm.GeneratedIcon?.YotoIconUrl)).ToArray()
+            tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
+        t.AbsSeriesId,
+        t.AbsLibraryId
     );
 }
