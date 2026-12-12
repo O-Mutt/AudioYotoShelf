@@ -52,6 +52,8 @@ public class CardTransferConfiguration : IEntityTypeConfiguration<CardTransfer>
         builder.Property(x => x.BookTitle).HasMaxLength(1024).IsRequired();
         builder.Property(x => x.BookAuthor).HasMaxLength(1024);
         builder.Property(x => x.SeriesName).HasMaxLength(1024);
+        builder.Property(x => x.AbsSeriesId).HasMaxLength(256);
+        builder.Property(x => x.AbsLibraryId).HasMaxLength(256);
         builder.Property(x => x.YotoCardId).HasMaxLength(256);
         builder.Property(x => x.AgeSuggestionReason).HasMaxLength(512).IsRequired();
         builder.Property(x => x.ErrorMessage).HasMaxLength(4096);

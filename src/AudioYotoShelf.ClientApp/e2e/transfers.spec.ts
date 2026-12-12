@@ -33,7 +33,7 @@ function transfer(id: string, title: string, status: string, extra: Record<strin
 const TRANSFERS = [
   transfer('t1', 'The Active Book', 'UploadingToYoto'),
   transfer('t2', 'The Failed Book', 'Failed'),
-  transfer('t3', 'The Finished Book', 'Completed'),
+  transfer('t3', 'The Finished Book', 'Completed', { absSeriesId: 's1', absLibraryId: 'lib-1' }),
 ]
 
 /** Serves the three sample transfers, or none for a status filter that matches nothing. */
@@ -79,6 +79,19 @@ test('each action is 44px tall and names its book', async ({ page }) => {
 
   const bar = page.getByRole('progressbar', { name: 'Sending The Active Book to Yoto' })
   await expect(bar).toHaveAttribute('aria-valuenow', '40')
+})
+
+test('a transfer with its series ids links the series name to Series detail', async ({ page }) => {
+  await mockTransfers(page)
+  await page.goto('/transfers')
+
+  // Only the finished transfer stores the ids; the two older ones keep the plain name.
+  const series = page.getByRole('link', { name: 'The Sample Series #1' })
+  await expect(series).toHaveCount(1)
+  await expect(page.getByText('The Sample Series #1')).toHaveCount(3)
+
+  await series.click()
+  await expect(page).toHaveURL(/\/series\/s1\?libraryId=lib-1$/)
 })
 
 test('a status filter that matches nothing says so and resets', async ({ page }) => {

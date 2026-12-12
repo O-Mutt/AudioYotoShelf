@@ -66,7 +66,9 @@ public record TransferResponse(
     string? YotoCardId,
     DateTimeOffset CreatedAt,
     DateTimeOffset? CompletedAt,
-    TrackMappingResponse[] Tracks
+    TrackMappingResponse[] Tracks,
+    string? AbsSeriesId = null,
+    string? AbsLibraryId = null
 );
 
 public record AgeRangeResponse(

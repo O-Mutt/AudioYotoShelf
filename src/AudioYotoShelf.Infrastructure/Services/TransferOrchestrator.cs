@@ -110,8 +110,12 @@ public class TransferOrchestrator(
             // Enrich the record now that metadata is available
             transfer.BookTitle = metadata.Title ?? "Unknown";
             transfer.BookAuthor = metadata.Authors?.FirstOrDefault()?.Name;
-            transfer.SeriesName = metadata.Series?.FirstOrDefault()?.Name;
-            transfer.SeriesSequence = ParseSequence(metadata.Series?.FirstOrDefault()?.Sequence);
+            var series = metadata.Series?.FirstOrDefault();
+            transfer.SeriesName = series?.Name;
+            transfer.SeriesSequence = ParseSequence(series?.Sequence);
+            // The series converter yields an empty ID when Audiobookshelf omits it; store null so the UI shows plain text.
+            transfer.AbsSeriesId = string.IsNullOrEmpty(series?.Id) ? null : series.Id;
+            transfer.AbsLibraryId = string.IsNullOrEmpty(item.LibraryId) ? null : item.LibraryId;
             transfer.SuggestedMinAge = ageSuggestion.SuggestedMinAge;
             transfer.SuggestedMaxAge = ageSuggestion.SuggestedMaxAge;
             transfer.AgeSuggestionReason = ageSuggestion.Reason;
@@ -981,6 +985,8 @@ public class TransferOrchestrator(
         t.TrackMappings.Select(tm => new TrackMappingResponse(
             tm.Id, tm.ChapterTitle, tm.ChapterIndex,
             tm.EndTime - tm.StartTime, tm.IsUploaded,
-            tm.GeneratedIcon?.YotoIconUrl)).ToArray()
+            tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
+        t.AbsSeriesId,
+        t.AbsLibraryId
     );
 }

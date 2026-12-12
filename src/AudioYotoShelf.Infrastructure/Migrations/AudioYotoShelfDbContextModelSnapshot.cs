@@ -76,8 +76,16 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AbsLibraryId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<string>("AbsLibraryItemId")
                         .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("AbsSeriesId")
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 

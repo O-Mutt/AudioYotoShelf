@@ -185,6 +185,9 @@ export interface TransferResponse {
   bookAuthor: string | null
   seriesName: string | null
   seriesSequence: number | null
+  /** Null on transfers made before the id was stored, and for a book with no series. */
+  absSeriesId: string | null
+  absLibraryId: string | null
   status: TransferStatus
   progressPercent: number
   errorMessage: string | null
