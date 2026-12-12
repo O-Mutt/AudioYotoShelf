@@ -241,6 +241,123 @@ describe('SetupView', () => {
     })
   })
 
+  describe('focus after connecting', () => {
+    function connectedStatus(): ConnectionStatus {
+      return {
+        id: 'c1',
+        username: 'alice',
+        absConnected: true,
+        audiobookshelfUrl: 'http://abs.local',
+        yotoConnected: false,
+        yotoTokenExpiresAt: null,
+        defaultLibraryId: null,
+        defaultMinAge: 5,
+        defaultMaxAge: 10,
+        isAdmin: false,
+        hangfireDashboardEnabled: false,
+      }
+    }
+
+    async function submitPassword(wrapper: Awaited<ReturnType<typeof mountWithServerUrlLocked>>) {
+      await wrapper.find('[data-test="abs-url"]').setValue('http://abs.local')
+      await wrapper.find('[data-test="abs-username"]').setValue('alice')
+      await wrapper.find('[data-test="abs-password"]').setValue('pw')
+      wrapper.find<HTMLButtonElement>('[type="submit"]').element.focus()
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+    }
+
+    it('leaves focus alone when the page loads', async () => {
+      vi.mocked(authApi.getAbsConnectOptions).mockResolvedValue({
+        data: { isServerUrlLocked: false },
+      } as never)
+      const wrapper = mount(SetupView, { attachTo: document.body })
+      await flushPromises()
+
+      expect(document.activeElement).toBe(document.body)
+      wrapper.unmount()
+    })
+
+    it('moves focus to the Yoto step heading once Audiobookshelf connects', async () => {
+      vi.mocked(authApi.getConnectionStatus).mockResolvedValue({
+        data: connectedStatus(),
+      } as never)
+      vi.mocked(authApi.getAbsConnectOptions).mockResolvedValue({
+        data: { isServerUrlLocked: false },
+      } as never)
+      const wrapper = mount(SetupView, { attachTo: document.body })
+      await flushPromises()
+
+      await submitPassword(wrapper)
+
+      const heading = wrapper.find('[data-test="yoto-heading"]')
+      expect(heading.attributes('tabindex')).toBe('-1')
+      expect(document.activeElement).toBe(heading.element)
+      wrapper.unmount()
+    })
+
+    it('keeps focus in the form when the connect fails', async () => {
+      vi.mocked(authApi.connectAbs).mockRejectedValue({ response: { data: 'Invalid password' } })
+      vi.mocked(authApi.getAbsConnectOptions).mockResolvedValue({
+        data: { isServerUrlLocked: false },
+      } as never)
+      const wrapper = mount(SetupView, { attachTo: document.body })
+      await flushPromises()
+
+      await submitPassword(wrapper)
+
+      expect(document.activeElement).toBe(wrapper.find('[type="submit"]').element)
+      wrapper.unmount()
+    })
+  })
+
+  describe('show and hide', () => {
+    it.each([
+      { field: 'abs-password', toggle: 'toggle-password', autocomplete: 'current-password' },
+      { field: 'abs-api-key', toggle: 'toggle-api-key', autocomplete: 'off' },
+    ])(
+      'switches $field between hidden and shown text and keeps what was typed',
+      async ({ field, toggle, autocomplete }) => {
+        const wrapper = await mountWithServerUrlLocked(false)
+        if (field === 'abs-api-key')
+          await wrapper.find('[data-test="method-api-key"]').trigger('click')
+
+        const input = () => wrapper.find<HTMLInputElement>(`#${field}`)
+        const button = wrapper.find(`[data-test="${toggle}"]`)
+        await input().setValue('typed-secret')
+
+        expect(input().attributes('type')).toBe('password')
+        expect(button.attributes('type')).toBe('button')
+        expect(button.attributes('aria-controls')).toBe(field)
+        expect(button.attributes('aria-pressed')).toBe('false')
+        expect(button.classes()).toEqual(expect.arrayContaining(['h-11', 'min-w-11']))
+        expect(button.text()).toContain('Show')
+
+        await button.trigger('click')
+
+        expect(input().attributes('type')).toBe('text')
+        expect(input().attributes('autocomplete')).toBe(autocomplete)
+        expect(input().element.value).toBe('typed-secret')
+        expect(button.attributes('aria-pressed')).toBe('true')
+        expect(button.text()).toContain('Hide')
+
+        await button.trigger('click')
+
+        expect(input().attributes('type')).toBe('password')
+        expect(input().element.value).toBe('typed-secret')
+        expect(button.attributes('aria-pressed')).toBe('false')
+      },
+    )
+
+    it('does not submit the form when the toggle is pressed', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+
+      await wrapper.find('[data-test="toggle-password"]').trigger('click')
+
+      expect(authApi.connectAbs).not.toHaveBeenCalled()
+    })
+  })
+
   describe('loading', () => {
     it('shows neither the form nor single sign-on until the connect options load', async () => {
       let resolveOptions: (value: unknown) => void = () => {}
@@ -250,7 +367,7 @@ describe('SetupView', () => {
       const wrapper = mount(SetupView)
       await flushPromises()
 
-      expect(wrapper.find('[data-test="options-loading"]').text()).toBe('Checking server...')
+      expect(wrapper.find('[data-test="options-loading"]').text()).toBe('Checking server…')
       expect(wrapper.find('form').exists()).toBe(false)
       expect(wrapper.find('[data-test="sso-connect"]').exists()).toBe(false)
 
@@ -306,7 +423,7 @@ describe('SetupView', () => {
       expect(button.text()).toBe('Authorize with Yoto')
       await button.trigger('click')
 
-      expect(button.text()).toBe('Opening Yoto...')
+      expect(button.text()).toBe('Opening Yoto…')
       expect(button.attributes('disabled')).toBeDefined()
       resolveUrl({ data: { authUrl: '#' } })
       await flushPromises()
@@ -348,6 +465,18 @@ describe('SetupView', () => {
       const badges = wrapper.findAll('span').filter((s) => s.text() === 'Connected')
       expect(badges).toHaveLength(2)
       for (const badge of badges) expect(badge.classes()).toContain('text-green-700')
+    })
+
+    it('shows a check icon with "Connected", so the state does not rest on colour', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus({ yotoConnected: true })
+      await flushPromises()
+
+      for (const id of ['abs-connected', 'yoto-connected']) {
+        const icon = wrapper.find(`[data-test="${id}"] svg`)
+        expect(icon.exists()).toBe(true)
+        expect(icon.attributes('aria-hidden')).toBe('true')
+      }
     })
   })
 })

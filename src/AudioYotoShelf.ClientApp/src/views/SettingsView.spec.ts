@@ -62,7 +62,9 @@ describe('SettingsView', () => {
     it('shows a loading placeholder and none of the fallback values', async () => {
       const { wrapper } = await mountWithStatus(null)
 
-      expect(wrapper.find('[data-test="status-loading"]').attributes('role')).toBe('status')
+      const loading = wrapper.find('[data-test="status-loading"]')
+      expect(loading.attributes('role')).toBe('status')
+      expect(loading.text()).toBe('Loading settings…')
       expect(wrapper.text()).not.toContain('Disconnected')
       expect(wrapper.text()).not.toContain('Min Age')
       expect(wrapper.find('input').exists()).toBe(false)
@@ -89,12 +91,44 @@ describe('SettingsView', () => {
       expect(badge.classes()).not.toContain('bg-red-100')
     })
 
-    it('keeps red for a disconnected Audiobookshelf', async () => {
+    it('keeps red for a disconnected Audiobookshelf, with a dash icon', async () => {
       const { wrapper } = await mountWithStatus(status({ absConnected: false }))
 
       const badge = wrapper.find('[data-test="abs-badge"]')
       expect(badge.text()).toBe('Disconnected')
-      expect(badge.classes()).toContain('bg-red-100')
+      expect(badge.classes()).toEqual(expect.arrayContaining(['bg-yoto-red/10', 'text-yoto-red']))
+      expect(badge.find('svg path').attributes('d')).toBe('M5 12h14')
+      expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
+    })
+
+    it('shows connected services in yoto green with a check icon', async () => {
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: true }))
+
+      for (const id of ['abs-badge', 'yoto-badge']) {
+        const badge = wrapper.find(`[data-test="${id}"]`)
+        expect(badge.text()).toBe('Connected')
+        expect(badge.classes()).toEqual(
+          expect.arrayContaining(['bg-yoto-green/15', 'text-green-700']),
+        )
+        expect(badge.find('svg path').attributes('d')).toBe('M4.5 12.75l6 6 9-13.5')
+        expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
+      }
+      expect(wrapper.text()).toContain('Signed in to Yoto')
+      expect(wrapper.text()).not.toContain('OAuth')
+    })
+
+    it('shows a dash icon for a Yoto that is not connected', async () => {
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
+
+      const badge = wrapper.find('[data-test="yoto-badge"]')
+      expect(badge.find('svg path').attributes('d')).toBe('M5 12h14')
+      expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
+    })
+
+    it('uses no Tailwind red or light green', async () => {
+      const { wrapper } = await mountWithStatus(status({ absConnected: false }))
+
+      expect(wrapper.html()).not.toMatch(/(text|bg|border)-red-|bg-green-100/)
     })
 
     it('uses no text lighter than gray-500', async () => {
@@ -119,6 +153,28 @@ describe('SettingsView', () => {
       }
     })
 
+    it('stacks the sliders on a phone and gives each a 44px hit area', async () => {
+      const { wrapper } = await mountWithStatus()
+
+      const grid = wrapper.find('#default-min-age').element.parentElement!.parentElement!
+      expect(grid.classList).toContain('grid-cols-1')
+      expect(grid.classList).toContain('sm:grid-cols-2')
+      for (const id of ['default-min-age', 'default-max-age']) {
+        expect(wrapper.find(`#${id}`).classes()).toContain('h-11')
+      }
+    })
+
+    it('reads the slider values out in years', async () => {
+      const { wrapper } = await mountWithStatus()
+
+      expect(wrapper.find('#default-min-age').attributes('aria-valuetext')).toBe('3 years')
+      expect(wrapper.find('#default-max-age').attributes('aria-valuetext')).toBe('8 years')
+
+      await wrapper.find('#default-min-age').setValue('1')
+
+      expect(wrapper.find('#default-min-age').attributes('aria-valuetext')).toBe('1 year')
+    })
+
     it('saves a changed range', async () => {
       vi.mocked(authApi.updateSettings).mockResolvedValue({
         data: status({ defaultMinAge: 4, defaultMaxAge: 12 }),
@@ -138,7 +194,7 @@ describe('SettingsView', () => {
       expect(save.attributes('disabled')).toBeDefined()
     })
 
-    it('says "Saving..." while the save is in flight', async () => {
+    it('says "Saving…" while the save is in flight', async () => {
       let resolveSave: (value: unknown) => void = () => {}
       vi.mocked(authApi.updateSettings).mockReturnValue(
         new Promise((resolve) => (resolveSave = resolve)) as never,
@@ -149,7 +205,7 @@ describe('SettingsView', () => {
       await wrapper.find('form').trigger('submit')
 
       const save = wrapper.find('[data-test="save-ages"]')
-      expect(save.text()).toBe('Saving...')
+      expect(save.text()).toBe('Saving…')
       expect(save.attributes('disabled')).toBeDefined()
       resolveSave({ data: status({ defaultMaxAge: 9 }) })
       await flushPromises()
@@ -199,10 +255,22 @@ describe('SettingsView', () => {
       expect(link.attributes('target')).toBe('_blank')
       expect(link.attributes('rel')).toBe('noopener')
       expect(link.text()).toContain('opens in a new tab')
+      expect(link.classes()).toEqual(expect.arrayContaining(['inline-flex', 'min-h-11']))
     })
   })
 
   describe('log out', () => {
+    it('sits in an Account section as a secondary button', async () => {
+      const { wrapper } = await mountWithStatus()
+
+      const section = wrapper.find('[data-test="account"]')
+      expect(section.find('h2').text()).toBe('Account')
+      expect(wrapper.text()).not.toContain('Danger Zone')
+      const button = section.find('[data-test="log-out"]')
+      expect(button.classes()).toContain('btn-secondary')
+      expect(button.classes()).not.toContain('btn-danger')
+    })
+
     it('asks first and stays signed in when the person cancels', async () => {
       const { wrapper, store } = await mountWithStatus()
 

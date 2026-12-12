@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
@@ -43,6 +43,9 @@ const formError = ref<string | null>(null)
 // first makes the card jump when the answer is the other.
 const areOptionsLoaded = ref(false)
 const isOpeningYoto = ref(false)
+const isPasswordShown = ref(false)
+const isApiKeyShown = ref(false)
+const yotoHeading = ref<HTMLHeadingElement | null>(null)
 
 // The store's error belongs to whichever step made the last request: before Audiobookshelf
 // connects that is the connect, after it the Yoto redirect.
@@ -86,6 +89,11 @@ async function connectAbs() {
   }
   formError.value = null
   await connectionStore.connectToAbs(buildConnectRequest())
+  if (!connectionStore.isAbsConnected) return
+  // The form, and the Connect button that had focus, are gone now, so focus would fall back to
+  // <body>. Hand it to the next step, so a keyboard or screen-reader user carries on from there.
+  await nextTick()
+  yotoHeading.value?.focus()
 }
 
 async function startYotoAuth() {
@@ -114,7 +122,22 @@ function goToLibrary() {
     <div class="card">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold">1. Connect Audiobookshelf</h2>
-        <span v-if="connectionStore.isAbsConnected" class="text-sm text-green-700 font-medium">
+        <span
+          v-if="connectionStore.isAbsConnected"
+          data-test="abs-connected"
+          class="inline-flex items-center gap-1 text-sm text-green-700 font-medium"
+        >
+          <svg
+            aria-hidden="true"
+            xmlns="http://www.w3.org/2000/svg"
+            class="h-4 w-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke-width="2"
+            stroke="currentColor"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+          </svg>
           Connected
         </span>
       </div>
@@ -125,7 +148,7 @@ function goToLibrary() {
         role="status"
         class="text-sm text-gray-500"
       >
-        Checking server...
+        Checking server…
       </p>
 
       <div v-else-if="!connectionStore.isAbsConnected && isSsoOffered" class="space-y-3">
@@ -218,17 +241,29 @@ function goToLibrary() {
             <label for="abs-password" class="block text-sm font-medium text-gray-700 mb-1">
               Password
             </label>
-            <input
-              id="abs-password"
-              v-model="absPassword"
-              data-test="abs-password"
-              type="password"
-              class="input-field"
-              autocomplete="current-password"
-              :aria-invalid="areCredentialsInvalid"
-              :aria-describedby="areCredentialsInvalid ? 'abs-error' : undefined"
-              required
-            />
+            <div class="relative">
+              <input
+                id="abs-password"
+                v-model="absPassword"
+                data-test="abs-password"
+                :type="isPasswordShown ? 'text' : 'password'"
+                class="input-field pr-20"
+                autocomplete="current-password"
+                :aria-invalid="areCredentialsInvalid"
+                :aria-describedby="areCredentialsInvalid ? 'abs-error' : undefined"
+                required
+              />
+              <button
+                type="button"
+                data-test="toggle-password"
+                class="absolute right-0 top-1/2 -translate-y-1/2 h-11 min-w-11 px-3 text-sm font-medium text-yoto-blue rounded-lg"
+                aria-controls="abs-password"
+                :aria-pressed="isPasswordShown"
+                @click="isPasswordShown = !isPasswordShown"
+              >
+                {{ isPasswordShown ? 'Hide' : 'Show' }}<span class="sr-only"> password</span>
+              </button>
+            </div>
           </div>
         </template>
 
@@ -236,26 +271,38 @@ function goToLibrary() {
           <label for="abs-api-key" class="block text-sm font-medium text-gray-700 mb-1">
             API key
           </label>
-          <input
-            id="abs-api-key"
-            v-model="absApiKey"
-            data-test="abs-api-key"
-            type="password"
-            class="input-field"
-            autocomplete="off"
-            :aria-invalid="areCredentialsInvalid"
-            :aria-describedby="
-              areCredentialsInvalid ? 'abs-api-key-help abs-error' : 'abs-api-key-help'
-            "
-            required
-          />
+          <div class="relative">
+            <input
+              id="abs-api-key"
+              v-model="absApiKey"
+              data-test="abs-api-key"
+              :type="isApiKeyShown ? 'text' : 'password'"
+              class="input-field pr-20"
+              autocomplete="off"
+              :aria-invalid="areCredentialsInvalid"
+              :aria-describedby="
+                areCredentialsInvalid ? 'abs-api-key-help abs-error' : 'abs-api-key-help'
+              "
+              required
+            />
+            <button
+              type="button"
+              data-test="toggle-api-key"
+              class="absolute right-0 top-1/2 -translate-y-1/2 h-11 min-w-11 px-3 text-sm font-medium text-yoto-blue rounded-lg"
+              aria-controls="abs-api-key"
+              :aria-pressed="isApiKeyShown"
+              @click="isApiKeyShown = !isApiKeyShown"
+            >
+              {{ isApiKeyShown ? 'Hide' : 'Show' }}<span class="sr-only"> API key</span>
+            </button>
+          </div>
           <p id="abs-api-key-help" class="mt-1 text-xs text-gray-500">
             For accounts that sign in to Audiobookshelf with single sign-on. An Audiobookshelf admin
             creates one under Settings &rarr; API Keys.
           </p>
         </div>
         <button type="submit" class="btn-primary w-full" :disabled="connectionStore.isLoading">
-          {{ connectionStore.isLoading ? 'Connecting...' : 'Connect' }}
+          {{ connectionStore.isLoading ? 'Connecting…' : 'Connect' }}
         </button>
       </form>
 
@@ -269,7 +316,7 @@ function goToLibrary() {
         id="abs-error"
         data-test="abs-error"
         role="alert"
-        class="mt-2 text-sm text-red-600"
+        class="mt-2 text-sm text-yoto-red"
       >
         {{ absError }}
       </p>
@@ -278,8 +325,30 @@ function goToLibrary() {
     <!-- Step 2: Yoto -->
     <div class="card">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold">2. Connect Yoto</h2>
-        <span v-if="connectionStore.isYotoConnected" class="text-sm text-green-700 font-medium">
+        <h2
+          ref="yotoHeading"
+          data-test="yoto-heading"
+          tabindex="-1"
+          class="text-lg font-semibold outline-none"
+        >
+          2. Connect Yoto
+        </h2>
+        <span
+          v-if="connectionStore.isYotoConnected"
+          data-test="yoto-connected"
+          class="inline-flex items-center gap-1 text-sm text-green-700 font-medium"
+        >
+          <svg
+            aria-hidden="true"
+            xmlns="http://www.w3.org/2000/svg"
+            class="h-4 w-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke-width="2"
+            stroke="currentColor"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+          </svg>
           Connected
         </span>
       </div>
@@ -310,13 +379,13 @@ function goToLibrary() {
           :aria-describedby="connectionStore.isAbsConnected ? undefined : 'yoto-hint'"
           @click="startYotoAuth"
         >
-          {{ isOpeningYoto ? 'Opening Yoto...' : 'Authorize with Yoto' }}
+          {{ isOpeningYoto ? 'Opening Yoto…' : 'Authorize with Yoto' }}
         </button>
         <p
           v-if="yotoStartError"
           data-test="yoto-error"
           role="alert"
-          class="mt-2 text-sm text-red-600"
+          class="mt-2 text-sm text-yoto-red"
         >
           {{ yotoStartError }}
         </p>
