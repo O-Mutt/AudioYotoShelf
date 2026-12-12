@@ -126,6 +126,9 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasMaxLength(4096)
                         .HasColumnType("character varying(4096)");
 
+                    b.Property<DateTimeOffset?>("LastProgressAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int?>("OverrideMaxAge")
                         .HasColumnType("integer");
 
@@ -287,6 +290,9 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                     b.Property<string>("ErrorMessage")
                         .HasMaxLength(4096)
                         .HasColumnType("character varying(4096)");
+
+                    b.Property<DateTimeOffset?>("LastProgressAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Name")
                         .IsRequired()

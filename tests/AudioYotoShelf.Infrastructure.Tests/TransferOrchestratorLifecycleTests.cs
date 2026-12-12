@@ -328,18 +328,46 @@ public partial class TransferOrchestratorTests
     }
 
     [Fact]
-    public async Task TransferBookAsync_CancelledByTheCallersToken_SavesTheCancellation()
+    public async Task TransferBookAsync_TheJobsTokenCancelled_LeavesTheStatusForHangfiresRerun()
     {
+        // The job's token fires when the server stops. Marking the transfer Cancelled made Hangfire's
+        // re-run return at once, and the job then said Completed (#184).
+        var user = await SeedUserAsync();
+        var transferId = Guid.NewGuid();
+        using var shutdown = new CancellationTokenSource();
+        _absService.Setup(s => s.GetLibraryItemAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string _, string _, CancellationToken ct) =>
+            {
+                await shutdown.CancelAsync();
+                ct.ThrowIfCancellationRequested();
+                return TestData.CreateAbsLibraryItem();
+            });
+        var updates = CaptureNotifications();
+
+        var act = () => _sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest(), transferId, shutdown.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await ReadTransferAsync(transferId)).Status.Should().Be(TransferStatus.Pending);
+        updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TransferBookAsync_AnOperationCanceledExceptionNobodyAskedFor_FailsTheTransfer()
+    {
+        // An HttpClient timeout is a TaskCanceledException. Marked Cancelled, it would never be retried.
         var user = await SeedUserAsync();
         var transferId = Guid.NewGuid();
         _absService.Setup(s => s.GetLibraryItemAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new OperationCanceledException());
+            .ThrowsAsync(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"));
 
         var act = () => _sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest(), transferId);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
-        (await ReadTransferAsync(transferId)).Status.Should().Be(TransferStatus.Cancelled);
+        var transfer = await ReadTransferAsync(transferId);
+        transfer.Status.Should().Be(TransferStatus.Failed);
+        transfer.ErrorMessage.Should().Contain("HttpClient.Timeout");
     }
 
     [Fact]

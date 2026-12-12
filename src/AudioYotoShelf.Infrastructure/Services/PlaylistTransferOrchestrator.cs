@@ -1,3 +1,5 @@
+using AudioYotoShelf.Core;
+using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Playlist;
 using AudioYotoShelf.Core.DTOs.Yoto;
@@ -26,6 +28,10 @@ public class PlaylistTransferOrchestrator(
     ITrackPlanner planner,
     ICardCapacityCalculator calculator,
     IConfiguration configuration,
+    TransferRuns runs,
+    IProgressHeartbeat heartbeat,
+    TransferTimeouts timeouts,
+    TimeProvider clock,
     ILogger<PlaylistTransferOrchestrator> logger) : IPlaylistTransferOrchestrator
 {
     private string TempDir => configuration.GetValue("Transfer:TempDirectory", "/app/temp")!;
@@ -61,7 +67,12 @@ public class PlaylistTransferOrchestrator(
 
         playlist.Status = PlaylistStatus.Transferring;
         playlist.ErrorMessage = null;
+        playlist.LastProgressAt = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
+
+        // The watchdog fires this run's token when the card makes no progress for too long.
+        using var run = runs.Start(playlistId, ct);
+        ct = run.Token;
 
         try
         {
@@ -101,6 +112,7 @@ public class PlaylistTransferOrchestrator(
 
                 logger.LogInformation("Playlist {PlaylistId}: book {Index}/{Total} '{Title}' -> {Tracks} tracks",
                     playlistId, bookIndex + 1, orderedItems.Count, item.BookTitle, chapter.Tracks.Length);
+                await heartbeat.PlaylistProgressedAsync(playlistId);
             }
 
             var content = new YotoCardContent(
@@ -133,6 +145,21 @@ public class PlaylistTransferOrchestrator(
             logger.LogInformation("Playlist {PlaylistId} transferred to card {CardId} ({Chapters} books)",
                 playlistId, cardId, chapters.Count);
         }
+        catch (OperationCanceledException) when (run.ServerStopping)
+        {
+            // Left Transferring: the card set job sends a Transferring card again when Hangfire
+            // re-runs it after the restart. Marked Failed, the re-run skipped it.
+            logger.LogInformation("Playlist {PlaylistId} stopped by server shutdown; Hangfire resumes it", playlistId);
+            throw;
+        }
+        catch (OperationCanceledException) when (run.FailureReason is { } reason)
+        {
+            logger.LogWarning("Playlist {PlaylistId} stopped by the watchdog: {Reason}", playlistId, reason);
+            playlist.Status = PlaylistStatus.Failed;
+            playlist.ErrorMessage = reason.Length > 4000 ? reason[..4000] : reason;
+            await db.SaveChangesAsync(CancellationToken.None);
+            throw new TransferStalledException(reason);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Playlist transfer failed: {PlaylistId}", playlistId);
@@ -150,7 +177,7 @@ public class PlaylistTransferOrchestrator(
         var bookTitle = item.BookTitle;
         var baseTracks = item.IsPart
             ? await ProducePartTracksAsync(user, libraryItem, media, item, grouping, temp, ct)
-            : await ProduceBaseTracksAsync(user, libraryItem, media, bookTitle, grouping, temp, ct);
+            : await ProduceBaseTracksAsync(user, libraryItem, media, bookTitle, grouping, item.PlaylistId, temp, ct);
         var iconRef = await GenerateBookIconAsync(yotoToken, bookTitle, media.Metadata.Genres?.FirstOrDefault(), ct);
         var display = iconRef is not null ? new YotoDisplay(iconRef) : null;
 
@@ -163,7 +190,8 @@ public class PlaylistTransferOrchestrator(
                 var length = new FileInfo(piece.Path).Length;
                 await using var stream = File.OpenRead(piece.Path);
                 var result = await yotoService.UploadAndTranscodeAsync(
-                    yotoToken, stream, length, ContentTypeFor(piece.Path), null, ct);
+                    yotoToken, stream, length, ContentTypeFor(piece.Path),
+                    new InlineProgress<int>(percent => _ = heartbeat.PlaylistProgressedAsync(item.PlaylistId)), ct);
 
                 yotoTracks.Add(new YotoTrack(
                     Key: $"{chapterIndex:D2}{trackNumber:D2}",
@@ -191,7 +219,7 @@ public class PlaylistTransferOrchestrator(
 
     private async Task<List<LocalTrack>> ProduceBaseTracksAsync(
         UserConnection user, AbsLibraryItem libraryItem, AbsBookMedia media, string bookTitle,
-        TrackGrouping grouping, List<string> temp, CancellationToken ct)
+        TrackGrouping grouping, Guid playlistId, List<string> temp, CancellationToken ct)
     {
         var mergeWholeBook = grouping == TrackGrouping.SingleTrack
             || (grouping == TrackGrouping.Auto && planner.Plan(media, TrackGrouping.Auto).Count == 1);
@@ -204,13 +232,13 @@ public class PlaylistTransferOrchestrator(
             string mergedPath;
             if (files.Count == 1)
             {
-                mergedPath = await DownloadToTempAsync(user, libraryItem.Id, files[0], temp, ct);
+                mergedPath = await DownloadToTempAsync(user, libraryItem.Id, playlistId, files[0], temp, ct);
             }
             else
             {
                 var parts = new List<string>();
                 foreach (var f in files)
-                    parts.Add(await DownloadToTempAsync(user, libraryItem.Id, f, temp, ct));
+                    parts.Add(await DownloadToTempAsync(user, libraryItem.Id, playlistId, f, temp, ct));
                 mergedPath = await chapterExtractor.ConcatenateAsync(parts, "m4a", ct);
                 temp.Add(mergedPath);
                 DeleteConsumed(parts, mergedPath);
@@ -228,7 +256,7 @@ public class PlaylistTransferOrchestrator(
             var result = new List<LocalTrack>();
             foreach (var f in files)
             {
-                var path = await DownloadToTempAsync(user, libraryItem.Id, f, temp, ct);
+                var path = await DownloadToTempAsync(user, libraryItem.Id, playlistId, f, temp, ct);
                 var title = ChapterTitleResolver.ForFile(media.Chapters, f);
                 result.Add(new LocalTrack(path, f.Duration, title));
             }
@@ -237,13 +265,14 @@ public class PlaylistTransferOrchestrator(
 
         if (media.Chapters.Length > 0 && files.Count == 1)
         {
-            var inputPath = await DownloadToTempAsync(user, libraryItem.Id, files[0], temp, ct);
+            var inputPath = await DownloadToTempAsync(user, libraryItem.Id, playlistId, files[0], temp, ct);
             var result = new List<LocalTrack>();
             foreach (var chapter in media.Chapters)
             {
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
                     inputPath, chapter.Start, chapter.End, "m4a", ct);
                 temp.Add(chapterPath);
+                await heartbeat.PlaylistProgressedAsync(playlistId);
                 result.Add(new LocalTrack(chapterPath, chapter.End - chapter.Start, chapter.Title));
             }
             DeleteConsumed([inputPath], result.Select(t => t.Path));
@@ -251,7 +280,7 @@ public class PlaylistTransferOrchestrator(
         }
 
         var single = files[0];
-        var singlePath = await DownloadToTempAsync(user, libraryItem.Id, single, temp, ct);
+        var singlePath = await DownloadToTempAsync(user, libraryItem.Id, playlistId, single, temp, ct);
         return [new LocalTrack(singlePath, single.Duration, bookTitle)];
     }
 
@@ -265,6 +294,7 @@ public class PlaylistTransferOrchestrator(
         UserConnection user, AbsLibraryItem libraryItem, AbsBookMedia media, PlaylistItem item,
         TrackGrouping grouping, List<string> temp, CancellationToken ct)
     {
+        var playlistId = item.PlaylistId;
         var first = item.FirstChapterIndex!.Value;
         var last = item.LastChapterIndex!.Value;
         var planned = item.TrackDurations.Count;
@@ -283,13 +313,13 @@ public class PlaylistTransferOrchestrator(
         {
             foreach (var f in files.GetRange(first, last - first + 1))
             {
-                var path = await DownloadToTempAsync(user, libraryItem.Id, f, temp, ct);
+                var path = await DownloadToTempAsync(user, libraryItem.Id, playlistId, f, temp, ct);
                 tracks.Add(new LocalTrack(path, f.Duration, ChapterTitleResolver.ForFile(media.Chapters, f)));
             }
         }
         else
         {
-            var inputPath = await DownloadToTempAsync(user, libraryItem.Id, files[0], temp, ct);
+            var inputPath = await DownloadToTempAsync(user, libraryItem.Id, playlistId, files[0], temp, ct);
             var total = files[0].Duration > 0 ? files[0].Duration : media.Duration;
             for (var i = first; i <= last; i++)
             {
@@ -298,6 +328,7 @@ public class PlaylistTransferOrchestrator(
                     : (media.Chapters[i].Start, media.Chapters[i].End, media.Chapters[i].Title);
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(inputPath, start, end, "m4a", ct);
                 temp.Add(chapterPath);
+                await heartbeat.PlaylistProgressedAsync(playlistId);
                 tracks.Add(new LocalTrack(chapterPath, end - start, title));
             }
             DeleteConsumed([inputPath], tracks.Select(t => t.Path));
@@ -382,7 +413,7 @@ public class PlaylistTransferOrchestrator(
     }
 
     private async Task<string> DownloadToTempAsync(
-        UserConnection user, string itemId, AbsAudioFile file, List<string> temp, CancellationToken ct)
+        UserConnection user, string itemId, Guid playlistId, AbsAudioFile file, List<string> temp, CancellationToken ct)
     {
         Directory.CreateDirectory(TempDir);
         var ext = Path.GetExtension(file.Metadata.Filename);
@@ -395,7 +426,9 @@ public class PlaylistTransferOrchestrator(
         await using var source = await absService.DownloadAudioFileAsync(
             user.AudiobookshelfUrl, user.AudiobookshelfToken!, itemId, file.Ino, ct);
         await using (var fileStream = File.Create(path))
-            await source.CopyToAsync(fileStream, ct);
+            await IdleTimeoutCopy.CopyAsync(
+                source, fileStream, timeouts.DownloadIdleTimeout, clock,
+                bytes => _ = heartbeat.PlaylistProgressedAsync(playlistId), ct);
 
         return path;
     }

@@ -15,6 +15,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace AudioYotoShelf.Infrastructure.Tests;
@@ -31,6 +32,9 @@ public partial class TransferOrchestratorTests : IDisposable
     private readonly Mock<ITransferProgressNotifier> _notifier;
     private readonly TransferMetrics _metrics;
     private readonly IConfiguration _configuration;
+    private readonly TransferRuns _runs = new();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    private readonly Mock<IProgressHeartbeat> _heartbeat = new();
     private readonly TransferOrchestrator _sut;
     private readonly string _tempChapterFile;
     private readonly List<string> _extractedChapterFiles = [];
@@ -63,13 +67,14 @@ public partial class TransferOrchestratorTests : IDisposable
         SetupDefaultMocks();
     }
 
-    private TransferOrchestrator CreateSut(IConfiguration configuration) => new(
-        _db, _absService.Object, _yotoService.Object,
+    private TransferOrchestrator CreateSut(IConfiguration configuration, AudioYotoShelfDbContext? db = null) => new(
+        db ?? _db, _absService.Object, _yotoService.Object,
         _iconService.Object, _ageService.Object,
         _chapterExtractor.Object,
         new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()),
         _notifier.Object, configuration,
         _metrics,
+        _runs, _heartbeat.Object, new TransferTimeouts(), _clock,
         Mock.Of<ILogger<TransferOrchestrator>>());
 
     public void Dispose()

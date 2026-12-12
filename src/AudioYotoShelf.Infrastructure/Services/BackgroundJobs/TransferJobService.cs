@@ -41,13 +41,28 @@ public class TransferJobService(
         {
             var result = await orchestrator.TransferBookAsync(userConnectionId, request, transferId, ct);
 
-            await notifier.SendProgressAsync(new TransferProgressUpdate(
-                    result.Id,
-                    TransferStatus.Completed,
-                    100,
-                    "Transfer complete",
-                    null
-            ), ct);
+            // A run can return without finishing: a transfer cancelled before this run started is
+            // returned as it is. Saying Completed for it showed a cancelled transfer as done.
+            if (result.Status == TransferStatus.Completed)
+                await notifier.SendProgressAsync(new TransferProgressUpdate(
+                        result.Id,
+                        TransferStatus.Completed,
+                        100,
+                        "Transfer complete",
+                        null
+                ), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The server is stopping. Rethrown so Hangfire re-runs the job at the next start; the
+            // transfer keeps its status and carries on then.
+            logger.LogInformation("Hangfire: Book transfer for item {ItemId} interrupted by shutdown", request.AbsLibraryItemId);
+            throw;
+        }
+        catch (TransferStalledException ex)
+        {
+            // The watchdog failed it and the row says why. A retry would reset it to Pending and hide that.
+            logger.LogWarning("Hangfire: Book transfer for item {ItemId} stalled: {Reason}", request.AbsLibraryItemId, ex.Message);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -92,6 +107,11 @@ public class TransferJobService(
                 ), ct);
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            logger.LogInformation("Hangfire: Series transfer for {SeriesId} interrupted by shutdown", request.AbsSeriesId);
+            throw;
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             logger.LogInformation("Hangfire: Series transfer for {SeriesId} was cancelled", request.AbsSeriesId);
@@ -112,13 +132,23 @@ public class TransferJobService(
         {
             var result = await orchestrator.RetryTransferAsync(transferId, ct);
 
-            await notifier.SendProgressAsync(new TransferProgressUpdate(
-                    result.Id,
-                    TransferStatus.Completed,
-                    100,
-                    "Retry complete",
-                    null
-            ), ct);
+            if (result.Status == TransferStatus.Completed)
+                await notifier.SendProgressAsync(new TransferProgressUpdate(
+                        result.Id,
+                        TransferStatus.Completed,
+                        100,
+                        "Retry complete",
+                        null
+                ), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            logger.LogInformation("Hangfire: Retry of transfer {TransferId} interrupted by shutdown", transferId);
+            throw;
+        }
+        catch (TransferStalledException ex)
+        {
+            logger.LogWarning("Hangfire: Retry of transfer {TransferId} stalled: {Reason}", transferId, ex.Message);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -157,6 +187,11 @@ public class PlaylistJobService(
         {
             await orchestrator.TransferPlaylistAsync(playlistId, ct);
         }
+        catch (TransferStalledException ex)
+        {
+            // The card is marked Failed with the reason; a retry would send it again unasked.
+            logger.LogWarning("Hangfire: Playlist transfer {PlaylistId} stalled: {Reason}", playlistId, ex.Message);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Hangfire: Playlist transfer failed {PlaylistId}", playlistId);
@@ -175,6 +210,7 @@ public static class HangfireJobRegistration
         services.AddScoped<ITransferJobService, TransferJobService>();
         services.AddScoped<IPlaylistJobService, PlaylistJobService>();
         services.AddScoped<ICardSetJobService, CardSetJobService>();
+        services.AddScoped<ITransferWatchdog, TransferWatchdog>();
         return services;
     }
 }

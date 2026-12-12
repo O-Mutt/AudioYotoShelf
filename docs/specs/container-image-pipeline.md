@@ -311,6 +311,9 @@ containing `;` or `=` is escaped correctly (the current Compose string interpola
 | `SEQ_URL` | `Serilog__SeqUrl` | — | Also ship logs to Seq |
 | `HANGFIRE_DASHBOARD_ENABLED` | `Hangfire__DashboardEnabled` | `false` | Maps `/hangfire`. The status API reports it so the Settings page hides its link when off |
 | `TRANSFER_TEMP_DIR` | `Transfer__TempDirectory` | `/app/temp` | Scratch space for downloaded/split audio; must be writable by the container user. Keep `TMPDIR` pointing at the same volume. |
+| `TRANSFER_DOWNLOAD_IDLE_TIMEOUT` | `Transfer__DownloadIdleTimeout` | `00:02:00` | See [transfer-hang-guards.md](transfer-hang-guards.md) |
+| `TRANSFER_FFMPEG_TIMEOUT_FLOOR` | `Transfer__FfmpegTimeoutFloor` | `00:05:00` | See [transfer-hang-guards.md](transfer-hang-guards.md) |
+| `TRANSFER_STALLED_AFTER` | `Transfer__StalledAfter` | `00:30:00` | See [transfer-hang-guards.md](transfer-hang-guards.md) |
 
 **Advanced (native keys only, documented but no alias)**
 

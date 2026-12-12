@@ -26,8 +26,9 @@ transient:
 
 - Five failures in a row fail the poll; one good poll resets the count.
 - When the five failures are all client timeouts, the poll throws `TimeoutException`, not
-  `TaskCanceledException`. A cancellation would mark the transfer Cancelled, and a Cancelled
-  transfer is never retried.
+  `TaskCanceledException`, so the error says what happened. A transfer is marked Cancelled only
+  when the person cancels it; any other failure, a stray `TaskCanceledException` included, is
+  marked Failed (see [transfer-hang-guards.md](transfer-hang-guards.md)).
 - `Retry-After` is not read; the fixed backoff applies to 429 and 503 too.
 
 ## 3. What a retry reuses

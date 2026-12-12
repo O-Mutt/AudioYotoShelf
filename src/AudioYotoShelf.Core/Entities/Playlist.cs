@@ -28,6 +28,12 @@ public class Playlist : BaseEntity
     /// </summary>
     public DateTimeOffset? StatusChangedAt { get; set; }
 
+    /// <summary>
+    /// When a running send of this card last made progress. The watchdog fails a Transferring card
+    /// whose value is older than <see cref="Configuration.TransferTimeouts.StalledAfter"/>.
+    /// </summary>
+    public DateTimeOffset? LastProgressAt { get; set; }
+
     /// <summary>Set when this playlist is one card of a series card set.</summary>
     public Guid? CardSetId { get; set; }
     public CardSet? CardSet { get; set; }
