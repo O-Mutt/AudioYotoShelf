@@ -20,6 +20,7 @@ function retry() {
 <template>
   <div v-if="hasError" class="text-center py-16 px-4">
     <svg
+      aria-hidden="true"
       xmlns="http://www.w3.org/2000/svg"
       class="mx-auto h-16 w-16 text-red-300"
       fill="none"
@@ -34,12 +35,12 @@ function retry() {
       />
     </svg>
     <h3 class="mt-4 text-lg font-medium text-gray-700">Something went wrong</h3>
-    <p class="mt-2 text-sm text-gray-400 max-w-md mx-auto">
+    <p class="mt-2 text-sm text-gray-500 max-w-md mx-auto">
       An unexpected error occurred. Try refreshing the page or going back.
     </p>
     <p
       v-if="errorMessage"
-      class="mt-2 text-xs text-gray-400 font-mono bg-gray-50 rounded p-2 max-w-md mx-auto"
+      class="mt-2 text-xs text-gray-500 font-mono bg-gray-50 rounded p-2 max-w-md mx-auto"
     >
       {{ errorMessage }}
     </p>
