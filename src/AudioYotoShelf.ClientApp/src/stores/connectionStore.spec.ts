@@ -1,7 +1,8 @@
 import { setActivePinia, createPinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
+import { blockLocalStorage } from '@/test/blockLocalStorage'
 import type { ConnectionStatus } from '@/types'
 
 vi.mock('@/services/api', () => ({
@@ -150,5 +151,43 @@ describe('connectionStore', () => {
     expect(store.status).toBeNull()
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     expect(authApi.logout).toHaveBeenCalled()
+  })
+})
+
+describe('connectionStore with localStorage blocked', () => {
+  let unblock: () => void
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    unblock = blockLocalStorage()
+  })
+
+  afterEach(() => unblock())
+
+  it('starts, restores the session from the server, and logs out without throwing', async () => {
+    vi.mocked(authApi.getConnectionStatus).mockResolvedValue({
+      data: status({ id: 'conn-7' }),
+    } as never)
+
+    const store = useConnectionStore()
+    expect(store.userConnectionId).toBeNull()
+
+    await store.loadStatus()
+    expect(store.userConnectionId).toBe('conn-7')
+    expect(store.isAbsConnected).toBe(true)
+
+    store.logout()
+    expect(store.userConnectionId).toBeNull()
+  })
+
+  it('keeps the connection id for the session after connecting', async () => {
+    const store = useConnectionStore()
+
+    store.setUserConnectionId('conn-8')
+
+    expect(store.userConnectionId).toBe('conn-8')
+    setActivePinia(createPinia())
+    expect(useConnectionStore().userConnectionId).toBe('conn-8')
   })
 })

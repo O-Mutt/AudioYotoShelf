@@ -3,10 +3,13 @@ import { ref, computed, watch } from 'vue'
 import { libraryApi } from '@/services/api'
 import { useConnectionStore } from './connectionStore'
 import { errorMessage } from '@/utils/errors'
+import { readStorage, writeStorage } from '@/utils/safeStorage'
 import type { AbsLibrary, AbsLibraryItem, AbsSeriesItem, BookDetailResponse } from '@/types'
 
 export type SortField =
   'media.metadata.title' | 'media.metadata.authorName' | 'media.duration' | 'addedAt'
+
+export type BookLayout = 'cards' | 'list'
 
 export const SORT_OPTIONS: { label: string; value: SortField }[] = [
   { label: 'Title', value: 'media.metadata.title' },
@@ -39,13 +42,12 @@ export const useLibraryStore = defineStore('library', () => {
   // Persist the books/series toggle so it survives a refresh.
   const VIEW_MODE_KEY = 'ays:library:viewMode'
   const viewMode = ref<'books' | 'series'>(readViewMode())
-  watch(viewMode, (mode) => {
-    try {
-      localStorage.setItem(VIEW_MODE_KEY, mode)
-    } catch {
-      /* storage unavailable */
-    }
-  })
+  watch(viewMode, (mode) => writeStorage(VIEW_MODE_KEY, mode))
+
+  // Persist the Books layout per browser, so the Library reopens the way the person left it.
+  const BOOK_LAYOUT_KEY = 'ays:library:bookLayout'
+  const bookLayout = ref<BookLayout>(readBookLayout())
+  watch(bookLayout, (layout) => writeStorage(BOOK_LAYOUT_KEY, layout))
 
   // Search, sort & pagination state
   const searchQuery = ref('')
@@ -199,11 +201,11 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   function readViewMode(): 'books' | 'series' {
-    try {
-      return localStorage.getItem('ays:library:viewMode') === 'series' ? 'series' : 'books'
-    } catch {
-      return 'books'
-    }
+    return readStorage(VIEW_MODE_KEY) === 'series' ? 'series' : 'books'
+  }
+
+  function readBookLayout(): BookLayout {
+    return readStorage(BOOK_LAYOUT_KEY) === 'list' ? 'list' : 'cards'
   }
 
   return {
@@ -221,6 +223,7 @@ export const useLibraryStore = defineStore('library', () => {
     isLoading,
     error,
     viewMode,
+    bookLayout,
     searchQuery,
     sortField,
     sortDesc,

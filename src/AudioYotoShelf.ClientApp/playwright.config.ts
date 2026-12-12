@@ -2,7 +2,9 @@ import { defineConfig, devices } from '@playwright/test'
 
 // Browser E2E of the real built SPA. The API layer is mocked per-test at the browser (page.route),
 // so these complement the backend integration tests (which exercise the real server pipeline).
-const PORT = 4173
+// E2E_PORT lets two worktrees run the suite at once: with a shared port, a local run reuses
+// whatever preview server is already listening there and tests the other worktree's build.
+const PORT = Number(process.env.E2E_PORT) || 4173
 const baseURL = `http://localhost:${PORT}`
 
 export default defineConfig({
