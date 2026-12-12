@@ -64,4 +64,67 @@ describe('libraryStore', () => {
     expect(lib.selectedLibraryId).toBe('lib-2')
     expect(lib.searchQuery).toBe('')
   })
+
+  it('keeps the library already picked when the libraries load again', async () => {
+    useConnectionStore().setUserConnectionId('conn-1')
+    useConnectionStore().status = { defaultLibraryId: 'lib-1' } as never
+    vi.mocked(libraryApi.getLibraries).mockResolvedValue({
+      data: [
+        { id: 'lib-1', name: 'A', mediaType: 'book' },
+        { id: 'lib-2', name: 'B', mediaType: 'book' },
+      ],
+    } as never)
+    const lib = useLibraryStore()
+    lib.selectedLibraryId = 'lib-2'
+
+    await lib.loadLibraries()
+
+    expect(lib.selectedLibraryId).toBe('lib-2')
+  })
+
+  it.each([
+    ['loadLibraries', 'getLibraries', 'Could not load your libraries: down'],
+    ['loadItems', 'getLibraryItems', 'Could not load books: down'],
+    ['loadSeries', 'getSeries', 'Could not load series: down'],
+    ['loadBookDetail', 'getBookDetail', 'Could not load this book: down'],
+  ] as const)('%s keeps a failure in error instead of throwing', async (load, api, message) => {
+    useConnectionStore().setUserConnectionId('conn-1')
+    vi.mocked(libraryApi[api]).mockRejectedValue(new Error('down'))
+    const lib = useLibraryStore()
+    lib.selectedLibraryId = 'lib-1'
+
+    await expect(lib[load]('item-1' as never)).resolves.toBeUndefined()
+
+    expect(lib.error).toBe(message)
+    expect(lib.isLoading).toBe(false)
+  })
+
+  it('clears the error when the next load starts', async () => {
+    useConnectionStore().setUserConnectionId('conn-1')
+    vi.mocked(libraryApi.getLibraryItems).mockRejectedValueOnce(new Error('down'))
+    vi.mocked(libraryApi.getLibraryItems).mockResolvedValueOnce({
+      data: { results: [], total: 0, limit: 100, page: 0 },
+    } as never)
+    const lib = useLibraryStore()
+    lib.selectedLibraryId = 'lib-1'
+
+    await lib.loadItems()
+    expect(lib.error).not.toBeNull()
+    expect(lib.hasNoResults).toBe(false)
+
+    await lib.loadItems()
+    expect(lib.error).toBeNull()
+    expect(lib.hasNoResults).toBe(true)
+  })
+
+  it('drops the previous book when a book fails to load', async () => {
+    useConnectionStore().setUserConnectionId('conn-1')
+    const lib = useLibraryStore()
+    lib.currentBookDetail = { item: { id: 'old' } } as never
+    vi.mocked(libraryApi.getBookDetail).mockRejectedValue(new Error('down'))
+
+    await lib.loadBookDetail('new')
+
+    expect(lib.currentBookDetail).toBeNull()
+  })
 })

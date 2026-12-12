@@ -2,7 +2,50 @@ import type { Page } from '@playwright/test'
 
 interface MockOptions {
   isAdmin?: boolean
+  /** Start with a session, so a test can open a page without signing in first. */
+  signedIn?: boolean
+  /** Fill the library with SAMPLE_BOOKS and SAMPLE_SERIES instead of leaving it empty. */
+  withBooks?: boolean
 }
+
+export const SAMPLE_BOOKS = [
+  {
+    id: 'b1',
+    ino: '1',
+    libraryId: 'lib-1',
+    mediaType: 'book',
+    numFiles: 1,
+    size: 1,
+    media: {
+      metadata: {
+        title: 'The Very Long Title of a Book That Wraps Over Several Lines',
+        subtitle: null,
+        authors: [{ id: 'a1', name: 'A. Author' }],
+        narrators: ['N. Narrator'],
+        series: [{ id: 's1', name: 'The Sample Series', sequence: '1' }],
+        genres: ['Fantasy'],
+        description: 'A book used by the browser tests.',
+      },
+      duration: 36000,
+      numChapters: 2,
+      numAudioFiles: 2,
+      chapters: [
+        { id: 0, title: 'Chapter One', start: 0, end: 1800 },
+        { id: 1, title: 'Chapter Two', start: 1800, end: 3600 },
+      ],
+    },
+  },
+]
+
+export const SAMPLE_SERIES = [
+  {
+    id: 's1',
+    name: 'The Sample Series',
+    description: null,
+    books: SAMPLE_BOOKS,
+    totalDuration: 36000,
+  },
+]
 
 function adminOverview() {
   return {
@@ -29,7 +72,7 @@ function adminOverview() {
  * backend. State (logged-in / not) is tracked across requests so login + logout behave realistically.
  */
 export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<void> {
-  let connected = false
+  let connected = Boolean(opts.signedIn)
 
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
@@ -74,6 +117,21 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
 
     if (path === '/api/libraries' && method === 'GET') {
       return json(200, [{ id: 'lib-1', name: 'My Books', mediaType: 'book' }])
+    }
+
+    if (opts.withBooks) {
+      if (/^\/api\/libraries\/library\/[^/]+\/items$/.test(path))
+        return json(200, { results: SAMPLE_BOOKS, total: SAMPLE_BOOKS.length, limit: 100, page: 0 })
+      if (/^\/api\/libraries\/library\/[^/]+\/series$/.test(path))
+        return json(200, {
+          results: SAMPLE_SERIES,
+          total: SAMPLE_SERIES.length,
+          limit: 100,
+          page: 0,
+        })
+      if (path === '/api/libraries/series/s1') return json(200, SAMPLE_SERIES[0])
+      if (path === '/api/libraries/items/b1')
+        return json(200, { item: SAMPLE_BOOKS[0], ageSuggestion: null, existingTransfer: null })
     }
 
     if (path.startsWith('/api/libraries/library/')) {

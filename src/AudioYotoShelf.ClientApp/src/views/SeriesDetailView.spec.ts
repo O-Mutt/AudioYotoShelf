@@ -1,15 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { AxiosError, AxiosHeaders } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { libraryApi, transferApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
 import type { AbsSeriesItem, ConnectionStatus } from '@/types'
 import SeriesDetailView from '@/views/SeriesDetailView.vue'
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-
 vi.mock('@/services/api', () => ({
-  libraryApi: { getSeriesDetail: vi.fn() },
+  libraryApi: { getSeriesDetail: vi.fn(), getCoverUrl: vi.fn(() => '') },
   transferApi: { transferSeries: vi.fn() },
   authApi: { getConnectionStatus: vi.fn(), logout: vi.fn() },
 }))
@@ -17,6 +17,62 @@ vi.mock('@/services/api', () => ({
 const QUEUED =
   'Series transfer queued. A book larger than one Yoto card is not sent; it shows on the ' +
   'Transfers page as failed, with the reason.'
+
+const HARRY_POTTER = {
+  id: 's1',
+  name: 'Harry Potter',
+  description: null,
+  books: [
+    {
+      id: 'b1',
+      sequence: '1',
+      media: {
+        metadata: { title: "Philosopher's Stone", authors: [{ name: 'J.K.' }] },
+        duration: 30000,
+        numChapters: 17,
+      },
+    },
+  ],
+  totalDuration: 30000,
+} as unknown as AbsSeriesItem
+
+async function mountSeries() {
+  const Blank = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/library', name: 'library', component: Blank },
+      { path: '/book/:itemId', name: 'book-detail', component: Blank },
+      { path: '/series/:seriesId', name: 'series-detail', component: Blank },
+    ],
+  })
+  await router.push('/series/s1')
+  const wrapper = mount(SeriesDetailView, {
+    props: { seriesId: 's1', libraryId: 'lib-1' },
+    global: {
+      plugins: [router],
+      stubs: { CardPlanPanel: { template: '<div><slot name="secondary-actions" /></div>' } },
+    },
+  })
+  await flushPromises()
+  return { wrapper, router }
+}
+
+function httpError(status: number) {
+  return new AxiosError(
+    `Request failed with status code ${status}`,
+    'ERR_BAD_REQUEST',
+    undefined,
+    null,
+    {
+      status,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: {},
+    },
+  )
+}
 
 describe('SeriesDetailView', () => {
   beforeEach(() => {
@@ -40,17 +96,104 @@ describe('SeriesDetailView', () => {
     vi.mocked(transferApi.transferSeries).mockResolvedValue({
       data: { jobId: 'job-1', message: QUEUED },
     } as never)
-    const wrapper = mount(SeriesDetailView, {
-      props: { seriesId: 's1', libraryId: 'lib-1' },
-      global: {
-        stubs: { CardPlanPanel: { template: '<div><slot name="secondary-actions" /></div>' } },
-      },
-    })
-    await flushPromises()
+    const { wrapper } = await mountSeries()
 
     await wrapper.find('button.btn-secondary').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain(QUEUED)
+    const message = wrapper.get('[data-test="transfer-message"]')
+    expect(message.text()).toBe(QUEUED)
+    expect(message.attributes('role')).toBe('status')
+    expect(message.classes()).toContain('text-green-700')
+  })
+
+  it('announces a failed "One card per book" as an alert', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    vi.mocked(transferApi.transferSeries).mockRejectedValue(new Error('Yoto is down'))
+    const { wrapper } = await mountSeries()
+
+    await wrapper.find('button.btn-secondary').trigger('click')
+    await flushPromises()
+
+    const message = wrapper.get('[data-test="transfer-message"]')
+    expect(message.text()).toBe('Error: Yoto is down')
+    expect(message.attributes('role')).toBe('alert')
+    expect(message.classes()).toContain('text-red-700')
+  })
+
+  it('makes each book a link to the book, and writes "1 book" in the singular', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    const { wrapper, router } = await mountSeries()
+
+    expect(wrapper.text()).toContain('1 book ·')
+    const row = wrapper.get('[data-testid="series-book-b1"]')
+    expect(row.element.tagName).toBe('A')
+    expect(row.attributes('href')).toBe('/book/b1')
+    expect(row.get('img').attributes('alt')).toBe('')
+    expect(row.get('svg').attributes('aria-hidden')).toBe('true')
+    expect(row.classes()).toContain('focus-visible:outline-2')
+
+    await row.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/book/b1')
+  })
+
+  it('links back to the Library', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    const { wrapper } = await mountSeries()
+
+    const back = wrapper.get('[data-test="back-to-library"]')
+    expect(back.attributes('href')).toBe('/library')
+    expect(back.text()).toContain('Back to Library')
+  })
+
+  it('shows the shared spinner with role="status" while loading', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockReturnValue(new Promise(() => {}))
+    const { wrapper } = await mountSeries()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('Loading series...')
+  })
+
+  it('stops loading when there is no session', async () => {
+    useConnectionStore().userConnectionId = null
+    const { wrapper } = await mountSeries()
+
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="load-error"]').text()).toContain(
+      'Connect to Audiobookshelf to see this series.',
+    )
+    expect(libraryApi.getSeriesDetail).not.toHaveBeenCalled()
+  })
+
+  it('says "Series not found" with a way back when the server has no such series', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockRejectedValue(httpError(404))
+    const { wrapper } = await mountSeries()
+
+    const notFound = wrapper.get('[data-test="series-not-found"]')
+    expect(notFound.text()).toContain('Series not found')
+    expect(notFound.get('a').attributes('href')).toBe('/library')
+  })
+
+  it('shows a failed load inline and loads again on "Try again"', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockRejectedValueOnce(httpError(502))
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValueOnce({ data: HARRY_POTTER } as never)
+    const { wrapper } = await mountSeries()
+
+    const alert = wrapper.get('[data-test="load-error"]')
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toContain('Could not load this series')
+
+    await wrapper.get('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+    expect(wrapper.get('h1').text()).toBe('Harry Potter')
+  })
+
+  it('does not use gray-400 text', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    const { wrapper } = await mountSeries()
+
+    expect(wrapper.html()).not.toContain('text-gray-400')
   })
 })

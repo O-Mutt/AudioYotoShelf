@@ -8,7 +8,9 @@ import { useConfirm } from '@/composables/useConfirm'
 import { transferApi } from '@/services/api'
 import { capacityRefusalMessage, errorMessage } from '@/utils/errors'
 import { onCoverError } from '@/utils/coverPlaceholder'
-import type { TransferProgressUpdate } from '@/types'
+import LoadingState from '@/components/common/LoadingState.vue'
+import LoadError from '@/components/common/LoadError.vue'
+import type { TransferProgressUpdate, TransferStatus } from '@/types'
 
 const props = defineProps<{ itemId: string }>()
 
@@ -36,14 +38,33 @@ const effectiveMaxAge = computed(
 )
 const isOverridden = computed(() => overrideMinAge.value !== null || overrideMaxAge.value !== null)
 
+// The server refuses a range whose min is not below its max (AgeRange.IsMinBelowMax), as
+// Settings already says before saving.
+const isAgeRangeValid = computed(() => effectiveMinAge.value < effectiveMaxAge.value)
+
+const TRANSFER_LABELS: Partial<Record<TransferStatus, string>> = {
+  Pending: 'Transfer queued',
+  Completed: 'On a Yoto card',
+  Failed: 'Last transfer failed',
+  Cancelled: 'Last transfer cancelled',
+}
+
+function transferLabel(status: TransferStatus): string {
+  return TRANSFER_LABELS[status] ?? 'Transfer in progress'
+}
+
 // Live progress from SignalR
 const liveProgress = computed<TransferProgressUpdate | null>(() => {
   if (!activeTransferId.value) return null
   return progressUpdates.value.get(activeTransferId.value) ?? null
 })
 
-onMounted(async () => {
+async function loadBook() {
   await libraryStore.loadBookDetail(props.itemId)
+}
+
+onMounted(async () => {
+  await loadBook()
   // If there's an active existing transfer, subscribe for updates
   if (
     book.value?.existingTransfer &&
@@ -67,7 +88,7 @@ function resetAgeOverride() {
 }
 
 async function startTransfer() {
-  if (!connectionStore.userConnectionId) return
+  if (!connectionStore.userConnectionId || !isAgeRangeValid.value) return
 
   const ok = await confirm({
     title: 'Transfer to Yoto?',
@@ -110,229 +131,286 @@ async function queueTransfer(allowOversized: boolean) {
 </script>
 
 <template>
-  <div v-if="libraryStore.isLoading" class="text-center py-12 text-gray-400">Loading...</div>
-
-  <div v-else-if="book" class="space-y-6">
-    <!-- Book header -->
-    <div class="flex space-x-6">
-      <img
-        :src="libraryStore.getCoverUrl(props.itemId)"
-        :alt="metadata?.title ?? 'Cover'"
-        class="w-48 h-72 object-cover rounded-xl shadow-md bg-gray-100"
-        @error="onCoverError"
-      />
-      <div class="flex-1 space-y-3">
-        <h1 class="text-3xl font-bold text-gray-900">{{ metadata?.title }}</h1>
-        <p v-if="metadata?.subtitle" class="text-lg text-gray-500">{{ metadata.subtitle }}</p>
-        <p class="text-gray-600">
-          by {{ metadata?.authors?.map((a) => a.name).join(', ') ?? 'Unknown' }}
-        </p>
-        <p v-if="metadata?.narrators?.length" class="text-sm text-gray-500">
-          Narrated by {{ metadata.narrators.join(', ') }}
-        </p>
-        <div class="flex flex-wrap gap-2 mt-2">
-          <span
-            v-for="genre in metadata?.genres ?? []"
-            :key="genre"
-            class="px-2 py-1 bg-gray-100 text-gray-600 rounded-full text-xs"
-          >
-            {{ genre }}
-          </span>
-        </div>
-        <div class="flex items-center space-x-4 text-sm text-gray-500 pt-2">
-          <span>{{ formatDuration(book.item.media?.duration ?? 0) }}</span>
-          <span>{{ book.item.media?.numChapters ?? 0 }} chapters</span>
-          <span>{{ book.item.media?.numAudioFiles ?? 0 }} files</span>
-        </div>
-
-        <!-- Series info -->
-        <div v-if="metadata?.series?.length" class="flex items-center space-x-2 pt-1">
-          <span
-            v-for="s in metadata.series"
-            :key="s.id"
-            class="px-3 py-1 bg-yoto-blue/10 text-yoto-blue rounded-full text-sm font-medium"
-          >
-            {{ s.name }} {{ s.sequence ? `#${s.sequence}` : '' }}
-          </span>
-        </div>
-
-        <!-- Existing transfer badge -->
-        <div v-if="book.existingTransfer" class="mt-2">
-          <span
-            class="px-3 py-1 rounded-full text-sm font-medium"
-            :class="{
-              'bg-green-100 text-green-700': book.existingTransfer.status === 'Completed',
-              'bg-yellow-100 text-yellow-700': !['Completed', 'Failed'].includes(
-                book.existingTransfer.status,
-              ),
-              'bg-red-100 text-red-700': book.existingTransfer.status === 'Failed',
-            }"
-          >
-            Previously transferred: {{ book.existingTransfer.status }}
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Description -->
-    <div v-if="metadata?.description" class="card">
-      <h2 class="text-lg font-semibold mb-2">Description</h2>
-      <p class="text-sm text-gray-600 whitespace-pre-line leading-relaxed">
-        {{ metadata.description }}
-      </p>
-    </div>
-
-    <!-- Age Range Section -->
-    <div class="card">
-      <h2 class="text-lg font-semibold mb-4">Age Range</h2>
-
-      <div v-if="ageSuggestion" class="space-y-4">
-        <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-gray-600">
-              <span class="font-medium">Suggested:</span> {{ ageSuggestion.suggestedMinAge }}–{{
-                ageSuggestion.suggestedMaxAge
-              }}
-              years
-            </p>
-            <p class="text-xs text-gray-400 mt-1">{{ ageSuggestion.reason }}</p>
-          </div>
-          <button
-            v-if="isOverridden"
-            @click="resetAgeOverride"
-            class="text-sm text-yoto-blue hover:underline"
-          >
-            Reset to suggested
-          </button>
-        </div>
-
-        <!-- Signals breakdown -->
-        <div v-if="ageSuggestion.signals.length" class="flex flex-wrap gap-2">
-          <span
-            v-for="signal in ageSuggestion.signals"
-            :key="`${signal.signal}-${signal.value}`"
-            class="px-2 py-1 bg-gray-50 text-gray-500 rounded text-xs"
-          >
-            {{ signal.signal }}: {{ signal.value }} ({{ signal.weight }}%)
-          </span>
-        </div>
-
-        <!-- Override sliders -->
-        <div class="grid grid-cols-2 gap-6 pt-2">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">
-              Min Age: <strong>{{ effectiveMinAge }}</strong>
-            </label>
-            <input
-              type="range"
-              min="0"
-              max="18"
-              :value="effectiveMinAge"
-              @input="overrideMinAge = Number(($event.target as HTMLInputElement).value)"
-              class="w-full accent-yoto-blue"
-            />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">
-              Max Age: <strong>{{ effectiveMaxAge }}</strong>
-            </label>
-            <input
-              type="range"
-              min="0"
-              max="18"
-              :value="effectiveMaxAge"
-              @input="overrideMaxAge = Number(($event.target as HTMLInputElement).value)"
-              class="w-full accent-yoto-blue"
-            />
-          </div>
-        </div>
-
-        <p v-if="isOverridden" class="text-xs text-yoto-orange">
-          Age range overridden from suggested {{ ageSuggestion.suggestedMinAge }}–{{
-            ageSuggestion.suggestedMaxAge
-          }}
-        </p>
-      </div>
-    </div>
-
-    <!-- Chapters -->
-    <div class="card">
-      <h2 class="text-lg font-semibold mb-4">
-        Chapters ({{ book.item.media?.chapters?.length ?? 0 }})
-      </h2>
-      <div class="divide-y divide-gray-100">
-        <div
-          v-for="(chapter, i) in book.item.media?.chapters ?? []"
-          :key="chapter.id"
-          class="py-3 flex items-center justify-between"
-        >
-          <div class="flex items-center space-x-3">
-            <span class="text-xs text-gray-400 w-6 text-right">{{ i + 1 }}</span>
-            <span class="text-sm text-gray-800">{{ chapter.title }}</span>
-          </div>
-          <span class="text-xs text-gray-400">
-            {{ formatDuration(chapter.end - chapter.start) }}
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Live transfer progress (Phase 6: SignalR wired) -->
-    <div v-if="liveProgress" class="card">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-sm font-medium text-gray-700">Transfer Progress</h3>
-        <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">{{
-          liveProgress.status
-        }}</span>
-      </div>
-      <div class="w-full bg-gray-100 rounded-full h-2.5">
-        <div
-          class="bg-yoto-blue h-2.5 rounded-full transition-all duration-300"
-          :style="{ width: `${liveProgress.progressPercent}%` }"
-        />
-      </div>
-      <p class="text-xs text-gray-500 mt-1">
-        {{ liveProgress.currentStep ?? `${liveProgress.progressPercent}% complete` }}
-      </p>
-    </div>
-
-    <div
-      v-if="transferRefusal"
-      role="alert"
-      data-test="transfer-refusal"
-      class="text-sm text-red-700 bg-red-50 rounded-lg p-3 space-y-3"
+  <div>
+    <RouterLink
+      :to="{ name: 'library' }"
+      data-test="back-to-library"
+      class="inline-flex items-center gap-1 mb-4 text-sm font-medium text-yoto-blue hover:underline"
     >
-      <p data-test="transfer-refusal-message">{{ transferRefusal }}</p>
-      <div class="flex items-center gap-3">
-        <button
-          data-test="send-anyway"
-          class="btn-secondary"
-          :disabled="isTransferring"
-          @click="queueTransfer(true)"
-        >
-          Send anyway
-        </button>
-        <span class="text-xs text-red-600">
-          Yoto may refuse a card this large, or it may not play to the end.
-        </span>
-      </div>
-    </div>
+      <span aria-hidden="true">&larr;</span> Back to Library
+    </RouterLink>
 
-    <!-- Transfer button -->
-    <div class="sticky bottom-4">
-      <button
-        @click="startTransfer"
-        :disabled="isTransferring || !!activeTransferId || !connectionStore.isYotoConnected"
-        class="btn-primary w-full text-lg py-3 shadow-lg"
-      >
-        <template v-if="isTransferring">Queueing Transfer...</template>
-        <template v-else-if="activeTransferId">Transfer In Progress...</template>
-        <template v-else-if="!connectionStore.isYotoConnected">Connect Yoto to Transfer</template>
-        <template v-else-if="book.existingTransfer?.status === 'Completed'"
-          >Re-transfer to Yoto</template
+    <LoadingState v-if="libraryStore.isLoading" label="Loading book..." />
+
+    <LoadError v-else-if="libraryStore.error" :message="libraryStore.error" @retry="loadBook" />
+
+    <div v-else-if="book" class="space-y-6">
+      <!-- Book header: the cover sits above the details on a phone, beside them from sm up. -->
+      <div class="flex flex-col gap-6 sm:flex-row">
+        <img
+          :src="libraryStore.getCoverUrl(props.itemId)"
+          alt=""
+          data-test="book-cover"
+          class="w-32 h-48 sm:w-48 sm:h-72 shrink-0 object-cover rounded-xl shadow-md bg-gray-100"
+          @error="onCoverError"
+        />
+        <div class="flex-1 min-w-0 space-y-3">
+          <h1 class="text-3xl font-bold text-gray-900">{{ metadata?.title }}</h1>
+          <p v-if="metadata?.subtitle" class="text-lg text-gray-500">{{ metadata.subtitle }}</p>
+          <p class="text-gray-600">
+            by {{ metadata?.authors?.map((a) => a.name).join(', ') ?? 'Unknown' }}
+          </p>
+          <p v-if="metadata?.narrators?.length" class="text-sm text-gray-500">
+            Narrated by {{ metadata.narrators.join(', ') }}
+          </p>
+          <div class="flex flex-wrap gap-2 mt-2">
+            <span
+              v-for="genre in metadata?.genres ?? []"
+              :key="genre"
+              class="px-2 py-1 bg-gray-100 text-gray-600 rounded-full text-xs"
+            >
+              {{ genre }}
+            </span>
+          </div>
+          <div class="flex items-center space-x-4 text-sm text-gray-500 pt-2">
+            <span>{{ formatDuration(book.item.media?.duration ?? 0) }}</span>
+            <span>{{ book.item.media?.numChapters ?? 0 }} chapters</span>
+            <span>{{ book.item.media?.numAudioFiles ?? 0 }} files</span>
+          </div>
+
+          <!-- Series info -->
+          <div v-if="metadata?.series?.length" class="flex flex-wrap items-center gap-2 pt-1">
+            <RouterLink
+              v-for="s in metadata.series"
+              :key="s.id"
+              :to="{
+                name: 'series-detail',
+                params: { seriesId: s.id },
+                query: {
+                  libraryId: book.item.libraryId ?? libraryStore.selectedLibraryId ?? undefined,
+                },
+              }"
+              :data-test="`series-chip-${s.id}`"
+              class="px-3 py-1 bg-yoto-blue/10 text-yoto-blue rounded-full text-sm font-medium hover:bg-yoto-blue/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            >
+              {{ s.name }} {{ s.sequence ? `#${s.sequence}` : '' }}
+            </RouterLink>
+          </div>
+
+          <!-- Existing transfer badge -->
+          <div v-if="book.existingTransfer" class="mt-2">
+            <span
+              class="px-3 py-1 rounded-full text-sm font-medium"
+              :class="{
+                'bg-green-100 text-green-700': book.existingTransfer.status === 'Completed',
+                'bg-amber-100 text-amber-700': !['Completed', 'Failed', 'Cancelled'].includes(
+                  book.existingTransfer.status,
+                ),
+                'bg-red-100 text-red-700': book.existingTransfer.status === 'Failed',
+                'bg-gray-100 text-gray-600': book.existingTransfer.status === 'Cancelled',
+              }"
+            >
+              {{ transferLabel(book.existingTransfer.status) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Description -->
+      <div v-if="metadata?.description" class="card">
+        <h2 class="text-lg font-semibold mb-2">Description</h2>
+        <p class="text-sm text-gray-600 whitespace-pre-line leading-relaxed">
+          {{ metadata.description }}
+        </p>
+      </div>
+
+      <!-- Age Range Section -->
+      <div class="card">
+        <h2 class="text-lg font-semibold mb-4">Age Range</h2>
+
+        <div v-if="ageSuggestion" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <p class="text-sm text-gray-600">
+                <span class="font-medium">Suggested:</span> {{ ageSuggestion.suggestedMinAge }}–{{
+                  ageSuggestion.suggestedMaxAge
+                }}
+                years
+              </p>
+              <p class="text-xs text-gray-500 mt-1">{{ ageSuggestion.reason }}</p>
+            </div>
+            <button
+              v-if="isOverridden"
+              type="button"
+              @click="resetAgeOverride"
+              class="text-sm text-yoto-blue hover:underline"
+            >
+              Reset to suggested
+            </button>
+          </div>
+
+          <!-- Signals breakdown -->
+          <div v-if="ageSuggestion.signals.length" class="flex flex-wrap gap-2">
+            <span
+              v-for="signal in ageSuggestion.signals"
+              :key="`${signal.signal}-${signal.value}`"
+              class="px-2 py-1 bg-gray-50 text-gray-500 rounded text-xs"
+            >
+              {{ signal.signal }}: {{ signal.value }} ({{ signal.weight }}%)
+            </span>
+          </div>
+
+          <!-- Override sliders -->
+          <div class="grid grid-cols-2 gap-6 pt-2">
+            <div>
+              <label for="book-min-age" class="block text-sm font-medium text-gray-700 mb-1">
+                Min Age: <strong>{{ effectiveMinAge }}</strong>
+              </label>
+              <input
+                id="book-min-age"
+                data-test="min-age"
+                type="range"
+                min="0"
+                max="18"
+                :value="effectiveMinAge"
+                :aria-invalid="!isAgeRangeValid"
+                :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
+                @input="overrideMinAge = Number(($event.target as HTMLInputElement).value)"
+                class="w-full accent-yoto-blue"
+              />
+            </div>
+            <div>
+              <label for="book-max-age" class="block text-sm font-medium text-gray-700 mb-1">
+                Max Age: <strong>{{ effectiveMaxAge }}</strong>
+              </label>
+              <input
+                id="book-max-age"
+                data-test="max-age"
+                type="range"
+                min="0"
+                max="18"
+                :value="effectiveMaxAge"
+                :aria-invalid="!isAgeRangeValid"
+                :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
+                @input="overrideMaxAge = Number(($event.target as HTMLInputElement).value)"
+                class="w-full accent-yoto-blue"
+              />
+            </div>
+          </div>
+
+          <p
+            v-if="!isAgeRangeValid"
+            id="book-age-error"
+            data-test="age-error"
+            role="alert"
+            class="text-sm text-red-700"
+          >
+            Min age must be lower than max age.
+          </p>
+
+          <p v-if="isOverridden" class="text-xs text-amber-700">
+            Age range overridden from suggested {{ ageSuggestion.suggestedMinAge }}–{{
+              ageSuggestion.suggestedMaxAge
+            }}
+          </p>
+        </div>
+      </div>
+
+      <!-- Chapters -->
+      <div class="card">
+        <h2 class="text-lg font-semibold mb-4">
+          Chapters ({{ book.item.media?.chapters?.length ?? 0 }})
+        </h2>
+        <div class="divide-y divide-gray-100">
+          <div
+            v-for="(chapter, i) in book.item.media?.chapters ?? []"
+            :key="chapter.id"
+            class="py-3 flex items-center justify-between"
+          >
+            <div class="flex items-center space-x-3">
+              <span class="text-xs text-gray-500 w-6 text-right">{{ i + 1 }}</span>
+              <span class="text-sm text-gray-800">{{ chapter.title }}</span>
+            </div>
+            <span class="text-xs text-gray-500">
+              {{ formatDuration(chapter.end - chapter.start) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live transfer progress (Phase 6: SignalR wired) -->
+      <div v-if="liveProgress" class="card">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-medium text-gray-700">Transfer Progress</h3>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">{{
+            liveProgress.status
+          }}</span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Transfer progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="liveProgress.progressPercent"
+          class="w-full bg-gray-100 rounded-full h-2.5"
         >
-        <template v-else>Transfer to Yoto Card</template>
-      </button>
+          <div
+            class="bg-yoto-blue h-2.5 rounded-full transition-all duration-300"
+            :style="{ width: `${liveProgress.progressPercent}%` }"
+          />
+        </div>
+        <p aria-live="polite" data-test="transfer-status" class="text-xs text-gray-500 mt-1">
+          {{ liveProgress.currentStep ?? `${liveProgress.progressPercent}% complete` }}
+        </p>
+      </div>
+
+      <div
+        v-if="transferRefusal"
+        role="alert"
+        data-test="transfer-refusal"
+        class="text-sm text-red-700 bg-red-50 rounded-lg p-3 space-y-3"
+      >
+        <p data-test="transfer-refusal-message">{{ transferRefusal }}</p>
+        <div class="flex items-center gap-3">
+          <button
+            data-test="send-anyway"
+            class="btn-secondary"
+            :disabled="isTransferring"
+            @click="queueTransfer(true)"
+          >
+            Send anyway
+          </button>
+          <span class="text-xs text-red-600">
+            Yoto may refuse a card this large, or it may not play to the end.
+          </span>
+        </div>
+      </div>
+
+      <!-- Transfer button -->
+      <div class="sticky bottom-4">
+        <RouterLink
+          v-if="!connectionStore.isYotoConnected"
+          to="/setup"
+          data-test="connect-yoto"
+          class="btn-primary block w-full text-center text-lg py-3 shadow-lg"
+        >
+          Connect Yoto
+        </RouterLink>
+        <button
+          v-else
+          type="button"
+          @click="startTransfer"
+          :disabled="isTransferring || !!activeTransferId || !isAgeRangeValid"
+          class="btn-primary w-full text-lg py-3 shadow-lg"
+        >
+          <template v-if="isTransferring">Queueing Transfer...</template>
+          <template v-else-if="activeTransferId">Transfer In Progress...</template>
+          <template v-else-if="book.existingTransfer?.status === 'Completed'"
+            >Re-transfer to Yoto</template
+          >
+          <template v-else>Transfer to Yoto Card</template>
+        </button>
+      </div>
     </div>
   </div>
 </template>

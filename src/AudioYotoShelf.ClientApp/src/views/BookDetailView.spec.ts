@@ -2,17 +2,20 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { libraryApi, transferApi } from '@/services/api'
 import { useToast } from '@/composables/useToast'
 import { useConnectionStore } from '@/stores/connectionStore'
-import type { BookDetailResponse, ConnectionStatus } from '@/types'
+import type { BookDetailResponse, ConnectionStatus, TransferProgressUpdate } from '@/types'
 import BookDetailView from '@/views/BookDetailView.vue'
+
+const signalR = vi.hoisted(() => ({ updates: new Map<string, unknown>() }))
 
 vi.mock('@/composables/useSignalR', async () => {
   const { ref } = await import('vue')
   return {
     useSignalR: () => ({
-      progressUpdates: ref(new Map()),
+      progressUpdates: ref(signalR.updates),
       connect: vi.fn(() => Promise.resolve()),
       joinTransfer: vi.fn(() => Promise.resolve()),
     }),
@@ -47,20 +50,56 @@ function conflict(data: object) {
 
 const tooBig = () => conflict({ message: REFUSAL, capacity: { withinLimits: false } })
 
-async function mountBook() {
-  vi.mocked(libraryApi.getBookDetail).mockResolvedValue({
-    data: {
-      item: {
-        id: 'item-1',
-        media: { metadata: { title: 'Goblet of Fire' }, duration: 72000, chapters: [] },
+function bookDetail(overrides: Partial<BookDetailResponse> = {}): BookDetailResponse {
+  return {
+    item: {
+      id: 'item-1',
+      libraryId: 'lib-1',
+      media: {
+        metadata: {
+          title: 'Goblet of Fire',
+          series: [{ id: 'hp', name: 'Harry Potter', sequence: '4' }],
+        },
+        duration: 72000,
+        chapters: [{ id: 0, title: 'The Riddle House', start: 0, end: 600 }],
       },
-      ageSuggestion: null,
-      existingTransfer: null,
-    } as unknown as BookDetailResponse,
-  } as never)
-  const wrapper = mount(BookDetailView, { props: { itemId: 'item-1' } })
+    },
+    ageSuggestion: null,
+    existingTransfer: null,
+    ...overrides,
+  } as unknown as BookDetailResponse
+}
+
+const AGE_SUGGESTION = {
+  suggestedMinAge: 8,
+  suggestedMaxAge: 12,
+  reason: 'Middle grade',
+  signals: [],
+}
+
+async function mountView() {
+  const Blank = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/library', name: 'library', component: Blank },
+      { path: '/setup', name: 'setup', component: Blank },
+      { path: '/book/:itemId', name: 'book-detail', component: Blank },
+      { path: '/series/:seriesId', name: 'series-detail', component: Blank },
+    ],
+  })
+  await router.push('/book/item-1')
+  const wrapper = mount(BookDetailView, {
+    props: { itemId: 'item-1' },
+    global: { plugins: [router] },
+  })
   await flushPromises()
   return wrapper
+}
+
+async function mountBook(detail: BookDetailResponse = bookDetail()) {
+  vi.mocked(libraryApi.getBookDetail).mockResolvedValue({ data: detail } as never)
+  return mountView()
 }
 
 describe('BookDetailView', () => {
@@ -70,6 +109,7 @@ describe('BookDetailView', () => {
     const connection = useConnectionStore()
     connection.userConnectionId = 'c1'
     connection.status = { id: 'c1', yotoConnected: true, absConnected: true } as ConnectionStatus
+    signalR.updates.clear()
   })
 
   it('shows why the server refused a book that is larger than one card, and keeps it on screen', async () => {
@@ -111,5 +151,147 @@ describe('BookDetailView', () => {
     expect(useToast().toasts.value.map((t) => t.message)).toContain(
       'Transfer failed: A transfer is already in progress for this book',
     )
+  })
+
+  it('shows a failed load inline and loads the book again on "Try again"', async () => {
+    vi.mocked(libraryApi.getBookDetail).mockRejectedValueOnce(new Error('Network Error'))
+    vi.mocked(libraryApi.getBookDetail).mockResolvedValueOnce({ data: bookDetail() } as never)
+    const wrapper = await mountView()
+
+    const alert = wrapper.get('[data-test="load-error"]')
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toContain('Could not load this book: Network Error')
+    expect(wrapper.find('[data-test="back-to-library"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="retry"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="load-error"]').exists()).toBe(false)
+    expect(wrapper.find('h1').text()).toBe('Goblet of Fire')
+  })
+
+  it('shows the shared spinner with role="status" while loading', async () => {
+    vi.mocked(libraryApi.getBookDetail).mockReturnValue(new Promise(() => {}))
+    const wrapper = await mountView()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('Loading book...')
+  })
+
+  it('links back to the Library and to each series the book is in', async () => {
+    const wrapper = await mountBook()
+
+    const back = wrapper.get('[data-test="back-to-library"]')
+    expect(back.attributes('href')).toBe('/library')
+    expect(back.text()).toContain('Back to Library')
+    expect(wrapper.get('[data-test="series-chip-hp"]').attributes('href')).toBe(
+      '/series/hp?libraryId=lib-1',
+    )
+  })
+
+  it('stacks the cover above the details below sm', async () => {
+    const wrapper = await mountBook()
+
+    const header = wrapper.get('[data-test="book-cover"]').element.parentElement!
+    expect(header.className).toContain('flex-col')
+    expect(header.className).toContain('sm:flex-row')
+    expect(wrapper.get('[data-test="book-cover"]').classes()).toContain('w-32')
+  })
+
+  it('ties the age labels to their sliders', async () => {
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    expect(wrapper.get('label[for="book-min-age"]').text()).toContain('Min Age')
+    expect(wrapper.find('input#book-min-age[type="range"]').exists()).toBe(true)
+    expect(wrapper.get('label[for="book-max-age"]').text()).toContain('Max Age')
+    expect(wrapper.find('input#book-max-age[type="range"]').exists()).toBe(true)
+  })
+
+  it('refuses a min age that is not below the max age', async () => {
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    await wrapper.get('[data-test="min-age"]').setValue('12')
+
+    const error = wrapper.get('[data-test="age-error"]')
+    expect(error.attributes('role')).toBe('alert')
+    expect(error.text()).toBe('Min age must be lower than max age.')
+    expect(wrapper.get('[data-test="min-age"]').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('[data-test="min-age"]').attributes('aria-describedby')).toBe(
+      'book-age-error',
+    )
+    expect(wrapper.get('button.btn-primary').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-test="max-age"]').setValue('14')
+
+    expect(wrapper.find('[data-test="age-error"]').exists()).toBe(false)
+    expect(wrapper.get('button.btn-primary').attributes('disabled')).toBeUndefined()
+  })
+
+  it('writes the override note in amber-700, not yoto-orange', async () => {
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    await wrapper.get('[data-test="max-age"]').setValue('14')
+
+    expect(wrapper.html()).toContain('text-amber-700')
+    expect(wrapper.html()).not.toContain('text-yoto-orange')
+  })
+
+  it('links to Setup when Yoto is not connected, instead of a disabled button', async () => {
+    useConnectionStore().status = { id: 'c1', yotoConnected: false, absConnected: true } as never
+    const wrapper = await mountBook()
+
+    const link = wrapper.get('[data-test="connect-yoto"]')
+    expect(link.element.tagName).toBe('A')
+    expect(link.attributes('href')).toBe('/setup')
+    expect(link.text()).toBe('Connect Yoto')
+  })
+
+  it.each([
+    ['Completed', 'On a Yoto card', 'bg-green-100'],
+    ['Pending', 'Transfer queued', 'bg-amber-100'],
+    ['UploadingToYoto', 'Transfer in progress', 'bg-amber-100'],
+    ['Failed', 'Last transfer failed', 'bg-red-100'],
+  ])('labels a %s transfer "%s"', async (status, label, tone) => {
+    const wrapper = await mountBook(
+      bookDetail({
+        existingTransfer: { id: 't1', status, yotoCardId: null, completedAt: null },
+      } as never),
+    )
+
+    const badge = wrapper.findAll('span').find((s) => s.text() === label)!
+    expect(badge.classes()).toContain(tone)
+  })
+
+  it('announces live transfer progress', async () => {
+    signalR.updates.set('t1', {
+      transferId: 't1',
+      status: 'UploadingToYoto',
+      progressPercent: 40,
+      currentStep: 'Uploading track 2 of 5',
+      errorMessage: null,
+    } satisfies Partial<TransferProgressUpdate>)
+    const wrapper = await mountBook(
+      bookDetail({
+        existingTransfer: {
+          id: 't1',
+          status: 'UploadingToYoto',
+          yotoCardId: null,
+          completedAt: null,
+        },
+      } as never),
+    )
+
+    const bar = wrapper.get('[role="progressbar"]')
+    expect(bar.attributes('aria-valuenow')).toBe('40')
+    expect(bar.attributes('aria-valuemin')).toBe('0')
+    expect(bar.attributes('aria-valuemax')).toBe('100')
+    const status = wrapper.get('[data-test="transfer-status"]')
+    expect(status.attributes('aria-live')).toBe('polite')
+    expect(status.text()).toBe('Uploading track 2 of 5')
+  })
+
+  it('does not use gray-400 text', async () => {
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    expect(wrapper.html()).not.toContain('text-gray-400')
   })
 })
