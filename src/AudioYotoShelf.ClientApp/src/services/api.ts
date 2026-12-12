@@ -293,16 +293,19 @@ export const cardSetApi = {
 // --- Admin analytics ---
 
 export const adminApi = {
-  getOverview() {
-    return api.get<import('@/types').AdminOverview>('/admin/overview')
+  getOverview(options?: RequestOptions) {
+    return api.get<import('@/types').AdminOverview>('/admin/overview', options)
   },
 
-  getUsers() {
-    return api.get<import('@/types').AdminUser[]>('/admin/users')
+  getUsers(options?: RequestOptions) {
+    return api.get<import('@/types').AdminUser[]>('/admin/users', options)
   },
 
-  getUsage(days = 14) {
-    return api.get<import('@/types').UsagePoint[]>('/admin/usage', { params: { days } })
+  getUsage(days = 14, options?: RequestOptions) {
+    return api.get<import('@/types').UsagePoint[]>('/admin/usage', {
+      ...options,
+      params: { days },
+    })
   },
 }
 
