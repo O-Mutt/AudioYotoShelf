@@ -132,7 +132,7 @@ async function transferSeries() {
           <button
             @click="transferSeries"
             :disabled="isTransferring || !connectionStore.isYotoConnected"
-            class="btn-secondary"
+            class="btn-secondary min-h-11"
             title="Send each book to a card of its own"
           >
             {{ isTransferring ? 'Queueing...' : 'One card per book' }}

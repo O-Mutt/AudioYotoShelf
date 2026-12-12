@@ -9,7 +9,7 @@ defineEmits<{ retry: [] }>()
     <button
       type="button"
       data-test="retry"
-      class="mt-4 btn-secondary text-sm"
+      class="mt-4 min-h-11 btn-secondary text-sm"
       @click="$emit('retry')"
     >
       Try again

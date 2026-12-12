@@ -197,7 +197,9 @@ test.describe('My Yoto Cards', () => {
     await expect(page.locator('[data-test="load-error"]')).toContainText(
       'Could not load your Yoto cards',
     )
-    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+    const retry = page.getByRole('button', { name: 'Try again' })
+    await expect(retry).toBeVisible()
+    expect((await retry.boundingBox())?.height).toBeGreaterThanOrEqual(44)
     await expect(page.getByText('No MYO cards yet')).toHaveCount(0)
   })
 
@@ -249,11 +251,8 @@ test.describe('Card plan', () => {
 
       const plan = page.getByTestId('card-plan')
       await expect(plan.getByTestId('card-1')).toBeVisible()
-      // "One card per book" comes from SeriesDetailView through the panel's slot, so it is not
-      // the panel's own button.
       const heights = await plan
         .getByRole('button')
-        .filter({ hasNotText: 'One card per book' })
         .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height))
       expect(heights.length).toBeGreaterThan(0)
       for (const height of heights) expect(height).toBeGreaterThanOrEqual(44)
