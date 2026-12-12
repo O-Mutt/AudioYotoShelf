@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using AudioYotoShelf.Api.Controllers;
@@ -17,6 +18,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace AudioYotoShelf.Api.Tests;
@@ -42,6 +44,7 @@ public class AuthControllerTests : IDisposable
             _db,
             _flows.Object,
             new ConfigurationBuilder().Build(),
+            TimeProvider.System,
             Mock.Of<ILogger<AuthController>>());
     }
 
@@ -59,6 +62,7 @@ public class AuthControllerTests : IDisposable
             _db,
             _flows.Object,
             new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
+            TimeProvider.System,
             Mock.Of<ILogger<AuthController>>());
 
         var services = new ServiceCollection().AddSingleton(_authentication.Object).BuildServiceProvider();
@@ -488,6 +492,97 @@ public class AuthControllerTests : IDisposable
         result.Should().BeOfType<OkObjectResult>();
     }
 
+    // ---- Yoto status in the three token states (#199)
+
+    private async Task<(JsonElement Status, Mock<IYotoService> Yoto, FakeTimeProvider Clock)> StatusWithYotoAsync(
+        string? accessToken, string? refreshToken, TimeSpan accessTokenAge, Action<Mock<IYotoService>>? setup = null)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero));
+        var user = TestData.CreateUserConnection(yotoAccessToken: accessToken, yotoRefreshToken: refreshToken);
+        user.YotoTokenExpiresAt = accessToken is null ? null : clock.GetUtcNow().AddHours(1);
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+        clock.Advance(accessTokenAge);
+        var yoto = new Mock<IYotoService>(MockBehavior.Strict);
+        setup?.Invoke(yoto);
+        var rig = CreateRig(Settings(), yoto.Object, PrincipalFor(user.Id), clock);
+
+        var result = await rig.Controller.GetConnectionStatus(CancellationToken.None);
+
+        return (Json(result.Should().BeOfType<OkObjectResult>().Subject.Value), yoto, clock);
+    }
+
+    [Fact]
+    public async Task GetStatus_AccessTokenExpiredWithAWorkingRefreshToken_IsConnectedAndRefreshes()
+    {
+        var (status, yoto, clock) = await StatusWithYotoAsync("access-old", "refresh-old", TimeSpan.FromHours(2), y =>
+            y.Setup(s => s.RefreshTokenAsync("refresh-old", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new YotoTokenResponse("access-new", "refresh-new", "Bearer", 3600)));
+
+        status.GetProperty("YotoConnected").GetBoolean().Should().BeTrue();
+        status.GetProperty("YotoNeedsReconnect").GetBoolean().Should().BeFalse();
+        yoto.Verify(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        FreshDb().UserConnections.Single().YotoTokenExpiresAt.Should().Be(clock.GetUtcNow().AddHours(1));
+    }
+
+    [Fact]
+    public async Task GetStatus_UnexpiredAccessToken_IsConnectedWithoutCallingYoto()
+    {
+        var (status, _, _) = await StatusWithYotoAsync("access-old", "refresh-old", TimeSpan.FromMinutes(10));
+
+        status.GetProperty("YotoConnected").GetBoolean().Should().BeTrue();
+        status.GetProperty("YotoNeedsReconnect").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetStatus_RefreshTokenRejectedByYoto_IsConnectedButNeedsReconnect()
+    {
+        var (status, _, _) = await StatusWithYotoAsync("access-old", "refresh-old", TimeSpan.FromHours(2), y =>
+            y.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("invalid_grant", null, HttpStatusCode.BadRequest)));
+
+        status.GetProperty("YotoConnected").GetBoolean().Should().BeTrue();
+        status.GetProperty("YotoNeedsReconnect").GetBoolean().Should().BeTrue();
+        status.GetProperty("AbsConnected").GetBoolean().Should().BeTrue("only Yoto needs signing in to again");
+    }
+
+    [Fact]
+    public async Task GetStatus_AfterARejection_DoesNotAskYotoAgain()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero));
+        var user = TestData.CreateUserConnection();
+        user.YotoTokenExpiresAt = clock.GetUtcNow().AddHours(-1);
+        user.YotoRefreshRejectedAt = clock.GetUtcNow().AddMinutes(-30);
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+        var rig = CreateRig(Settings(), new Mock<IYotoService>(MockBehavior.Strict).Object, PrincipalFor(user.Id), clock);
+
+        var result = await rig.Controller.GetConnectionStatus(CancellationToken.None);
+
+        Json(result.Should().BeOfType<OkObjectResult>().Subject.Value)
+            .GetProperty("YotoNeedsReconnect").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetStatus_YotoDownDuringTheRefresh_StaysConnected()
+    {
+        var (status, _, _) = await StatusWithYotoAsync("access-old", "refresh-old", TimeSpan.FromHours(2), y =>
+            y.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("down", null, HttpStatusCode.ServiceUnavailable)));
+
+        status.GetProperty("YotoConnected").GetBoolean().Should().BeTrue();
+        status.GetProperty("YotoNeedsReconnect").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetStatus_NoTokensAtAll_IsNotConnectedWithoutCallingYoto()
+    {
+        var (status, _, _) = await StatusWithYotoAsync(null, null, TimeSpan.Zero);
+
+        status.GetProperty("YotoConnected").GetBoolean().Should().BeFalse();
+        status.GetProperty("YotoNeedsReconnect").GetBoolean().Should().BeFalse();
+    }
+
     [Fact]
     public async Task GetStatus_NotFound_Returns404()
     {
@@ -522,7 +617,8 @@ public class AuthControllerTests : IDisposable
     }
 
     private ConnectRig CreateRig(
-        Dictionary<string, string?> settings, IYotoService? yoto = null, ClaimsPrincipal? user = null)
+        Dictionary<string, string?> settings, IYotoService? yoto = null, ClaimsPrincipal? user = null,
+        TimeProvider? clock = null)
     {
         var abs = new Mock<IAudiobookshelfService>(MockBehavior.Strict);
         var authentication = new Mock<IAuthenticationService>();
@@ -533,6 +629,7 @@ public class AuthControllerTests : IDisposable
             _db,
             _flows.Object,
             new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
+            clock ?? TimeProvider.System,
             Mock.Of<ILogger<AuthController>>())
         {
             ControllerContext = new ControllerContext
@@ -1013,6 +1110,7 @@ public class AuthControllerTests : IDisposable
         user.YotoTokenExpiresAt = null;
         user.YotoDeviceCode = "abc:def";   // a nonce may itself contain a colon
         user.YotoPkceVerifier = "verifier-1";
+        user.YotoRefreshRejectedAt = DateTimeOffset.UtcNow.AddDays(-1);
         _db.UserConnections.Add(user);
         await _db.SaveChangesAsync();
         var yoto = new Mock<IYotoService>(MockBehavior.Strict);
@@ -1030,6 +1128,7 @@ public class AuthControllerTests : IDisposable
         saved.YotoTokenExpiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.AddHours(1), TimeSpan.FromMinutes(1));
         saved.YotoDeviceCode.Should().BeNull();
         saved.YotoPkceVerifier.Should().BeNull();
+        saved.YotoRefreshRejectedAt.Should().BeNull("signing in again replaces the refresh token Yoto refused");
     }
 
     [Fact]

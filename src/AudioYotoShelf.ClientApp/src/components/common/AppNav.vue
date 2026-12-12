@@ -42,12 +42,14 @@ const links = computed(() =>
 )
 
 const statusDot = computed(() => {
+  if (connectionStore.yotoNeedsReconnect) return 'bg-yoto-orange'
   if (connectionStore.isFullyConnected) return 'bg-yoto-green'
   if (connectionStore.isAbsConnected) return 'bg-yoto-orange'
   return 'bg-yoto-red'
 })
 
 const statusText = computed(() => {
+  if (connectionStore.yotoNeedsReconnect) return 'Reconnect Yoto'
   if (connectionStore.isFullyConnected) return 'Connected'
   if (connectionStore.isAbsConnected) return 'Yoto not connected'
   return 'Not Connected'

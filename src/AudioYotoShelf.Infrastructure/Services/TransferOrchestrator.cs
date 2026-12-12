@@ -60,7 +60,7 @@ public class TransferOrchestrator(
         var user = await db.UserConnections.FindAsync([userConnectionId], ct)
             ?? throw new InvalidOperationException("User connection not found");
 
-        EnsureValidConnections(user);
+        EnsureValidConnections(user, clock.GetUtcNow());
 
         // Refresh the stored ABS access token up front so every download in this job uses a fresh
         // token (mutates user.AudiobookshelfToken in place; no-op for legacy/opaque tokens).
@@ -260,7 +260,7 @@ public class TransferOrchestrator(
         var user = await db.UserConnections.FindAsync([userConnectionId], ct)
             ?? throw new InvalidOperationException("User connection not found");
 
-        EnsureValidConnections(user);
+        EnsureValidConnections(user, clock.GetUtcNow());
 
         await AbsTokens.EnsureValidAsync(db, absService, user, logger, ct);
 
@@ -860,16 +860,16 @@ public class TransferOrchestrator(
     // Helper methods
     // =========================================================================
 
-    private static void EnsureValidConnections(UserConnection user)
+    private static void EnsureValidConnections(UserConnection user, DateTimeOffset now)
     {
         if (!user.HasValidAbsConnection)
             throw new InvalidOperationException("No valid Audiobookshelf connection");
-        if (!user.HasValidYotoConnection)
+        if (!user.IsYotoConnected(now))
             throw new YotoNotConnectedException();
     }
 
     private Task<string> EnsureYotoTokenAsync(UserConnection user, CancellationToken ct) =>
-        YotoTokens.EnsureValidAsync(db, yotoService, user, logger, ct);
+        YotoTokens.EnsureValidAsync(db, yotoService, user, clock, logger, ct);
 
     /// <summary>
     /// Downloads the source file and returns the content type Audiobookshelf served it as, so the

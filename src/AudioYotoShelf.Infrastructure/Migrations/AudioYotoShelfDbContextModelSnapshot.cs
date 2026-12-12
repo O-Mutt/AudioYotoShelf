@@ -549,6 +549,9 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<DateTimeOffset?>("YotoRefreshRejectedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("YotoRefreshToken")
                         .HasMaxLength(4096)
                         .HasColumnType("character varying(4096)");

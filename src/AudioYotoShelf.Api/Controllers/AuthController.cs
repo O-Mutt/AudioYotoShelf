@@ -24,6 +24,7 @@ public class AuthController(
     AudioYotoShelfDbContext db,
     ISsoFlowStore ssoFlows,
     IConfiguration configuration,
+    TimeProvider clock,
     ILogger<AuthController> logger) : AppControllerBase
 {
     private const string SsoCallbackPath = "/api/auth/abs/sso/callback";
@@ -94,7 +95,7 @@ public class AuthController(
             UserConnectionId = userConnection.Id,
             Username = absUser.Username,
             AbsConnected = true,
-            YotoConnected = userConnection.HasValidYotoConnection,
+            YotoConnected = userConnection.IsYotoConnected(clock.GetUtcNow()),
             DefaultLibraryId = userConnection.DefaultLibraryId,
             Libraries = absUser.LibrariesAccessible
         });
@@ -405,7 +406,8 @@ public class AuthController(
 
         user.YotoAccessToken = tokenResponse.AccessToken;
         user.YotoRefreshToken = tokenResponse.RefreshToken;
-        user.YotoTokenExpiresAt = DateTimeOffset.UtcNow.AddSeconds(tokenResponse.ExpiresIn);
+        user.YotoTokenExpiresAt = clock.GetUtcNow().AddSeconds(tokenResponse.ExpiresIn);
+        user.YotoRefreshRejectedAt = null;
         user.YotoDeviceCode = null;
         user.YotoPkceVerifier = null;
         await db.SaveChangesAsync(ct);
@@ -475,7 +477,33 @@ public class AuthController(
         var user = await db.UserConnections.FindAsync([CurrentUserConnectionId], ct);
         if (user is null) return NotFound();
 
+        await RenewStaleYotoTokenAsync(user, ct);
+
         return Ok(MapConnectionStatus(user, User.IsInRole("Admin")));
+    }
+
+    /// <summary>
+    /// Finds out whether a stored refresh token still works, so status can show the reconnect state
+    /// before the person starts something that needs Yoto. Tries once per expired access token: after
+    /// Yoto refuses the refresh token, only a call that needs a token tries it again.
+    /// </summary>
+    private async Task RenewStaleYotoTokenAsync(UserConnection user, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        if (string.IsNullOrEmpty(user.YotoRefreshToken) || user.YotoRefreshRejectedAt.HasValue ||
+            user.HasUsableYotoAccessToken(now))
+            return;
+
+        try
+        {
+            await YotoTokens.EnsureValidAsync(db, yotoService, user, clock, logger, ct);
+        }
+        catch (Exception ex) when (ex is YotoSessionExpiredException or YotoNotConnectedException or HttpRequestException)
+        {
+            // The rejection is stored on the user and read by MapConnectionStatus; an outage
+            // changes nothing, and the next call that needs a token tries again.
+            logger.LogInformation("Could not renew the Yoto token for status: {Reason}", ex.Message);
+        }
     }
 
     // isAdmin reflects the current session's actual privilege (the cookie's Admin role), not just
@@ -486,7 +514,8 @@ public class AuthController(
         user.Username,
         AbsConnected = user.HasValidAbsConnection,
         user.AudiobookshelfUrl,
-        YotoConnected = user.HasValidYotoConnection,
+        YotoConnected = user.IsYotoConnected(clock.GetUtcNow()),
+        YotoNeedsReconnect = user.YotoNeedsReconnect(clock.GetUtcNow()),
         YotoTokenExpiresAt = user.YotoTokenExpiresAt,
         user.DefaultLibraryId,
         user.DefaultMinAge,

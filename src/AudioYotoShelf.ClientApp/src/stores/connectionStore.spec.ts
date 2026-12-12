@@ -25,6 +25,7 @@ function status(overrides: Partial<ConnectionStatus> = {}): ConnectionStatus {
     absConnected: true,
     audiobookshelfUrl: 'http://abs.local',
     yotoConnected: false,
+    yotoNeedsReconnect: false,
     yotoTokenExpiresAt: null,
     defaultLibraryId: null,
     defaultMinAge: 5,
@@ -76,6 +77,18 @@ describe('connectionStore', () => {
     expect(store.isYotoConnected).toBe(true)
     expect(store.isFullyConnected).toBe(true)
     expect(store.isAdmin).toBe(true)
+  })
+
+  it.each([
+    [{ yotoConnected: true, yotoNeedsReconnect: true }, true],
+    [{ yotoConnected: true, yotoNeedsReconnect: false }, false],
+    // A disconnect clears the rejection on the server; never ask to reconnect what is not connected.
+    [{ yotoConnected: false, yotoNeedsReconnect: true }, false],
+  ])('derives yotoNeedsReconnect from status %o', (overrides, expected) => {
+    const store = useConnectionStore()
+    store.status = status(overrides)
+
+    expect(store.yotoNeedsReconnect).toBe(expected)
   })
 
   it('connectToAbs stores the returned id and reloads status', async () => {

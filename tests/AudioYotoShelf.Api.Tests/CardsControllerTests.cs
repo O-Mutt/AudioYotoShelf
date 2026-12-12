@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace AudioYotoShelf.Api.Tests;
@@ -19,6 +20,8 @@ public class CardsControllerTests : IDisposable
 {
     private readonly AudioYotoShelfDbContext _db;
     private readonly Mock<IYotoService> _yotoService;
+    // Starts at the real time, because TestData dates its tokens from the real clock.
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private readonly CardsController _sut;
 
     public CardsControllerTests()
@@ -31,7 +34,7 @@ public class CardsControllerTests : IDisposable
         _yotoService = new Mock<IYotoService>();
 
         _sut = new CardsController(
-            _yotoService.Object, _db,
+            _yotoService.Object, _db, _clock,
             Mock.Of<ILogger<CardsController>>());
     }
 
@@ -311,7 +314,7 @@ public class CardsControllerTests : IDisposable
         user.YotoTokenExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
         await _db.SaveChangesAsync();
         _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("revoked"));
+            .ThrowsAsync(Rejected());
 
         var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
 
@@ -361,7 +364,7 @@ public class CardsControllerTests : IDisposable
         var user = await AddUserAsync("alice");
         user.YotoTokenExpiresAt = null;
         await _db.SaveChangesAsync();
-        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException());
+        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(Rejected());
 
         var result = await _sut.AsUser(user.Id).GetCard("card-1", CancellationToken.None);
 
@@ -384,13 +387,74 @@ public class CardsControllerTests : IDisposable
         var user = await AddUserAsync("alice");
         user.YotoTokenExpiresAt = null;
         await _db.SaveChangesAsync();
-        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException());
+        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(Rejected());
 
         var result = await _sut.AsUser(user.Id).DeleteCard("card-1", CancellationToken.None);
 
         ShouldAskToReconnect(result, "yoto_session_expired");
         _yotoService.Verify(s => s.DeleteCardAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    // ---- the three token states (#199)
+
+    [Fact]
+    public async Task GetCards_AccessTokenExpiredWithAWorkingRefreshToken_RefreshesAndReturnsTheCards()
+    {
+        var user = await AddUserAsync("alice", "old-token");
+        _clock.Advance(TimeSpan.FromHours(2));
+        _yotoService.Setup(s => s.RefreshTokenAsync("refresh-token", It.IsAny<CancellationToken>())).ReturnsAsync(Refreshed);
+        _yotoService.Setup(s => s.GetUserCardsAsync("refreshed-token", It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        var stored = await _db.UserConnections.SingleAsync();
+        stored.YotoTokenExpiresAt.Should().Be(_clock.GetUtcNow().AddSeconds(3600));
+        stored.YotoRefreshRejectedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetCards_RefreshTokenRejectedByYoto_Returns403ExpiredAndRemembersIt()
+    {
+        var user = await AddUserAsync("alice", "old-token");
+        _clock.Advance(TimeSpan.FromHours(2));
+        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(Rejected());
+
+        var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
+
+        ShouldAskToReconnect(result, "yoto_session_expired");
+        (await _db.UserConnections.SingleAsync()).YotoRefreshRejectedAt.Should().Be(_clock.GetUtcNow());
+    }
+
+    [Fact]
+    public async Task GetCards_NoTokensAtAll_Returns403NotConnectedWithoutCallingYoto()
+    {
+        var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
+        user.YotoTokenExpiresAt = null;
+        _db.UserConnections.Add(user);
+        await _db.SaveChangesAsync();
+
+        var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
+
+        ShouldAskToReconnect(result, "yoto_not_connected");
+        _yotoService.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetCards_YotoDownDuringTheRefresh_Returns502AndDoesNotAskToReconnect()
+    {
+        var user = await AddUserAsync("alice", "old-token");
+        _clock.Advance(TimeSpan.FromHours(2));
+        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("down", null, HttpStatusCode.ServiceUnavailable));
+
+        var result = await _sut.AsUser(user.Id).GetCards(CancellationToken.None);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status502BadGateway);
+        (await _db.UserConnections.SingleAsync()).YotoRefreshRejectedAt.Should().BeNull();
+    }
+
+    private static HttpRequestException Rejected() => new("invalid_grant", null, HttpStatusCode.BadRequest);
 
     // 403 rather than 401: the SPA logs the person out of the whole app on any 401.
     private static void ShouldAskToReconnect(IActionResult result, string expectedCode)

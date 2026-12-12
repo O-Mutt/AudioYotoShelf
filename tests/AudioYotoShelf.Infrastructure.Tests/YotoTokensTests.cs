@@ -1,3 +1,4 @@
+using System.Net;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
@@ -6,6 +7,7 @@ using AudioYotoShelf.Infrastructure.Tests.Fixtures;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace AudioYotoShelf.Infrastructure.Tests;
@@ -13,6 +15,8 @@ namespace AudioYotoShelf.Infrastructure.Tests;
 public class YotoTokensTests : IDisposable
 {
     private readonly InMemoryDbFixture _fixture = new();
+    // Starts at the real time, because the existing cases date their tokens from the real clock.
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
 
     public void Dispose() => _fixture.Dispose();
 
@@ -34,7 +38,7 @@ public class YotoTokensTests : IDisposable
     }
 
     private Task<string> EnsureValidAsync(IYotoService service, Core.Entities.UserConnection user) =>
-        YotoTokens.EnsureValidAsync(_fixture.DbContext, service, user, Mock.Of<ILogger>(), CancellationToken.None);
+        YotoTokens.EnsureValidAsync(_fixture.DbContext, service, user, _clock, Mock.Of<ILogger>(), CancellationToken.None);
 
     [Fact]
     public async Task EnsureValid_TokenOutsideTheFiveMinuteWindow_ReturnsItWithoutRefreshing()
@@ -79,7 +83,7 @@ public class YotoTokensTests : IDisposable
 
         user.YotoAccessToken.Should().Be("access-new");
         user.YotoRefreshToken.Should().Be("refresh-new");
-        user.YotoTokenExpiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.AddSeconds(7200), TimeSpan.FromSeconds(30));
+        user.YotoTokenExpiresAt.Should().Be(_clock.GetUtcNow().AddSeconds(7200));
     }
 
     [Fact]
@@ -165,6 +169,113 @@ public class YotoTokensTests : IDisposable
         token.Should().Be("access-rotated");
         user.YotoRefreshToken.Should().Be("refresh-rotated");
         _fixture.DbContext.Entry(user).State.Should().Be(Microsoft.EntityFrameworkCore.EntityState.Unchanged);
+    }
+
+    // ---- the three token states (#199)
+
+    [Fact]
+    public async Task EnsureValid_AccessTokenExpiredWithAWorkingRefreshToken_RefreshesAndClearsAnEarlierRejection()
+    {
+        var user = await SeedUserAsync(_clock.GetUtcNow().AddHours(1));
+        user.YotoRefreshRejectedAt = _clock.GetUtcNow();
+        await _fixture.DbContext.SaveChangesAsync();
+        _clock.Advance(TimeSpan.FromHours(2));
+        var service = ServiceReturning(new("access-new", "refresh-new", "Bearer", 3600));
+
+        (await EnsureValidAsync(service.Object, user)).Should().Be("access-new");
+
+        await using var other = _fixture.NewContext();
+        var stored = await other.UserConnections.FindAsync(user.Id);
+        stored!.YotoTokenExpiresAt.Should().Be(_clock.GetUtcNow().AddHours(1));
+        stored.YotoRefreshRejectedAt.Should().BeNull();
+        stored.IsYotoConnected(_clock.GetUtcNow()).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task EnsureValid_RefreshTokenRejectedByYoto_ThrowsSessionExpiredAndRemembersIt(HttpStatusCode status)
+    {
+        var user = await SeedUserAsync(_clock.GetUtcNow().AddHours(1));
+        _clock.Advance(TimeSpan.FromHours(2));
+        var service = new Mock<IYotoService>();
+        service.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("invalid_grant", null, status));
+
+        var act = () => EnsureValidAsync(service.Object, user);
+
+        await act.Should().ThrowAsync<YotoSessionExpiredException>().WithMessage(YotoTokens.SessionExpiredMessage);
+        await using var other = _fixture.NewContext();
+        var stored = await other.UserConnections.FindAsync(user.Id);
+        stored!.YotoRefreshRejectedAt.Should().Be(_clock.GetUtcNow());
+        stored.YotoNeedsReconnect(_clock.GetUtcNow()).Should().BeTrue();
+        stored.YotoRefreshToken.Should().Be("refresh-old", "a rejected refresh token is kept until the person reconnects or disconnects");
+    }
+
+    [Fact]
+    public async Task EnsureValid_YotoDownDuringTheRefresh_RethrowsWithoutAskingToReconnect()
+    {
+        var user = await SeedUserAsync(_clock.GetUtcNow().AddHours(1));
+        _clock.Advance(TimeSpan.FromHours(2));
+        var service = new Mock<IYotoService>();
+        service.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("down", null, HttpStatusCode.BadGateway));
+
+        var act = () => EnsureValidAsync(service.Object, user);
+
+        await act.Should().ThrowAsync<HttpRequestException>();
+        await using var other = _fixture.NewContext();
+        (await other.UserConnections.FindAsync(user.Id))!.YotoRefreshRejectedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnsureValid_NoTokensAtAll_ThrowsNotConnectedWithoutCallingYoto()
+    {
+        var user = await SeedUserAsync(expiry: null, refreshToken: null);
+        user.YotoAccessToken = null;
+
+        var act = () => EnsureValidAsync(new Mock<IYotoService>(MockBehavior.Strict).Object, user);
+
+        await act.Should().ThrowAsync<YotoNotConnectedException>();
+    }
+
+    [Fact]
+    public async Task Disconnect_ForgetsAnEarlierRejection()
+    {
+        var user = await SeedUserAsync(_clock.GetUtcNow().AddHours(1));
+        user.YotoRefreshRejectedAt = _clock.GetUtcNow();
+
+        await YotoTokens.DisconnectAsync(_fixture.DbContext, user, CancellationToken.None);
+
+        await using var other = _fixture.NewContext();
+        (await other.UserConnections.FindAsync(user.Id))!.YotoRefreshRejectedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnsureValid_TwoRequestsRefreshingAtOnce_SpendTheRefreshTokenOnce()
+    {
+        var seeded = await SeedUserAsync(_clock.GetUtcNow().AddMinutes(-1));
+        var refreshStarted = new TaskCompletionSource();
+        var releaseRefresh = new TaskCompletionSource<YotoTokenResponse>();
+        var service = new Mock<IYotoService>();
+        service.Setup(s => s.RefreshTokenAsync("refresh-old", It.IsAny<CancellationToken>()))
+            .Returns(() => { refreshStarted.TrySetResult(); return releaseRefresh.Task; });
+
+        // Two requests: each has its own DbContext and its own copy of the person.
+        await using var firstDb = _fixture.NewContext();
+        await using var secondDb = _fixture.NewContext();
+        var firstUser = await firstDb.UserConnections.SingleAsync(u => u.Id == seeded.Id);
+        var secondUser = await secondDb.UserConnections.SingleAsync(u => u.Id == seeded.Id);
+
+        var first = YotoTokens.EnsureValidAsync(firstDb, service.Object, firstUser, _clock, Mock.Of<ILogger>(), CancellationToken.None);
+        await refreshStarted.Task;
+        var second = YotoTokens.EnsureValidAsync(secondDb, service.Object, secondUser, _clock, Mock.Of<ILogger>(), CancellationToken.None);
+        releaseRefresh.SetResult(new("access-new", "refresh-new", "Bearer", 3600));
+
+        (await Task.WhenAll(first, second)).Should().Equal("access-new", "access-new");
+        service.Verify(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        secondUser.YotoRefreshToken.Should().Be("refresh-new");
     }
 
     private async Task DisconnectElsewhereAsync(Guid userId)

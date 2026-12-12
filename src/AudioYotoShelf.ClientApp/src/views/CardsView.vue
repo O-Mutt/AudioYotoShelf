@@ -63,6 +63,8 @@ async function loadCards() {
   try {
     const { data } = await cardsApi.getCards()
     cards.value = data
+    // The server renewed the Yoto session while loading the cards, so the nav's reconnect state is stale.
+    if (connectionStore.yotoNeedsReconnect) await connectionStore.refreshStatus()
   } catch (err: unknown) {
     const refusal = yotoRefusal(err)
     if (refusal === 'yoto_not_connected') {
@@ -70,6 +72,8 @@ async function loadCards() {
       await connectionStore.refreshStatus()
     } else if (refusal === 'yoto_session_expired') {
       yotoSessionExpired.value = true
+      // Yoto refused the refresh token just now; the nav and Settings should say so too.
+      if (!connectionStore.yotoNeedsReconnect) await connectionStore.refreshStatus()
     } else {
       loadError.value = `Could not load your Yoto cards: ${errorMessage(err)}`
     }

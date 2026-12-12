@@ -4,13 +4,14 @@ import { mockBackend } from './helpers'
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-function status(yotoConnected: boolean) {
+function status(yotoConnected: boolean, yotoNeedsReconnect = false) {
   return {
     id: 'conn-1',
     username: 'alice',
     absConnected: true,
     audiobookshelfUrl: 'https://abs.example.com',
     yotoConnected,
+    yotoNeedsReconnect,
     yotoTokenExpiresAt: null,
     defaultLibraryId: 'lib-1',
     defaultMinAge: 5,
@@ -23,8 +24,12 @@ function status(yotoConnected: boolean) {
  * Yoto starts connected. Disconnect flips it; the Yoto sign-in is stood in for by a page of the app
  * itself, as the server's callback would send the browser back with ?yoto=connected.
  */
-async function mockYotoConnection(page: Page, opts: { cardsExpired?: boolean } = {}) {
+async function mockYotoConnection(
+  page: Page,
+  opts: { cardsExpired?: boolean; needsReconnect?: boolean } = {},
+) {
   let yotoConnected = true
+  let needsReconnect = opts.needsReconnect ?? false
   let signedIn = true
   const returnPages: (string | null)[] = []
 
@@ -41,7 +46,7 @@ async function mockYotoConnection(page: Page, opts: { cardsExpired?: boolean } =
       }
       if (url.pathname === '/api/auth/status')
         return signedIn
-          ? json(route, 200, status(yotoConnected))
+          ? json(route, 200, status(yotoConnected, needsReconnect))
           : json(route, 401, { message: 'no session' })
       if (url.pathname === '/api/auth/yoto/disconnect') {
         yotoConnected = false
@@ -51,6 +56,7 @@ async function mockYotoConnection(page: Page, opts: { cardsExpired?: boolean } =
       const returnTo = url.searchParams.get('returnTo')
       returnPages.push(returnTo)
       yotoConnected = true
+      needsReconnect = false
       return json(route, 200, { authUrl: `/${returnTo ?? 'setup'}?yoto=connected` })
     },
   )
@@ -106,6 +112,26 @@ test('Settings reconnects Yoto in one step and comes back to Settings', async ({
   await expect(page.getByText('Yoto connected', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(/\/settings$/)
   expect(returnPages).toEqual(['settings'])
+})
+
+test('Settings and the nav ask to reconnect when Yoto refused the refresh token, and Reconnect clears it', async ({
+  page,
+}) => {
+  await mockBackend(page, { signedIn: true })
+  await mockYotoConnection(page, { needsReconnect: true })
+  await page.goto('/settings')
+
+  await expect(page.locator('[data-test="yoto-badge"]')).toHaveText('Reconnect needed')
+  await expect(page.getByRole('navigation')).toContainText('Reconnect Yoto')
+  // Still connected: My Cards stays, so its page can offer the reconnect too.
+  await expect(page.getByRole('link', { name: 'My Cards' }).first()).toBeVisible()
+
+  const returned = page.waitForURL(/\/settings\?yoto=connected/)
+  await page.getByRole('button', { name: 'Reconnect' }).click()
+  await returned
+
+  await expect(page.locator('[data-test="yoto-badge"]')).toHaveText('Connected')
+  await expect(page.getByRole('navigation')).not.toContainText('Reconnect Yoto')
 })
 
 test('Cards reconnects an expired Yoto session in one step and comes back to Cards', async ({

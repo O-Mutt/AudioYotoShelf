@@ -280,7 +280,7 @@ public partial class TransferOrchestratorTests : IDisposable
     [Fact]
     public async Task TransferBookAsync_NoYotoConnection_Throws()
     {
-        var user = TestData.CreateUserConnection(yotoAccessToken: null);
+        var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
         _db.UserConnections.Add(user);
         await _db.SaveChangesAsync();
 
@@ -288,6 +288,43 @@ public partial class TransferOrchestratorTests : IDisposable
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*Yoto*");
+    }
+
+    [Fact]
+    public async Task TransferBookAsync_AccessTokenExpiredWithAWorkingRefreshToken_StartsAndRefreshesTheToken()
+    {
+        var user = await SeedUserAsync();
+        _clock.Advance(TimeSpan.FromHours(2));   // past the access token's expiry
+        _absService.Setup(s => s.GetLibraryItemAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TestData.CreateAbsLibraryItem());
+        _yotoService.Setup(s => s.RefreshTokenAsync("yoto-refresh-token", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new YotoTokenResponse("yoto-access-new", "yoto-refresh-new", "Bearer", 3600));
+
+        var result = await _sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest());
+
+        result.Status.Should().Be(TransferStatus.Completed);
+        _yotoService.Verify(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _yotoService.Verify(s => s.CreateOrUpdateCardAsync(
+            "yoto-access-new", It.IsAny<YotoCardContent>(), It.IsAny<YotoCardMetadata>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task TransferBookAsync_RefreshTokenRejectedByYoto_FailsAskingToReconnect()
+    {
+        var user = await SeedUserAsync();
+        _clock.Advance(TimeSpan.FromHours(2));
+        _absService.Setup(s => s.GetLibraryItemAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TestData.CreateAbsLibraryItem());
+        _yotoService.Setup(s => s.RefreshTokenAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("invalid_grant", null, System.Net.HttpStatusCode.BadRequest));
+
+        var act = () => _sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest());
+
+        await act.Should().ThrowAsync<YotoSessionExpiredException>();
+        (await _db.CardTransfers.SingleAsync()).ErrorMessage.Should().Contain("Reconnect Yoto");
     }
 
     [Fact]
@@ -759,7 +796,7 @@ public partial class TransferOrchestratorTests : IDisposable
     [Fact]
     public async Task TransferSeriesAsync_UserWithoutAYotoConnection_ThrowsBeforeTouchingTheSeries()
     {
-        var user = TestData.CreateUserConnection(yotoAccessToken: null);
+        var user = TestData.CreateUserConnection(yotoAccessToken: null, yotoRefreshToken: null);
         _db.UserConnections.Add(user);
         await _db.SaveChangesAsync();
         _absService.Setup(s => s.GetSeriesDetailAsync(

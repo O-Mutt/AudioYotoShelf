@@ -37,6 +37,7 @@ function status(overrides: Partial<ConnectionStatus> = {}): ConnectionStatus {
     absConnected: true,
     audiobookshelfUrl: 'http://abs.local',
     yotoConnected: false,
+    yotoNeedsReconnect: false,
     yotoTokenExpiresAt: null,
     defaultLibraryId: null,
     defaultMinAge: 3,
@@ -160,6 +161,20 @@ describe('SettingsView', () => {
       for (const button of [reconnect, disconnect])
         expect(button.classes()).toContain('btn-secondary')
       expect(disconnect.classes()).toContain('text-yoto-red')
+      expect(wrapper.find('[data-test="yoto-connect"]').exists()).toBe(false)
+    })
+
+    it('says the Yoto sign-in expired and makes Reconnect the main action when Yoto refused the refresh token', async () => {
+      const { wrapper } = await mountWithStatus(
+        status({ yotoConnected: true, yotoNeedsReconnect: true }),
+      )
+
+      const badge = wrapper.find('[data-test="yoto-badge"]')
+      expect(badge.text()).toBe('Reconnect needed')
+      expect(badge.classes()).toEqual(expect.arrayContaining(['bg-amber-100', 'text-amber-700']))
+      expect(wrapper.text()).toContain('Yoto sign-in expired')
+      expect(wrapper.find('[data-test="yoto-reconnect"]').classes()).toContain('btn-primary')
+      expect(wrapper.find('[data-test="yoto-disconnect"]').exists()).toBe(true)
       expect(wrapper.find('[data-test="yoto-connect"]').exists()).toBe(false)
     })
 

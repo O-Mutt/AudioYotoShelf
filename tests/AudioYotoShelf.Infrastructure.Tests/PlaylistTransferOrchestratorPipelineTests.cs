@@ -614,6 +614,7 @@ public partial class PlaylistTransferOrchestratorTests
             items: [Item("book-1", 0, "Any", [60])]);
         var user = await _fixture.DbContext.UserConnections.SingleAsync();
         user.YotoAccessToken = null;
+        user.YotoRefreshToken = null;
         await _fixture.DbContext.SaveChangesAsync();
 
         var act = () => _sut.TransferPlaylistAsync(playlistId);
