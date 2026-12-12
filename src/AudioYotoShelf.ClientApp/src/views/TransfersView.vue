@@ -611,57 +611,63 @@ function formatDate(iso: string): string {
       <h2 class="text-lg font-semibold text-gray-900">Series card sets</h2>
       <div v-for="set in cardSets" :key="set.id" data-test="card-set" class="card p-4">
         <div class="flex items-start justify-between gap-4">
-          <button
-            type="button"
-            data-test="card-set-toggle"
-            class="flex flex-1 min-w-0 items-start gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
-            :aria-expanded="!!expandedSets[set.id]"
-            :aria-controls="setCardsId(set.id)"
-            @click="toggleSet(set.id)"
-          >
-            <span class="block flex-1 min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span
-                  v-if="set.status === 'Sending' && !isWaiting(set.id)"
-                  data-test="activity-dot"
-                  aria-hidden="true"
-                  class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
-                />
-                <h3 class="font-medium text-gray-900 truncate">{{ set.name }}</h3>
-                <StatusBadge
-                  data-test="card-set-status"
-                  class="flex-shrink-0"
-                  :tone="isWaiting(set.id) ? 'neutral' : setStatusTone(set.status)"
-                >
-                  {{ isWaiting(set.id) ? 'Waiting to start' : setStatusLabel(set.status) }}
-                </StatusBadge>
-              </div>
-              <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
-                <span data-test="card-set-count">
-                  {{ set.sentCount }} of {{ set.cardCount }}
-                  {{ set.cardCount === 1 ? 'card' : 'cards' }} sent
-                </span>
-                <time :datetime="set.lastActivityAt" :title="formatDate(set.lastActivityAt)">
-                  {{ timeAgo(set.lastActivityAt, now) }}
-                </time>
-              </div>
-            </span>
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              data-test="card-set-chevron"
-              class="mt-0.5 h-5 w-5 text-gray-500 transition-transform motion-reduce:transition-none flex-shrink-0"
-              :class="{ 'rotate-90': expandedSets[set.id] }"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              aria-hidden="true"
+          <!-- A heading around the disclosure button, as on My Yoto Cards: a button may hold only
+               phrasing content, so its parts are spans. -->
+          <h3 data-test="card-set-heading" class="flex-1 min-w-0">
+            <button
+              type="button"
+              data-test="card-set-toggle"
+              class="flex w-full min-w-0 items-start gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              :aria-expanded="!!expandedSets[set.id]"
+              :aria-controls="setCardsId(set.id)"
+              @click="toggleSet(set.id)"
             >
-              <path
-                fill-rule="evenodd"
-                d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-                clip-rule="evenodd"
-              />
-            </svg>
-          </button>
+              <span class="block flex-1 min-w-0">
+                <span class="flex items-center gap-2 flex-wrap">
+                  <span
+                    v-if="set.status === 'Sending' && !isWaiting(set.id)"
+                    data-test="activity-dot"
+                    aria-hidden="true"
+                    class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
+                  />
+                  <span class="font-medium text-gray-900 truncate">{{ set.name }}</span>
+                  <StatusBadge
+                    data-test="card-set-status"
+                    class="flex-shrink-0"
+                    :tone="isWaiting(set.id) ? 'neutral' : setStatusTone(set.status)"
+                  >
+                    {{ isWaiting(set.id) ? 'Waiting to start' : setStatusLabel(set.status) }}
+                  </StatusBadge>
+                </span>
+                <span
+                  class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2"
+                >
+                  <span data-test="card-set-count">
+                    {{ set.sentCount }} of {{ set.cardCount }}
+                    {{ set.cardCount === 1 ? 'card' : 'cards' }} sent
+                  </span>
+                  <time :datetime="set.lastActivityAt" :title="formatDate(set.lastActivityAt)">
+                    {{ timeAgo(set.lastActivityAt, now) }}
+                  </time>
+                </span>
+              </span>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                data-test="card-set-chevron"
+                class="mt-0.5 h-5 w-5 text-gray-500 transition-transform motion-reduce:transition-none flex-shrink-0"
+                :class="{ 'rotate-90': expandedSets[set.id] }"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fill-rule="evenodd"
+                  d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+            </button>
+          </h3>
           <router-link
             :to="{
               name: 'series-detail',

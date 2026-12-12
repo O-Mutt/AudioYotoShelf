@@ -476,6 +476,26 @@ describe('TransfersView card sets', () => {
     expect(chevron.classes()).not.toContain('rotate-90')
   })
 
+  it('puts the heading around the toggle, with only phrasing content inside the button', async () => {
+    const wrapper = await mountWith(null, [cardSet('NeedsAttention')])
+
+    const heading = wrapper.get('[data-test="card-set-heading"]')
+    expect(heading.element.tagName).toBe('H3')
+    const toggle = heading.get('[data-test="card-set-toggle"]')
+    expect(toggle.element.parentElement).toBe(heading.element)
+    expect(toggle.text()).toContain('PAW Patrol')
+    expect(toggle.text()).toContain('Needs attention')
+    expect(toggle.find('h1, h2, h3, h4, h5, h6, div, p').exists()).toBe(false)
+  })
+
+  it('keeps the transfer title a heading outside any button', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+
+    const title = wrapper.get('[data-test="transfer"] h3')
+    expect(title.text()).toBe(TITLE)
+    expect(title.element.closest('button')).toBeNull()
+  })
+
   it('marks the last activity up as a machine-readable time, with the exact time on hover', async () => {
     const at = '2026-12-12T14:00:00.000Z'
     const wrapper = await mountWith(null, [cardSet('Complete', { lastActivityAt: at })])

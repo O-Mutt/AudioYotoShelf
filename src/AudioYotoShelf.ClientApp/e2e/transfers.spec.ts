@@ -421,7 +421,10 @@ test.describe('card sets, actions and pagination on a 375px phone', () => {
     await serveMany(page)
     await page.goto('/transfers')
 
-    const toggle = page.locator('[data-test="card-set-toggle"]')
+    // The heading wraps the disclosure button, so heading navigation reaches the set.
+    const heading = page.getByRole('heading', { level: 3, name: /The Sample Series/ })
+    const toggle = heading.getByRole('button', { name: /The Sample Series/ })
+    await expect(toggle).toHaveAttribute('data-test', 'card-set-toggle')
     const chevron = toggle.locator('[data-test="card-set-chevron"]')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(chevron).toBeVisible()
