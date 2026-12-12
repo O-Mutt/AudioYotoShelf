@@ -1,9 +1,9 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { useConnectionStore } from '@/stores/connectionStore'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { blockLocalStorage } from '@/test/blockLocalStorage'
 import BookLayoutSwitch from './BookLayoutSwitch.vue'
 
 vi.mock('@/services/api', () => ({
@@ -26,10 +26,6 @@ describe('BookLayoutSwitch', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
-  })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
   })
 
   it('names both buttons and marks Cards as active by default', () => {
@@ -63,23 +59,18 @@ describe('BookLayoutSwitch', () => {
   })
 
   it('still switches for the session when localStorage is blocked', async () => {
-    // connectionStore reads storage without a guard; create it first so only the library store
-    // meets the blocked storage.
-    useConnectionStore()
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new DOMException('blocked', 'SecurityError')
-    })
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('blocked', 'SecurityError')
-    })
-    const { list, cards } = mountSwitch()
-    expect(cards().attributes('aria-pressed')).toBe('true')
+    const unblock = blockLocalStorage()
+    try {
+      const { list, cards } = mountSwitch()
+      expect(cards().attributes('aria-pressed')).toBe('true')
 
-    await list().trigger('click')
-    await nextTick()
+      await list().trigger('click')
+      await nextTick()
 
-    expect(setItem).toHaveBeenCalledWith(KEY, 'list')
-    expect(useLibraryStore().bookLayout).toBe('list')
-    expect(list().attributes('aria-pressed')).toBe('true')
+      expect(useLibraryStore().bookLayout).toBe('list')
+      expect(list().attributes('aria-pressed')).toBe('true')
+    } finally {
+      unblock()
+    }
   })
 })

@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { libraryApi } from '@/services/api'
 import { useConnectionStore } from './connectionStore'
 import { errorMessage } from '@/utils/errors'
+import { readStorage, writeStorage } from '@/utils/safeStorage'
 import type { AbsLibrary, AbsLibraryItem, AbsSeriesItem, BookDetailResponse } from '@/types'
 
 export type SortField =
@@ -39,24 +40,12 @@ export const useLibraryStore = defineStore('library', () => {
   // Persist the books/series toggle so it survives a refresh.
   const VIEW_MODE_KEY = 'ays:library:viewMode'
   const viewMode = ref<'books' | 'series'>(readViewMode())
-  watch(viewMode, (mode) => {
-    try {
-      localStorage.setItem(VIEW_MODE_KEY, mode)
-    } catch {
-      /* storage unavailable */
-    }
-  })
+  watch(viewMode, (mode) => writeStorage(VIEW_MODE_KEY, mode))
 
   // Persist the Books layout per browser, so the Library reopens the way the person left it.
   const BOOK_LAYOUT_KEY = 'ays:library:bookLayout'
   const bookLayout = ref<BookLayout>(readBookLayout())
-  watch(bookLayout, (layout) => {
-    try {
-      localStorage.setItem(BOOK_LAYOUT_KEY, layout)
-    } catch {
-      /* storage unavailable: the choice lasts for this session only */
-    }
-  })
+  watch(bookLayout, (layout) => writeStorage(BOOK_LAYOUT_KEY, layout))
 
   // Search, sort & pagination state
   const searchQuery = ref('')
@@ -197,19 +186,11 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   function readViewMode(): 'books' | 'series' {
-    try {
-      return localStorage.getItem('ays:library:viewMode') === 'series' ? 'series' : 'books'
-    } catch {
-      return 'books'
-    }
+    return readStorage(VIEW_MODE_KEY) === 'series' ? 'series' : 'books'
   }
 
   function readBookLayout(): BookLayout {
-    try {
-      return localStorage.getItem(BOOK_LAYOUT_KEY) === 'list' ? 'list' : 'cards'
-    } catch {
-      return 'cards'
-    }
+    return readStorage(BOOK_LAYOUT_KEY) === 'list' ? 'list' : 'cards'
   }
 
   return {

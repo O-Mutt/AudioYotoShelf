@@ -57,7 +57,13 @@ npm run lint
 npm run format:check
 npm run type-check
 npm run build
+npm run test       # unit tests (Vitest)
+npm run test:e2e   # browser tests (Playwright)
 ```
+
+The e2e suite builds the app and serves it on port 4173. Outside CI it reuses a server that is
+already listening there, so two worktrees that run it at the same time test each other's build.
+Give each run its own port: `E2E_PORT=4174 npm run test:e2e`.
 
 To auto-fix formatting: `dotnet format` (backend) and `npm run lint:fix && npm run format` (frontend).
 

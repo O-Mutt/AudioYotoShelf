@@ -27,6 +27,7 @@ export default defineConfig({
         'src/**/*.d.ts',
         'src/types/**',
         'src/router/**',
+        'src/test/**',
       ],
     },
   },
