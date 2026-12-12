@@ -10,6 +10,10 @@ import { matchesFilter, seriesCardBadges, type SeriesCardFilter } from '@/utils/
 import { onCoverError } from '@/utils/coverPlaceholder'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import BookCard from '@/components/library/BookCard.vue'
+import BookListRow from '@/components/library/BookListRow.vue'
+import BookLayoutSwitch from '@/components/library/BookLayoutSwitch.vue'
+import { formatDuration } from '@/components/library/bookMeta'
 import type { CardLimits, SeriesCardStatus } from '@/types'
 
 const libraryStore = useLibraryStore()
@@ -102,24 +106,6 @@ watch(
   },
 )
 
-function formatDuration(seconds: number): string {
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  return h > 0 ? `${h}h ${m}m` : `${m}m`
-}
-
-// Outside selection mode a card is a link to the book; in it, a toggle button.
-function bookCardProps(itemId: string) {
-  return isSelectionMode.value
-    ? { type: 'button', 'aria-pressed': isSelected(itemId) }
-    : { to: { name: 'book-detail', params: { itemId } } }
-}
-
-function handleBookClick(itemId: string) {
-  if (isSelectionMode.value) toggleSelect(itemId)
-}
-
-// Right-click is a mouse shortcut into selection mode; the "Select" button is the main way in.
 function handleBookLongPress(itemId: string) {
   enterSelectionMode()
   toggleSelect(itemId)
@@ -173,7 +159,7 @@ const CARD_FOCUS =
     <div class="flex items-center justify-between flex-wrap gap-3">
       <h1 class="text-2xl font-bold text-gray-900">Library</h1>
 
-      <div class="flex items-center space-x-3">
+      <div class="flex flex-wrap items-center gap-3">
         <!-- Library selector -->
         <select
           v-model="libraryStore.selectedLibraryId"
@@ -215,6 +201,8 @@ const CARD_FOCUS =
             Series
           </button>
         </div>
+
+        <BookLayoutSwitch v-if="libraryStore.viewMode === 'books'" />
       </div>
     </div>
 
@@ -391,67 +379,41 @@ const CARD_FOCUS =
       </button>
     </div>
 
-    <!-- Books Grid -->
+    <!-- Books: cards -->
     <div
-      v-else-if="libraryStore.viewMode === 'books'"
+      v-else-if="libraryStore.viewMode === 'books' && libraryStore.bookLayout === 'cards'"
       class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
     >
-      <component
+      <BookCard
         v-for="item in libraryStore.items"
         :key="item.id"
-        :is="isSelectionMode ? 'button' : RouterLink"
-        v-bind="bookCardProps(item.id)"
-        :data-testid="`book-card-${item.id}`"
-        @click="handleBookClick(item.id)"
-        @contextmenu.prevent="handleBookLongPress(item.id)"
-        class="card block w-full text-left cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition-all p-0 overflow-hidden relative"
-        :class="[CARD_FOCUS, { 'ring-2 ring-yoto-blue': isSelectionMode && isSelected(item.id) }]"
-      >
-        <!-- Selection tick: the card itself is the toggle button and carries aria-pressed. -->
-        <div
-          v-if="isSelectionMode"
-          aria-hidden="true"
-          class="absolute top-2 left-2 z-10 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-colors"
-          :class="
-            isSelected(item.id) ? 'bg-yoto-blue border-yoto-blue' : 'bg-white/80 border-gray-300'
-          "
-        >
-          <svg
-            v-if="isSelected(item.id)"
-            aria-hidden="true"
-            xmlns="http://www.w3.org/2000/svg"
-            class="h-4 w-4 text-white"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-          >
-            <path
-              fill-rule="evenodd"
-              d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-              clip-rule="evenodd"
-            />
-          </svg>
-        </div>
-
-        <img
-          :src="libraryStore.getCoverUrl(item.id)"
-          alt=""
-          class="w-full aspect-[2/3] object-cover bg-gray-100"
-          loading="lazy"
-          @error="onCoverError"
-        />
-        <div class="p-3">
-          <h3 class="font-medium text-sm text-gray-900 line-clamp-2">
-            {{ item.media?.metadata?.title ?? 'Unknown' }}
-          </h3>
-          <p class="text-xs text-gray-500 mt-1 line-clamp-1">
-            {{ item.media?.metadata?.authors?.map((a) => a.name).join(', ') }}
-          </p>
-          <p v-if="item.media" class="text-xs text-gray-500 mt-1">
-            {{ formatDuration(item.media.duration) }} · {{ item.media.numChapters }} ch.
-          </p>
-        </div>
-      </component>
+        :item="item"
+        :cover-url="libraryStore.getCoverUrl(item.id)"
+        :selection-mode="isSelectionMode"
+        :selected="isSelected(item.id)"
+        @toggle="toggleSelect"
+        @select-start="handleBookLongPress"
+      />
     </div>
+
+    <!-- Books: list -->
+    <ul
+      v-else-if="libraryStore.viewMode === 'books'"
+      role="list"
+      aria-label="Books"
+      class="card p-0 overflow-hidden divide-y divide-gray-100"
+    >
+      <li v-for="item in libraryStore.items" :key="item.id">
+        <BookListRow
+          :item="item"
+          :cover-url="libraryStore.getCoverUrl(item.id)"
+          :selection-mode="isSelectionMode"
+          :selected="isSelected(item.id)"
+          @toggle="toggleSelect"
+          @select-start="handleBookLongPress"
+        />
+      </li>
+    </ul>
 
     <!-- Empty state: No series -->
     <div
@@ -654,21 +616,40 @@ const CARD_FOCUS =
       enter-from-class="translate-y-full opacity-0"
       leave-to-class="translate-y-full opacity-0"
     >
+      <!--
+        Below sm the bar spans the screen and the button reads "Transfer N"; its aria-label keeps
+        the full "Transfer N to Yoto". Centred with left-1/2, the bar could only use half the
+        screen, which wrapped the label over three lines on a phone.
+      -->
       <div
         v-if="hasSelection"
-        class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-white rounded-xl shadow-xl border border-gray-200 px-6 py-3 flex items-center gap-4 z-40"
+        data-testid="batch-bar"
+        class="fixed inset-x-4 bottom-4 sm:inset-x-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 bg-white rounded-xl shadow-xl border border-gray-200 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 sm:gap-4 z-40"
       >
-        <span class="text-sm font-medium text-gray-700"> {{ selectionCount }} selected </span>
-        <button
-          @click="handleBatchTransfer"
-          :disabled="isBatchTransferring"
-          class="btn-primary text-sm"
-        >
-          {{ isBatchTransferring ? 'Queuing...' : `Transfer ${selectionCount} to Yoto` }}
-        </button>
-        <button @click="clearSelection()" class="text-sm text-gray-500 hover:text-gray-700">
-          Cancel
-        </button>
+        <span class="text-sm font-medium text-gray-700 whitespace-nowrap">
+          {{ selectionCount }} selected
+        </span>
+        <div class="flex items-center gap-1 sm:gap-4">
+          <button
+            type="button"
+            :aria-label="isBatchTransferring ? undefined : `Transfer ${selectionCount} to Yoto`"
+            :disabled="isBatchTransferring"
+            class="btn-primary text-sm min-h-11 whitespace-nowrap"
+            @click="handleBatchTransfer"
+          >
+            <template v-if="isBatchTransferring">Queuing...</template>
+            <template v-else>
+              Transfer {{ selectionCount }}<span class="hidden sm:inline"> to Yoto</span>
+            </template>
+          </button>
+          <button
+            type="button"
+            class="min-h-11 px-3 text-sm text-gray-500 hover:text-gray-700"
+            @click="clearSelection()"
+          >
+            Cancel
+          </button>
+        </div>
       </div>
     </Transition>
   </div>

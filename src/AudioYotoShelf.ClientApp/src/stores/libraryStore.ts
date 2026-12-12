@@ -8,6 +8,8 @@ import type { AbsLibrary, AbsLibraryItem, AbsSeriesItem, BookDetailResponse } fr
 export type SortField =
   'media.metadata.title' | 'media.metadata.authorName' | 'media.duration' | 'addedAt'
 
+export type BookLayout = 'cards' | 'list'
+
 export const SORT_OPTIONS: { label: string; value: SortField }[] = [
   { label: 'Title', value: 'media.metadata.title' },
   { label: 'Author', value: 'media.metadata.authorName' },
@@ -42,6 +44,17 @@ export const useLibraryStore = defineStore('library', () => {
       localStorage.setItem(VIEW_MODE_KEY, mode)
     } catch {
       /* storage unavailable */
+    }
+  })
+
+  // Persist the Books layout per browser, so the Library reopens the way the person left it.
+  const BOOK_LAYOUT_KEY = 'ays:library:bookLayout'
+  const bookLayout = ref<BookLayout>(readBookLayout())
+  watch(bookLayout, (layout) => {
+    try {
+      localStorage.setItem(BOOK_LAYOUT_KEY, layout)
+    } catch {
+      /* storage unavailable: the choice lasts for this session only */
     }
   })
 
@@ -191,6 +204,14 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
+  function readBookLayout(): BookLayout {
+    try {
+      return localStorage.getItem(BOOK_LAYOUT_KEY) === 'list' ? 'list' : 'cards'
+    } catch {
+      return 'cards'
+    }
+  }
+
   return {
     // State
     libraries,
@@ -206,6 +227,7 @@ export const useLibraryStore = defineStore('library', () => {
     isLoading,
     error,
     viewMode,
+    bookLayout,
     searchQuery,
     sortField,
     sortDesc,
