@@ -7,6 +7,10 @@ import { useConfirm } from '@/composables/useConfirm'
 import TransferTracks from '@/components/transfers/TransferTracks.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import StatusBadge, {
+  toneFromColour,
+  type StatusBadgeTone,
+} from '@/components/common/StatusBadge.vue'
 import { cardSetApi, transferApi } from '@/services/api'
 import { cardSetQueryFor, timeAgo } from '@/utils/cardSetSends'
 import { errorMessage } from '@/utils/errors'
@@ -21,8 +25,8 @@ import {
 import {
   isActiveTransfer as isActive,
   TRANSFER_STATUS_OPTIONS,
-  transferStatusClasses as statusColor,
   transferStatusLabel as statusLabel,
+  transferStatusTone as statusTone,
 } from '@/utils/transferStatus'
 import type {
   CardSetSend,
@@ -232,6 +236,19 @@ async function loadTransfers(page = 0, { quiet = false } = {}) {
   }
 }
 
+const results = ref<HTMLElement | null>(null)
+
+// After Previous or Next the new page loads at the old scroll position, the pagination row at the
+// bottom. Move to the top of the list once it is in, so the next Tab starts there.
+async function goToPage(page: number) {
+  await loadTransfers(page)
+  await nextTick()
+  const el = results.value
+  if (!el) return
+  el.scrollIntoView?.({ block: 'start' })
+  el.focus({ preventScroll: true })
+}
+
 function reload() {
   void loadTransfers(currentPage.value)
   void loadCardSets()
@@ -305,15 +322,17 @@ function toggleSet(cardSetId: string) {
   expandedSets.value[cardSetId] = !expandedSets.value[cardSetId]
 }
 
-function setStatusColor(status: CardSetStatus): string {
-  const map: Record<CardSetStatus, string> = {
-    Sending: 'bg-blue-100 text-blue-700',
-    NeedsAttention: 'bg-red-100 text-red-700',
-    Complete: 'bg-green-100 text-green-700',
-    Draft: 'bg-gray-100 text-gray-600',
+function setStatusTone(status: CardSetStatus): StatusBadgeTone {
+  const map: Record<CardSetStatus, StatusBadgeTone> = {
+    Sending: 'info',
+    NeedsAttention: 'danger',
+    Complete: 'success',
+    Draft: 'neutral',
   }
   return map[status]
 }
+
+const setCardsId = (cardSetId: string) => `card-set-cards-${cardSetId}`
 
 function setStatusLabel(status: CardSetStatus): string {
   const map: Record<CardSetStatus, string> = {
@@ -341,9 +360,9 @@ function cardStatusColor(status: PlaylistStatus): string {
   const map: Record<PlaylistStatus, string> = {
     Draft: 'text-gray-500',
     Queued: 'text-gray-600',
-    Transferring: 'text-blue-700',
+    Transferring: 'text-yoto-blue-dark',
     Transferred: 'text-green-700',
-    Failed: 'text-red-700',
+    Failed: 'text-yoto-red',
   }
   return map[status]
 }
@@ -540,21 +559,8 @@ function formatDate(iso: string): string {
           type="button"
           data-test="clear-completed"
           @click="handleClearAllCompleted"
-          class="inline-flex min-h-11 items-center gap-1 rounded px-2 text-sm font-medium text-green-700 hover:text-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+          class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-600 hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            class="h-4 w-4"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path
-              fill-rule="evenodd"
-              d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-              clip-rule="evenodd"
-            />
-          </svg>
           Clear completed
         </button>
         <div class="flex items-center gap-2">
@@ -568,7 +574,7 @@ function formatDate(iso: string): string {
             @change="onFilterChange"
             class="input-field w-auto"
           >
-            <option value="">All Statuses</option>
+            <option value="">All statuses</option>
             <option
               v-for="option in TRANSFER_STATUS_OPTIONS"
               :key="option.value"
@@ -607,37 +613,54 @@ function formatDate(iso: string): string {
         <div class="flex items-start justify-between gap-4">
           <button
             type="button"
-            class="flex-1 min-w-0 text-left"
+            data-test="card-set-toggle"
+            class="flex flex-1 min-w-0 items-start gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             :aria-expanded="!!expandedSets[set.id]"
+            :aria-controls="setCardsId(set.id)"
             @click="toggleSet(set.id)"
           >
-            <div class="flex items-center gap-2 flex-wrap">
-              <span
-                v-if="set.status === 'Sending' && !isWaiting(set.id)"
-                data-test="activity-dot"
-                aria-hidden="true"
-                class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
+            <span class="block flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span
+                  v-if="set.status === 'Sending' && !isWaiting(set.id)"
+                  data-test="activity-dot"
+                  aria-hidden="true"
+                  class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
+                />
+                <h3 class="font-medium text-gray-900 truncate">{{ set.name }}</h3>
+                <StatusBadge
+                  data-test="card-set-status"
+                  class="flex-shrink-0"
+                  :tone="isWaiting(set.id) ? 'neutral' : setStatusTone(set.status)"
+                >
+                  {{ isWaiting(set.id) ? 'Waiting to start' : setStatusLabel(set.status) }}
+                </StatusBadge>
+              </div>
+              <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
+                <span data-test="card-set-count">
+                  {{ set.sentCount }} of {{ set.cardCount }}
+                  {{ set.cardCount === 1 ? 'card' : 'cards' }} sent
+                </span>
+                <time :datetime="set.lastActivityAt" :title="formatDate(set.lastActivityAt)">
+                  {{ timeAgo(set.lastActivityAt, now) }}
+                </time>
+              </div>
+            </span>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              data-test="card-set-chevron"
+              class="mt-0.5 h-5 w-5 text-gray-500 transition-transform motion-reduce:transition-none flex-shrink-0"
+              :class="{ 'rotate-90': expandedSets[set.id] }"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                clip-rule="evenodd"
               />
-              <h3 class="font-medium text-gray-900 truncate">{{ set.name }}</h3>
-              <span
-                data-test="card-set-status"
-                class="px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"
-                :class="
-                  isWaiting(set.id) ? 'bg-gray-100 text-gray-600' : setStatusColor(set.status)
-                "
-              >
-                {{ isWaiting(set.id) ? 'Waiting to start' : setStatusLabel(set.status) }}
-              </span>
-            </div>
-            <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
-              <span data-test="card-set-count">
-                {{ set.sentCount }} of {{ set.cardCount }}
-                {{ set.cardCount === 1 ? 'card' : 'cards' }} sent
-              </span>
-              <span :title="formatDate(set.lastActivityAt)">
-                {{ timeAgo(set.lastActivityAt, now) }}
-              </span>
-            </div>
+            </svg>
           </button>
           <router-link
             :to="{
@@ -645,7 +668,8 @@ function formatDate(iso: string): string {
               params: { seriesId: set.absSeriesId },
               query: { libraryId: set.absLibraryId },
             }"
-            class="text-xs text-yoto-blue hover:underline flex-shrink-0"
+            data-test="card-set-series"
+            class="-mt-3 inline-flex min-h-11 items-center gap-1 text-sm text-yoto-blue hover:underline flex-shrink-0"
           >
             View series <span aria-hidden="true">→</span>
           </router-link>
@@ -675,7 +699,12 @@ function formatDate(iso: string): string {
           </p>
         </div>
 
-        <ol v-if="expandedSets[set.id]" data-test="card-set-cards" class="mt-3 space-y-2">
+        <ol
+          v-if="expandedSets[set.id]"
+          :id="setCardsId(set.id)"
+          data-test="card-set-cards"
+          class="mt-3 space-y-2"
+        >
           <li
             v-for="card in set.cards"
             :key="card.playlistId"
@@ -703,7 +732,7 @@ function formatDate(iso: string): string {
             <p
               v-if="card.status === 'Failed' && card.errorMessage"
               data-test="card-error"
-              class="mt-1 text-sm text-red-700 bg-red-50 rounded p-2"
+              class="mt-1 text-sm text-yoto-red bg-yoto-red/5 rounded p-2"
             >
               {{ card.errorMessage }}
             </p>
@@ -714,7 +743,7 @@ function formatDate(iso: string): string {
         v-if="olderSetCount > 0"
         type="button"
         data-test="older-card-sets"
-        class="text-xs text-yoto-blue hover:underline"
+        class="inline-flex min-h-11 items-center text-sm text-yoto-blue hover:underline"
         @click="toggleOlderSets"
       >
         {{
@@ -725,262 +754,267 @@ function formatDate(iso: string): string {
       </button>
     </section>
 
-    <LoadingState v-if="isLoading" label="Loading transfers..." />
-
-    <LoadError v-else-if="loadError" :message="loadError" @retry="reload" />
-
-    <div
-      v-else-if="transfers.length === 0 && cardSets.length === 0 && olderSetCount === 0"
-      data-test="transfers-empty"
-      class="text-center py-12"
+    <!-- Focused after a page change (goToPage); tabindex -1 keeps it out of the Tab order. -->
+    <section
+      ref="results"
+      tabindex="-1"
+      aria-label="Transfers list"
+      data-test="transfer-results"
+      class="focus:outline-none"
     >
-      <template v-if="filterStatus">
-        <p class="text-gray-600">No transfers are {{ filterLabel }}.</p>
-        <button
-          type="button"
-          data-test="reset-filter"
-          class="mt-4 btn-secondary text-sm"
-          @click="resetFilter"
-        >
-          Show all statuses
-        </button>
-      </template>
-      <p v-else class="text-gray-600">
-        No transfers yet.
-        <router-link
-          :to="{ name: 'library' }"
-          data-test="browse-library"
-          class="font-medium text-yoto-blue hover:underline"
-          >Browse your library</router-link
-        >
-        to start transferring books to Yoto cards.
-      </p>
-    </div>
+      <LoadingState v-if="isLoading" label="Loading transfers…" />
 
-    <div v-else class="space-y-3">
-      <div v-for="transfer in transfers" :key="transfer.id" data-test="transfer" class="card p-4">
-        <div class="flex items-start justify-between gap-4">
-          <div class="flex-1 min-w-0">
-            <!-- Title row -->
-            <div class="flex items-center gap-2 flex-wrap">
-              <!-- Pulsing dot for active transfers -->
-              <span
-                v-if="isActive(transfer.status)"
-                data-test="activity-dot"
-                aria-hidden="true"
-                class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
-              />
-              <h3 class="font-medium text-gray-900 truncate">{{ transfer.bookTitle }}</h3>
-              <span
-                data-test="transfer-status"
-                class="px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"
-                :class="statusColor(transfer.status)"
-              >
-                {{ statusLabel(transfer.status) }}
-              </span>
-            </div>
+      <LoadError v-else-if="loadError" :message="loadError" @retry="reload" />
 
-            <!-- Author -->
-            <p v-if="transfer.bookAuthor" class="text-sm text-gray-500 mt-1">
-              {{ transfer.bookAuthor }}
-            </p>
-
-            <!-- Meta row -->
-            <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
-              <span>{{ formatDate(transfer.createdAt) }}</span>
-              <router-link
-                v-if="transfer.seriesName && transfer.absSeriesId && transfer.absLibraryId"
-                data-test="transfer-series"
-                :to="{
-                  name: 'series-detail',
-                  params: { seriesId: transfer.absSeriesId },
-                  query: { libraryId: transfer.absLibraryId },
-                }"
-                class="text-yoto-blue hover:underline"
-                @click.stop
-              >
-                {{ transfer.seriesName
-                }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
-              </router-link>
-              <!-- Transfers made before the series id was stored, and books with no series id, cannot link. -->
-              <span v-else-if="transfer.seriesName" data-test="transfer-series">
-                {{ transfer.seriesName
-                }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
-              </span>
-              <span
-                >Age {{ transfer.ageRange.effectiveMin }}–{{ transfer.ageRange.effectiveMax }}</span
-              >
-              <span>{{ transfer.tracks.length }} tracks</span>
-              <!-- Link back to source book -->
-              <router-link
-                :to="{ name: 'book-detail', params: { itemId: transfer.absLibraryItemId } }"
-                class="text-yoto-blue hover:underline"
-                @click.stop
-              >
-                View in library <span aria-hidden="true">→</span>
-              </router-link>
-            </div>
-          </div>
-
-          <!-- Yoto card ID, whole, as a card set shows it -->
-          <div class="text-right flex-shrink-0">
-            <span
-              v-if="transfer.yotoCardId"
-              data-test="transfer-card-id"
-              class="text-xs text-gray-500 font-mono break-all"
-            >
-              <span class="sr-only">Yoto card </span>{{ transfer.yotoCardId }}
-            </span>
-          </div>
-        </div>
-
-        <!-- Progress bar for active transfers -->
-        <div v-if="isActive(transfer.status)" class="mt-3">
-          <div
-            role="progressbar"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            :aria-valuenow="transfer.progressPercent"
-            :aria-label="`Sending ${transfer.bookTitle} to Yoto`"
-            data-test="transfer-progress"
-            class="w-full bg-gray-100 rounded-full h-2"
+      <div
+        v-else-if="transfers.length === 0 && cardSets.length === 0 && olderSetCount === 0"
+        data-test="transfers-empty"
+        class="text-center py-12"
+      >
+        <template v-if="filterStatus">
+          <p class="text-gray-600">No transfers are {{ filterLabel }}.</p>
+          <button
+            type="button"
+            data-test="reset-filter"
+            class="mt-4 btn-secondary text-sm"
+            @click="resetFilter"
           >
-            <div
-              class="bg-yoto-blue h-2 rounded-full transition-all duration-300 motion-reduce:transition-none"
-              :style="{ width: `${transfer.progressPercent}%` }"
-            />
-          </div>
-          <!-- The current track's own bar: one track can take many minutes at Yoto. -->
-          <div
-            v-if="transferProgress[transfer.id]?.track"
-            role="progressbar"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            :aria-valuenow="transferProgress[transfer.id]!.track!.percent"
-            :aria-label="transferProgress[transfer.id]!.track!.label"
-            data-test="track-progress"
-            class="mt-1 w-full bg-gray-100 rounded-full h-1"
+            Show all statuses
+          </button>
+        </template>
+        <p v-else class="text-gray-600">
+          No transfers yet.
+          <router-link
+            :to="{ name: 'library' }"
+            data-test="browse-library"
+            class="font-medium text-yoto-blue hover:underline"
+            >Browse your library</router-link
           >
-            <div
-              class="bg-yoto-blue h-1 rounded-full transition-all duration-300 motion-reduce:transition-none"
-              :style="{ width: `${transferProgress[transfer.id]!.track!.percent}%` }"
-            />
-          </div>
-          <p
-            v-if="transferProgress[transfer.id]?.step"
-            data-test="transfer-step"
-            class="mt-1 text-xs text-gray-600 break-words"
-          >
-            {{ transferProgress[transfer.id]!.step }}
-          </p>
-          <div class="flex flex-wrap items-baseline justify-between gap-x-4 mt-1 text-xs">
-            <p class="text-gray-500">{{ transfer.progressPercent }}%</p>
-            <p
-              v-if="transferProgress[transfer.id]?.warning"
-              data-test="no-progress"
-              class="font-medium text-amber-800"
-            >
-              {{ transferProgress[transfer.id]!.warning }}
-            </p>
-            <p
-              v-else-if="transferProgress[transfer.id]?.lastProgress"
-              data-test="last-progress"
-              class="text-gray-500"
-            >
-              {{ transferProgress[transfer.id]!.lastProgress }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Each track's own state: open it to see which are done, which Yoto is processing, which wait -->
-        <TransferTracks
-          :status="transfer.status"
-          :tracks="transfer.tracks"
-          :live="trackStates[transfer.id] ?? {}"
-          class="mt-1"
-        />
-
-        <!-- Error message -->
-        <p v-if="transfer.errorMessage" class="mt-2 text-sm text-red-700 bg-red-50 rounded p-2">
-          {{ transfer.errorMessage }}
+          to start transferring books to Yoto cards.
         </p>
+      </div>
 
-        <!-- Action buttons: 44px tall, and each names its book for a screen reader. -->
-        <div class="mt-1 -ml-2 flex flex-wrap gap-1">
-          <button
-            v-if="canRetry(transfer.status)"
-            type="button"
-            data-test="retry-transfer"
-            :aria-label="`Retry ${transfer.bookTitle}`"
-            @click="handleRetry(transfer.id, transfer.bookTitle)"
-            class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
-          >
-            Retry
-          </button>
-          <button
-            v-if="isActive(transfer.status)"
-            type="button"
-            data-test="cancel-transfer"
-            :aria-label="`Cancel ${transfer.bookTitle}`"
-            @click="handleCancel(transfer.id, transfer.bookTitle)"
-            class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-red-700 hover:text-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
-          >
-            Cancel
-          </button>
-          <button
-            v-if="canClear(transfer.status)"
-            type="button"
-            data-test="clear-transfer"
-            :aria-label="`Clear ${transfer.bookTitle}`"
-            @click="handleClear(transfer.id, transfer.bookTitle)"
-            class="inline-flex min-h-11 items-center gap-1 rounded px-2 text-sm font-medium text-green-700 hover:text-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="h-4 w-4"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              aria-hidden="true"
+      <div v-else class="space-y-3">
+        <div v-for="transfer in transfers" :key="transfer.id" data-test="transfer" class="card p-4">
+          <div class="flex items-start justify-between gap-4">
+            <div class="flex-1 min-w-0">
+              <!-- Title row -->
+              <div class="flex items-center gap-2 flex-wrap">
+                <!-- Pulsing dot for active transfers -->
+                <span
+                  v-if="isActive(transfer.status)"
+                  data-test="activity-dot"
+                  aria-hidden="true"
+                  class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
+                />
+                <h3 class="font-medium text-gray-900 truncate">{{ transfer.bookTitle }}</h3>
+                <StatusBadge
+                  data-test="transfer-status"
+                  class="flex-shrink-0"
+                  :tone="toneFromColour(statusTone(transfer.status))"
+                >
+                  {{ statusLabel(transfer.status) }}
+                </StatusBadge>
+              </div>
+
+              <!-- Author -->
+              <p v-if="transfer.bookAuthor" class="text-sm text-gray-500 mt-1">
+                {{ transfer.bookAuthor }}
+              </p>
+
+              <!-- Meta row -->
+              <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
+                <time :datetime="transfer.createdAt">{{ formatDate(transfer.createdAt) }}</time>
+                <router-link
+                  v-if="transfer.seriesName && transfer.absSeriesId && transfer.absLibraryId"
+                  data-test="transfer-series"
+                  :to="{
+                    name: 'series-detail',
+                    params: { seriesId: transfer.absSeriesId },
+                    query: { libraryId: transfer.absLibraryId },
+                  }"
+                  class="text-yoto-blue hover:underline"
+                  @click.stop
+                >
+                  {{ transfer.seriesName
+                  }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
+                </router-link>
+                <!-- Transfers made before the series id was stored, and books with no series id, cannot link. -->
+                <span v-else-if="transfer.seriesName" data-test="transfer-series">
+                  {{ transfer.seriesName
+                  }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
+                </span>
+                <span
+                  >Age {{ transfer.ageRange.effectiveMin }}–{{
+                    transfer.ageRange.effectiveMax
+                  }}</span
+                >
+                <span>{{ transfer.tracks.length }} tracks</span>
+                <!-- Link back to source book -->
+                <router-link
+                  :to="{ name: 'book-detail', params: { itemId: transfer.absLibraryItemId } }"
+                  class="text-yoto-blue hover:underline"
+                  @click.stop
+                >
+                  View in library <span aria-hidden="true">→</span>
+                </router-link>
+              </div>
+            </div>
+
+            <!-- Yoto card ID, whole, as a card set shows it -->
+            <div class="text-right flex-shrink-0">
+              <span
+                v-if="transfer.yotoCardId"
+                data-test="transfer-card-id"
+                class="text-xs text-gray-500 font-mono break-all"
+              >
+                <span class="sr-only">Yoto card </span>{{ transfer.yotoCardId }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Progress bar for active transfers -->
+          <div v-if="isActive(transfer.status)" class="mt-3">
+            <div
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="transfer.progressPercent"
+              :aria-label="`Sending ${transfer.bookTitle} to Yoto`"
+              data-test="transfer-progress"
+              class="w-full bg-gray-100 rounded-full h-2"
             >
-              <path
-                fill-rule="evenodd"
-                d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                clip-rule="evenodd"
+              <div
+                class="bg-yoto-blue h-2 rounded-full transition-all duration-300 motion-reduce:transition-none"
+                :style="{ width: `${transfer.progressPercent}%` }"
               />
-            </svg>
-            Clear
-          </button>
-          <button
-            v-if="canDelete(transfer.status)"
-            type="button"
-            data-test="delete-transfer"
-            :aria-label="`Delete ${transfer.bookTitle}`"
-            @click="handleDelete(transfer.id, transfer.bookTitle)"
-            class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-600 hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            </div>
+            <!-- The current track's own bar: one track can take many minutes at Yoto. -->
+            <div
+              v-if="transferProgress[transfer.id]?.track"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="transferProgress[transfer.id]!.track!.percent"
+              :aria-label="transferProgress[transfer.id]!.track!.label"
+              data-test="track-progress"
+              class="mt-1 w-full bg-gray-100 rounded-full h-1"
+            >
+              <div
+                class="bg-yoto-blue h-1 rounded-full transition-all duration-300 motion-reduce:transition-none"
+                :style="{ width: `${transferProgress[transfer.id]!.track!.percent}%` }"
+              />
+            </div>
+            <p
+              v-if="transferProgress[transfer.id]?.step"
+              data-test="transfer-step"
+              class="mt-1 text-xs text-gray-600 break-words"
+            >
+              {{ transferProgress[transfer.id]!.step }}
+            </p>
+            <div class="flex flex-wrap items-baseline justify-between gap-x-4 mt-1 text-xs">
+              <p class="text-gray-500">{{ transfer.progressPercent }}%</p>
+              <p
+                v-if="transferProgress[transfer.id]?.warning"
+                data-test="no-progress"
+                class="font-medium text-amber-800"
+              >
+                {{ transferProgress[transfer.id]!.warning }}
+              </p>
+              <p
+                v-else-if="transferProgress[transfer.id]?.lastProgress"
+                data-test="last-progress"
+                class="text-gray-500"
+              >
+                {{ transferProgress[transfer.id]!.lastProgress }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Each track's own state: open it to see which are done, which Yoto is processing, which wait -->
+          <TransferTracks
+            :status="transfer.status"
+            :tracks="transfer.tracks"
+            :live="trackStates[transfer.id] ?? {}"
+            class="mt-1"
+          />
+
+          <!-- Error message -->
+          <p
+            v-if="transfer.errorMessage"
+            data-test="transfer-error"
+            class="mt-2 text-sm text-yoto-red bg-yoto-red/5 rounded p-2"
           >
-            Delete
-          </button>
+            {{ transfer.errorMessage }}
+          </p>
+
+          <!-- Action buttons: 44px tall, and each names its book for a screen reader. -->
+          <div class="mt-1 -ml-2 flex flex-wrap gap-1">
+            <button
+              v-if="canRetry(transfer.status)"
+              type="button"
+              data-test="retry-transfer"
+              :aria-label="`Retry ${transfer.bookTitle}`"
+              @click="handleRetry(transfer.id, transfer.bookTitle)"
+              class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            >
+              Retry
+            </button>
+            <button
+              v-if="isActive(transfer.status)"
+              type="button"
+              data-test="cancel-transfer"
+              :aria-label="`Cancel ${transfer.bookTitle}`"
+              @click="handleCancel(transfer.id, transfer.bookTitle)"
+              class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-yoto-red hover:text-yoto-red-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            >
+              Cancel
+            </button>
+            <button
+              v-if="canClear(transfer.status)"
+              type="button"
+              data-test="clear-transfer"
+              :aria-label="`Clear ${transfer.bookTitle}`"
+              @click="handleClear(transfer.id, transfer.bookTitle)"
+              class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-600 hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            >
+              Clear
+            </button>
+            <button
+              v-if="canDelete(transfer.status)"
+              type="button"
+              data-test="delete-transfer"
+              :aria-label="`Delete ${transfer.bookTitle}`"
+              @click="handleDelete(transfer.id, transfer.bookTitle)"
+              class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-600 hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            >
+              Delete
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
 
     <!-- Pagination -->
     <div
       v-if="!isLoading && !loadError && totalTransfers > 20"
-      class="flex items-center justify-center space-x-2 pt-4"
+      data-test="pagination"
+      class="flex flex-wrap justify-center items-center gap-2 pt-4"
     >
       <button
-        @click="loadTransfers(currentPage - 1)"
+        type="button"
+        @click="goToPage(currentPage - 1)"
         :disabled="currentPage === 0"
         class="btn-secondary text-sm"
       >
         Previous
       </button>
-      <span class="px-4 py-2 text-sm text-gray-500">
+      <span class="px-2 text-sm text-gray-500 whitespace-nowrap">
         Page {{ currentPage + 1 }} of {{ Math.ceil(totalTransfers / 20) }}
       </span>
       <button
-        @click="loadTransfers(currentPage + 1)"
+        type="button"
+        @click="goToPage(currentPage + 1)"
         :disabled="(currentPage + 1) * 20 >= totalTransfers"
         class="btn-secondary text-sm"
       >
