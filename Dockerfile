@@ -9,6 +9,9 @@ COPY src/AudioYotoShelf.ClientApp/package*.json ./
 RUN npm clean-install
 
 COPY src/AudioYotoShelf.ClientApp/ ./
+# vite.config.ts reads VERSION into the Settings page; declared after npm clean-install so a new
+# version does not invalidate the dependency layer.
+ARG VERSION=0.0.0-local
 RUN npm run build
 
 # Stage 2: Build .NET 10
