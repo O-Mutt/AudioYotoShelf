@@ -34,6 +34,9 @@ const {
   cardSetUpdate,
   joinCardSet,
   leaveCardSet,
+  isConnected,
+  reconnectedAt,
+  stopReconnecting,
 } = useSignalR()
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -64,6 +67,12 @@ const liveStep = ref<Record<string, string | null>>({})
 const now = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval>
 
+// Without the hub no progress is pushed, so the page reads it from the API until the hub is back.
+const POLL_WHILE_DISCONNECTED_MS = 15_000
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let unmounted = false
+const liveUpdatesPaused = computed(() => hasLoaded.value && !isConnected.value)
+
 onMounted(async () => {
   // Connect up front so we receive list-changed broadcasts even with no active transfers.
   await connect()
@@ -74,15 +83,34 @@ onMounted(async () => {
   }, 10_000)
 })
 
-// A transfer or a card set send was queued or ended (possibly from another page) — refresh both.
-watch(listChangedAt, () => {
+function refreshQuietly() {
   // A refresh nobody asked for keeps the list on screen instead of flashing the spinner.
   void loadTransfers(currentPage.value, { quiet: true })
   void loadCardSets()
+}
+
+watch(liveUpdatesPaused, (paused) => {
+  if (paused && !pollTimer && !unmounted) {
+    pollTimer = setInterval(refreshQuietly, POLL_WHILE_DISCONNECTED_MS)
+  } else if (!paused && pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
 })
 
+// Pushes sent while the hub was down are lost, so read the page once when it comes back.
+watch(reconnectedAt, () => {
+  if (hasLoaded.value) refreshQuietly()
+})
+
+// A transfer or a card set send was queued or ended (possibly from another page) — refresh both.
+watch(listChangedAt, refreshQuietly)
+
 onUnmounted(() => {
+  unmounted = true
   clearInterval(nowTimer)
+  if (pollTimer) clearInterval(pollTimer)
+  stopReconnecting()
   for (const id of [...joinedSets]) void leaveSet(id)
 })
 
@@ -433,6 +461,22 @@ function formatDate(iso: string): string {
           </select>
         </div>
       </div>
+    </div>
+
+    <!-- The status region stays in the page so a screen reader hears the notice when it appears;
+         while empty it is sr-only, which takes it out of the flow and the space-y gap. -->
+    <div role="status" data-test="live-updates-status" :class="{ 'sr-only': !liveUpdatesPaused }">
+      <p
+        v-if="liveUpdatesPaused"
+        data-test="live-updates-paused"
+        class="flex items-center gap-2 rounded border border-yoto-orange/50 bg-yoto-orange/10 px-3 py-2 text-sm text-gray-700"
+      >
+        <span
+          class="inline-block h-2 w-2 flex-shrink-0 rounded-full bg-yoto-orange"
+          aria-hidden="true"
+        />
+        Live updates paused. Reconnecting…
+      </p>
     </div>
 
     <section

@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cardSetApi, transferApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
@@ -21,8 +21,11 @@ const signalR = vi.hoisted(() => ({
   trackStates: null as never,
   listChangedAt: null as never,
   cardSetUpdate: null as never,
+  isConnected: null as never,
+  reconnectedAt: null as never,
   joinCardSet: vi.fn(),
   leaveCardSet: vi.fn(),
+  stopReconnecting: vi.fn(),
 }))
 
 vi.mock('@/composables/useSignalR', async () => {
@@ -31,6 +34,8 @@ vi.mock('@/composables/useSignalR', async () => {
   signalR.trackStates = ref({}) as never
   signalR.listChangedAt = ref(0) as never
   signalR.cardSetUpdate = ref(null) as never
+  signalR.isConnected = ref(true) as never
+  signalR.reconnectedAt = ref(0) as never
   return {
     useSignalR: () => ({
       progressUpdates: signalR.progressUpdates,
@@ -39,6 +44,9 @@ vi.mock('@/composables/useSignalR', async () => {
       cardSetUpdate: signalR.cardSetUpdate,
       joinCardSet: signalR.joinCardSet,
       leaveCardSet: signalR.leaveCardSet,
+      isConnected: signalR.isConnected,
+      reconnectedAt: signalR.reconnectedAt,
+      stopReconnecting: signalR.stopReconnecting,
       connect: vi.fn(() => Promise.resolve()),
       joinTransfer: vi.fn(() => Promise.resolve()),
     }),
@@ -608,13 +616,15 @@ describe('TransfersView filter, loading, empty and error states', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.find('[role="status"]').text()).toContain('Loading transfers...')
+    // The live-updates region is a status too, so pick the spinner's.
+    const spinner = '[role="status"]:not([data-test="live-updates-status"])'
+    expect(wrapper.find(spinner).text()).toContain('Loading transfers...')
     expect(wrapper.find('[data-test="card-sets"]').exists()).toBe(false)
 
     finish({ data: { results: [], total: 0 } })
     await flushPromises()
 
-    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find(spinner).exists()).toBe(false)
     expect(wrapper.find('[data-test="card-sets"]').exists()).toBe(true)
   })
 
@@ -767,5 +777,110 @@ describe('TransfersView details', () => {
     await wrapper.find('[data-test="card-set"] button').trigger('click')
 
     expect(wrapper.html()).not.toMatch(/text-gray-[34]00/)
+  })
+})
+
+describe('TransfersView while the hub is disconnected', () => {
+  const isConnected = () => signalR.isConnected as unknown as Ref<boolean>
+  const reconnectedAt = () => signalR.reconnectedAt as unknown as Ref<number>
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+    isConnected().value = true
+    reconnectedAt().value = 0
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    isConnected().value = true
+  })
+
+  function loads() {
+    return {
+      transfers: vi.mocked(transferApi.getTransfers).mock.calls.length,
+      sets: vi.mocked(cardSetApi.sends).mock.calls.length,
+    }
+  }
+
+  it('shows no notice and does not poll while connected', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'), [cardSet('Sending')])
+    const before = loads()
+
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(wrapper.find('[data-test="live-updates-paused"]').exists()).toBe(false)
+    expect(loads()).toEqual(before)
+  })
+
+  it('says live updates paused, in a status region, and reloads every 15 seconds', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'), [cardSet('Sending')])
+    const region = wrapper.get('[data-test="live-updates-status"]')
+    expect(region.attributes('role')).toBe('status')
+    const before = loads()
+
+    isConnected().value = false
+    await flushPromises()
+    expect(region.text()).toBe('Live updates paused. Reconnecting…')
+
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(loads()).toEqual(before)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(loads()).toEqual({ transfers: before.transfers + 1, sets: before.sets + 1 })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(loads()).toEqual({ transfers: before.transfers + 2, sets: before.sets + 2 })
+  })
+
+  it('refreshes the numbers it shows from each poll', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+    isConnected().value = false
+    await flushPromises()
+
+    vi.mocked(transferApi.getTransfers).mockResolvedValue({
+      data: { results: [{ ...transfer('UploadingToYoto'), progressPercent: 64 }], total: 1 },
+    } as never)
+    await vi.advanceTimersByTimeAsync(15_000)
+
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('64')
+  })
+
+  it('stops polling and hides the notice when the hub is back', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+    isConnected().value = false
+    await flushPromises()
+
+    isConnected().value = true
+    await flushPromises()
+    const before = loads()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(wrapper.find('[data-test="live-updates-paused"]').exists()).toBe(false)
+    expect(loads()).toEqual(before)
+  })
+
+  it('reloads once after a reconnect', async () => {
+    await mountWith(transfer('UploadingToYoto'), [cardSet('Sending')])
+    const before = loads()
+
+    reconnectedAt().value++
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(loads()).toEqual({ transfers: before.transfers + 1, sets: before.sets + 1 })
+  })
+
+  it('stops polling and restarting when it leaves the page', async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto'))
+    isConnected().value = false
+    await flushPromises()
+
+    wrapper.unmount()
+    const before = loads()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(loads()).toEqual(before)
+    expect(signalR.stopReconnecting).toHaveBeenCalled()
   })
 })
