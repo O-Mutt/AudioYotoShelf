@@ -43,6 +43,8 @@ async function loadSeries() {
     const { data } = await libraryApi.getSeriesDetail(
       props.seriesId,
       props.libraryId ?? libraryStore.selectedLibraryId ?? undefined,
+      // The page shows a failed load inline, so a 5xx should not also toast.
+      { silentErrors: true },
     )
     seriesDetail.value = (data as AbsSeriesItem | null) ?? null
     isNotFound.value = !seriesDetail.value

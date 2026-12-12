@@ -116,8 +116,9 @@ export const libraryApi = {
     })
   },
 
-  getSeriesDetail(seriesId: string, libraryId?: string) {
+  getSeriesDetail(seriesId: string, libraryId?: string, options?: RequestOptions) {
     return api.get<AbsSeriesItem>(`/libraries/series/${seriesId}`, {
+      ...options,
       params: { libraryId: libraryId || undefined },
     })
   },

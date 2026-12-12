@@ -264,6 +264,38 @@ describe('LibraryView', () => {
       expect(libraryApi.getSeries).toHaveBeenCalledOnce()
     })
 
+    it('loads once for a library change while a search is active', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await wrapper.get('select[aria-label="Library"]').setValue('lib-2')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      const [libraryId, , , , search] = vi.mocked(libraryApi.getLibraryItems).mock.calls[0]!
+      expect(libraryId).toBe('lib-2')
+      expect(search).toBeUndefined()
+    })
+
+    it('loads once for a library change while a search is still waiting to run', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+      vi.mocked(libraryApi.getLibraryItems).mockClear()
+
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      await wrapper.get('select[aria-label="Library"]').setValue('lib-2')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+
+      expect(libraryApi.getLibraryItems).toHaveBeenCalledOnce()
+      expect(vi.mocked(libraryApi.getLibraryItems).mock.calls[0]![0]).toBe('lib-2')
+    })
+
     it('asks the API not to toast a failed load, because the page shows its own error', async () => {
       await mountLibrary()
 

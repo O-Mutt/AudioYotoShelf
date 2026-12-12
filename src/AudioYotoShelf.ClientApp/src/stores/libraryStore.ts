@@ -71,10 +71,14 @@ export const useLibraryStore = defineStore('library', () => {
     }, 300)
   }
 
-  // Watch search query changes → debounced reload
-  watch(searchQuery, () => {
-    debouncedSearch()
-  })
+  function cancelSearchReload() {
+    if (searchTimeout) clearTimeout(searchTimeout)
+    searchTimeout = null
+  }
+
+  // Watch search query changes → debounced reload. Sync, so selectLibrary can cancel the reload
+  // its own clear starts.
+  watch(searchQuery, debouncedSearch, { flush: 'sync' })
 
   // Watch sort/page-size changes → immediate reload
   watch([sortField, sortDesc, pageSize], () => {
@@ -185,6 +189,9 @@ export const useLibraryStore = defineStore('library', () => {
     currentPage.value = 0
     seriesPage.value = 0
     searchQuery.value = ''
+    // The selectedLibraryId watcher in LibraryView loads the new library; a search reload as well
+    // would send a second request.
+    cancelSearchReload()
   }
 
   function clearSearch() {
