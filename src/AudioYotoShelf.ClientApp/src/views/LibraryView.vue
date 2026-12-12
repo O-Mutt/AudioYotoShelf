@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import { useLibraryStore, SORT_OPTIONS } from '@/stores/libraryStore'
 import { useSelection } from '@/composables/useSelection'
 import { useToast } from '@/composables/useToast'
@@ -8,9 +8,10 @@ import { useConfirm } from '@/composables/useConfirm'
 import { cardSetApi, transferApi } from '@/services/api'
 import { matchesFilter, seriesCardBadges, type SeriesCardFilter } from '@/utils/seriesCardBadges'
 import { onCoverError } from '@/utils/coverPlaceholder'
+import LoadingState from '@/components/common/LoadingState.vue'
+import LoadError from '@/components/common/LoadError.vue'
 import type { CardLimits, SeriesCardStatus } from '@/types'
 
-const router = useRouter()
 const libraryStore = useLibraryStore()
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -62,12 +63,20 @@ watch(
   },
 )
 
+async function loadPage() {
+  if (libraryStore.libraries.length === 0) {
+    await libraryStore.loadLibraries()
+    if (libraryStore.error) return
+  }
+  if (libraryStore.viewMode === 'series') await libraryStore.loadSeries(libraryStore.seriesPage)
+  else await libraryStore.loadItems(libraryStore.currentPage)
+}
+
 onMounted(async () => {
   await libraryStore.loadLibraries()
-  if (libraryStore.selectedLibraryId) {
-    if (libraryStore.viewMode === 'series') await libraryStore.loadSeries()
-    else await libraryStore.loadItems()
-  }
+  if (libraryStore.error || !libraryStore.selectedLibraryId) return
+  if (libraryStore.viewMode === 'series') await libraryStore.loadSeries()
+  else await libraryStore.loadItems()
 })
 
 watch(
@@ -99,14 +108,18 @@ function formatDuration(seconds: number): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 
-function handleBookClick(itemId: string) {
-  if (isSelectionMode.value) {
-    toggleSelect(itemId)
-  } else {
-    router.push({ name: 'book-detail', params: { itemId } })
-  }
+// Outside selection mode a card is a link to the book; in it, a toggle button.
+function bookCardProps(itemId: string) {
+  return isSelectionMode.value
+    ? { type: 'button', 'aria-pressed': isSelected(itemId) }
+    : { to: { name: 'book-detail', params: { itemId } } }
 }
 
+function handleBookClick(itemId: string) {
+  if (isSelectionMode.value) toggleSelect(itemId)
+}
+
+// Right-click is a mouse shortcut into selection mode; the "Select" button is the main way in.
 function handleBookLongPress(itemId: string) {
   enterSelectionMode()
   toggleSelect(itemId)
@@ -142,13 +155,16 @@ async function handleBatchTransfer() {
   }
 }
 
-function openSeries(seriesId: string) {
-  router.push({
+function seriesLink(seriesId: string) {
+  return {
     name: 'series-detail',
     params: { seriesId },
     query: { libraryId: libraryStore.selectedLibraryId ?? undefined },
-  })
+  }
 }
+
+const CARD_FOCUS =
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue'
 </script>
 
 <template>
@@ -161,6 +177,7 @@ function openSeries(seriesId: string) {
         <!-- Library selector -->
         <select
           v-model="libraryStore.selectedLibraryId"
+          aria-label="Library"
           @change="libraryStore.selectLibrary(($event.target as HTMLSelectElement).value)"
           class="input-field w-auto"
         >
@@ -172,6 +189,8 @@ function openSeries(seriesId: string) {
         <!-- View mode toggle -->
         <div class="flex bg-gray-100 rounded-lg p-1">
           <button
+            type="button"
+            :aria-pressed="libraryStore.viewMode === 'books'"
             @click="libraryStore.viewMode = 'books'"
             class="px-3 py-1 rounded-md text-sm font-medium transition-colors"
             :class="
@@ -183,6 +202,8 @@ function openSeries(seriesId: string) {
             Books
           </button>
           <button
+            type="button"
+            :aria-pressed="libraryStore.viewMode === 'series'"
             @click="libraryStore.viewMode = 'series'"
             class="px-3 py-1 rounded-md text-sm font-medium transition-colors"
             :class="
@@ -202,7 +223,8 @@ function openSeries(seriesId: string) {
       <!-- Search input -->
       <div class="relative flex-1 min-w-[200px] max-w-md">
         <svg
-          class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none"
+          aria-hidden="true"
+          class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none"
           xmlns="http://www.w3.org/2000/svg"
           fill="none"
           viewBox="0 0 24 24"
@@ -217,16 +239,20 @@ function openSeries(seriesId: string) {
         </svg>
         <input
           v-model="libraryStore.searchQuery"
-          type="text"
+          type="search"
+          aria-label="Search books"
           placeholder="Search by title, author..."
-          class="input-field pl-10 pr-8 w-full"
+          class="input-field pl-10 pr-8 w-full placeholder:text-gray-500"
         />
         <button
           v-if="libraryStore.searchQuery"
+          type="button"
+          aria-label="Clear search"
           @click="libraryStore.clearSearch()"
-          class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 transition-colors"
+          class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-gray-700 transition-colors"
         >
           <svg
+            aria-hidden="true"
             xmlns="http://www.w3.org/2000/svg"
             class="h-4 w-4"
             viewBox="0 0 20 20"
@@ -243,13 +269,19 @@ function openSeries(seriesId: string) {
 
       <!-- Sort dropdown + direction toggle -->
       <div class="flex items-center gap-2">
-        <span class="text-sm text-gray-500 whitespace-nowrap">Sort by</span>
-        <select v-model="libraryStore.sortField" class="input-field w-auto text-sm">
+        <label for="library-sort" class="text-sm text-gray-500 whitespace-nowrap">Sort by</label>
+        <select
+          id="library-sort"
+          v-model="libraryStore.sortField"
+          class="input-field w-auto text-sm"
+        >
           <option v-for="opt in SORT_OPTIONS" :key="opt.value" :value="opt.value">
             {{ opt.label }}
           </option>
         </select>
         <button
+          type="button"
+          :aria-label="libraryStore.sortDesc ? 'Sort descending' : 'Sort ascending'"
           @click="libraryStore.sortDesc = !libraryStore.sortDesc"
           class="p-2 rounded-md hover:bg-gray-100 transition-colors text-gray-500"
           :title="
@@ -260,6 +292,7 @@ function openSeries(seriesId: string) {
         >
           <svg
             v-if="!libraryStore.sortDesc"
+            aria-hidden="true"
             xmlns="http://www.w3.org/2000/svg"
             class="h-4 w-4"
             viewBox="0 0 20 20"
@@ -273,6 +306,7 @@ function openSeries(seriesId: string) {
           </svg>
           <svg
             v-else
+            aria-hidden="true"
             xmlns="http://www.w3.org/2000/svg"
             class="h-4 w-4"
             viewBox="0 0 20 20"
@@ -304,19 +338,19 @@ function openSeries(seriesId: string) {
       </div>
 
       <!-- Results count -->
-      <span v-if="!libraryStore.isLoading" class="text-sm text-gray-400 whitespace-nowrap ml-auto">
+      <span
+        v-if="!libraryStore.isLoading && !libraryStore.error"
+        class="text-sm text-gray-500 whitespace-nowrap ml-auto"
+      >
         {{ libraryStore.totalItems }} book{{ libraryStore.totalItems !== 1 ? 's' : '' }}
         <span v-if="libraryStore.searchQuery">matching "{{ libraryStore.searchQuery }}"</span>
       </span>
     </div>
 
     <!-- Loading -->
-    <div v-if="libraryStore.isLoading" class="text-center py-16">
-      <div
-        class="inline-block h-8 w-8 animate-spin rounded-full border-4 border-yoto-blue border-r-transparent"
-      />
-      <p class="mt-3 text-sm text-gray-400">Loading library...</p>
-    </div>
+    <LoadingState v-if="libraryStore.isLoading" label="Loading library..." />
+
+    <LoadError v-else-if="libraryStore.error" :message="libraryStore.error" @retry="loadPage" />
 
     <!-- Empty state: No books -->
     <div
@@ -324,6 +358,7 @@ function openSeries(seriesId: string) {
       class="text-center py-16"
     >
       <svg
+        aria-hidden="true"
         xmlns="http://www.w3.org/2000/svg"
         class="mx-auto h-16 w-16 text-gray-300"
         fill="none"
@@ -340,7 +375,7 @@ function openSeries(seriesId: string) {
       <h3 class="mt-4 text-lg font-medium text-gray-700">
         {{ libraryStore.searchQuery ? 'No books match your search' : 'No books in this library' }}
       </h3>
-      <p class="mt-2 text-sm text-gray-400">
+      <p class="mt-2 text-sm text-gray-500">
         {{
           libraryStore.searchQuery
             ? 'Try a different search term or clear the filter.'
@@ -361,17 +396,21 @@ function openSeries(seriesId: string) {
       v-else-if="libraryStore.viewMode === 'books'"
       class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
     >
-      <div
+      <component
         v-for="item in libraryStore.items"
         :key="item.id"
+        :is="isSelectionMode ? 'button' : RouterLink"
+        v-bind="bookCardProps(item.id)"
+        :data-testid="`book-card-${item.id}`"
         @click="handleBookClick(item.id)"
         @contextmenu.prevent="handleBookLongPress(item.id)"
-        class="card cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition-all p-0 overflow-hidden relative"
-        :class="{ 'ring-2 ring-yoto-blue': isSelectionMode && isSelected(item.id) }"
+        class="card block w-full text-left cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition-all p-0 overflow-hidden relative"
+        :class="[CARD_FOCUS, { 'ring-2 ring-yoto-blue': isSelectionMode && isSelected(item.id) }]"
       >
-        <!-- Selection checkbox -->
+        <!-- Selection tick: the card itself is the toggle button and carries aria-pressed. -->
         <div
           v-if="isSelectionMode"
+          aria-hidden="true"
           class="absolute top-2 left-2 z-10 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-colors"
           :class="
             isSelected(item.id) ? 'bg-yoto-blue border-yoto-blue' : 'bg-white/80 border-gray-300'
@@ -379,6 +418,7 @@ function openSeries(seriesId: string) {
         >
           <svg
             v-if="isSelected(item.id)"
+            aria-hidden="true"
             xmlns="http://www.w3.org/2000/svg"
             class="h-4 w-4 text-white"
             viewBox="0 0 20 20"
@@ -394,7 +434,7 @@ function openSeries(seriesId: string) {
 
         <img
           :src="libraryStore.getCoverUrl(item.id)"
-          :alt="item.media?.metadata?.title ?? 'Cover'"
+          alt=""
           class="w-full aspect-[2/3] object-cover bg-gray-100"
           loading="lazy"
           @error="onCoverError"
@@ -406,11 +446,11 @@ function openSeries(seriesId: string) {
           <p class="text-xs text-gray-500 mt-1 line-clamp-1">
             {{ item.media?.metadata?.authors?.map((a) => a.name).join(', ') }}
           </p>
-          <p v-if="item.media" class="text-xs text-gray-400 mt-1">
+          <p v-if="item.media" class="text-xs text-gray-500 mt-1">
             {{ formatDuration(item.media.duration) }} · {{ item.media.numChapters }} ch.
           </p>
         </div>
-      </div>
+      </component>
     </div>
 
     <!-- Empty state: No series -->
@@ -423,6 +463,7 @@ function openSeries(seriesId: string) {
       class="text-center py-16"
     >
       <svg
+        aria-hidden="true"
         xmlns="http://www.w3.org/2000/svg"
         class="mx-auto h-16 w-16 text-gray-300"
         fill="none"
@@ -437,7 +478,7 @@ function openSeries(seriesId: string) {
         />
       </svg>
       <h3 class="mt-4 text-lg font-medium text-gray-700">No series found</h3>
-      <p class="mt-2 text-sm text-gray-400">
+      <p class="mt-2 text-sm text-gray-500">
         Series are detected from your audiobook metadata in Audiobookshelf.
       </p>
     </div>
@@ -466,10 +507,22 @@ function openSeries(seriesId: string) {
         </button>
       </div>
       <div
+        v-if="visibleSeries.length === 0"
+        data-testid="series-filter-empty"
+        class="col-span-full text-center py-12"
+      >
+        <p class="text-sm text-gray-500">No series on this page match this filter.</p>
+        <button type="button" class="mt-4 btn-secondary text-sm" @click="seriesFilter = 'all'">
+          Show all series
+        </button>
+      </div>
+      <RouterLink
         v-for="s in visibleSeries"
         :key="s.id"
-        @click="openSeries(s.id)"
-        class="card cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition-all p-0 overflow-hidden"
+        :to="seriesLink(s.id)"
+        :data-testid="`series-card-${s.id}`"
+        class="card block cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition-all p-0 overflow-hidden"
+        :class="CARD_FOCUS"
       >
         <!-- Fanned covers -->
         <div class="aspect-[3/2] bg-gray-100 flex items-center justify-center px-4">
@@ -478,6 +531,7 @@ function openSeries(seriesId: string) {
               v-for="(book, i) in s.books.slice(0, 3)"
               :key="book.id"
               :src="libraryStore.getCoverUrl(book.id)"
+              alt=""
               class="w-16 h-24 object-cover rounded-md border-2 border-white shadow-sm"
               :style="{ zIndex: 3 - i }"
               loading="lazy"
@@ -495,7 +549,7 @@ function openSeries(seriesId: string) {
             <span
               v-for="badge in seriesCardBadges(s, cardStatus.get(s.id), cardLimits)"
               :key="badge.label"
-              class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+              class="px-2 py-0.5 rounded-full text-xs font-medium"
               :class="{
                 'bg-green-100 text-green-700': badge.tone === 'green',
                 'bg-blue-100 text-blue-700': badge.tone === 'blue',
@@ -508,13 +562,14 @@ function openSeries(seriesId: string) {
             </span>
           </div>
         </div>
-      </div>
+      </RouterLink>
     </div>
 
     <!-- Pagination -->
     <div
       v-if="
         !libraryStore.isLoading &&
+        !libraryStore.error &&
         libraryStore.viewMode === 'books' &&
         libraryStore.totalItems > libraryStore.pageSize
       "
@@ -539,7 +594,11 @@ function openSeries(seriesId: string) {
       >
         Next
       </button>
-      <select v-model.number="libraryStore.pageSize" class="input-field w-auto text-sm ml-2">
+      <select
+        v-model.number="libraryStore.pageSize"
+        aria-label="Books per page"
+        class="input-field w-auto text-sm ml-2"
+      >
         <option :value="25">25 / page</option>
         <option :value="50">50 / page</option>
         <option :value="100">100 / page</option>
@@ -551,6 +610,7 @@ function openSeries(seriesId: string) {
     <div
       v-if="
         !libraryStore.isLoading &&
+        !libraryStore.error &&
         libraryStore.viewMode === 'series' &&
         libraryStore.totalSeries > libraryStore.seriesPageSize
       "
@@ -575,7 +635,11 @@ function openSeries(seriesId: string) {
       >
         Next
       </button>
-      <select v-model.number="libraryStore.seriesPageSize" class="input-field w-auto text-sm ml-2">
+      <select
+        v-model.number="libraryStore.seriesPageSize"
+        aria-label="Series per page"
+        class="input-field w-auto text-sm ml-2"
+      >
         <option :value="25">25 / page</option>
         <option :value="50">50 / page</option>
         <option :value="100">100 / page</option>
