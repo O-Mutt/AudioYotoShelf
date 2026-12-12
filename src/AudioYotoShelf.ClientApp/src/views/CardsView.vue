@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useToast } from '@/composables/useToast'
@@ -8,6 +8,7 @@ import { cardsApi } from '@/services/api'
 import { errorMessage, yotoRefusal } from '@/utils/errors'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
+import StatusBadge from '@/components/common/StatusBadge.vue'
 import type { YotoCardSummary, YotoCardDetail } from '@/types'
 
 const connectionStore = useConnectionStore()
@@ -30,6 +31,7 @@ const detailError = ref<string | null>(null)
 // Each details request takes a number; a response that is not the latest is dropped, so a slow
 // answer for one card never shows under another.
 let detailRequest = 0
+const headingRef = ref<HTMLHeadingElement | null>(null)
 
 onMounted(async () => {
   const { yoto, yotoError: returned, ...rest } = route.query
@@ -132,7 +134,7 @@ function plural(count: number, word: string): string {
 
 async function handleDelete(card: YotoCardSummary) {
   const ok = await confirm({
-    title: 'Delete Yoto Card',
+    title: 'Delete Yoto card',
     message: `Are you sure you want to delete "${cardName(card)}"? This cannot be undone.`,
     confirmText: 'Delete',
     variant: 'danger',
@@ -141,9 +143,17 @@ async function handleDelete(card: YotoCardSummary) {
 
   try {
     await cardsApi.deleteCard(card.cardId)
+    const index = cards.value.findIndex((c) => c.cardId === card.cardId)
+    // The deleted card's row, and the focused Delete button in it, go away; without this focus
+    // drops to <body> and a keyboard user starts again from the top of the page.
+    const neighbour = cards.value[index + 1] ?? cards.value[index - 1]
     cards.value = cards.value.filter((c) => c.cardId !== card.cardId)
     if (expandedCardId.value === card.cardId) collapse()
     toast.success('Card deleted')
+    await nextTick()
+    const target =
+      (neighbour && document.getElementById(toggleId(neighbour.cardId))) || headingRef.value
+    target?.focus()
   } catch {
     toast.error('Failed to delete card')
   }
@@ -156,12 +166,20 @@ function formatDuration(seconds: number): string {
 }
 
 const detailId = (cardId: string) => `card-detail-${cardId}`
+const toggleId = (cardId: string) => `card-toggle-${cardId}`
 </script>
 
 <template>
   <div class="space-y-6">
     <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold text-gray-900">My Yoto Cards</h1>
+      <h1
+        ref="headingRef"
+        tabindex="-1"
+        data-test="cards-heading"
+        class="text-2xl font-bold text-gray-900 focus:outline-none"
+      >
+        My Yoto Cards
+      </h1>
       <span
         v-if="connectionStore.isYotoConnected && !yotoSessionExpired && !isLoading && !loadError"
         data-test="cards-count"
@@ -210,7 +228,7 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
     <div v-else-if="yotoSessionExpired" class="text-center py-16">
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        class="mx-auto h-16 w-16 text-yellow-400"
+        class="mx-auto h-16 w-16 text-yoto-orange"
         fill="none"
         viewBox="0 0 24 24"
         stroke-width="1"
@@ -244,7 +262,7 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
       </p>
     </div>
 
-    <LoadingState v-else-if="isLoading" label="Loading your Yoto cards..." />
+    <LoadingState v-else-if="isLoading" label="Loading your Yoto cards…" />
 
     <LoadError v-else-if="loadError" :message="loadError" @retry="loadCards" />
 
@@ -285,6 +303,7 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
         <!-- Card header row: a heading wrapping the disclosure button keeps heading navigation. -->
         <h2>
           <button
+            :id="toggleId(card.cardId)"
             type="button"
             data-test="card-toggle"
             :aria-expanded="expandedCardId === card.cardId"
@@ -324,12 +343,14 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
                 <span class="font-medium text-gray-900 truncate" data-test="card-name">
                   {{ cardName(card) }}
                 </span>
-                <span
+                <StatusBadge
                   v-if="card.fromAudioYotoShelf"
-                  class="px-2 py-0.5 bg-yoto-blue/10 text-yoto-blue rounded-full text-xs font-medium flex-shrink-0"
+                  tone="info"
+                  data-test="card-source-badge"
+                  class="flex-shrink-0"
                 >
                   AudioYotoShelf
-                </span>
+                </StatusBadge>
               </span>
               <span
                 class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-gray-500 mt-1"
@@ -379,7 +400,7 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
             data-test="card-detail"
           >
             <p v-if="isLoadingDetail" role="status" class="p-6 text-center text-sm text-gray-500">
-              Loading details...
+              Loading details…
             </p>
             <LoadError
               v-else-if="detailError"
@@ -402,10 +423,12 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
               >
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2">
+                    <!-- 16px pixel art scaled up to 24px; -my-0.5 keeps the 20px row height. -->
                     <img
                       v-if="chapter.display?.icon16x16"
                       :src="chapter.display.icon16x16"
-                      class="w-4 h-4 image-pixelated"
+                      data-test="chapter-icon"
+                      class="w-6 h-6 -my-0.5 image-pixelated"
                       alt=""
                     />
                     <span class="text-sm font-medium text-gray-800">{{ chapter.title }}</span>
@@ -414,7 +437,7 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
                     plural(chapter.tracks?.length ?? 0, 'track')
                   }}</span>
                 </div>
-                <div v-if="chapter.tracks?.length" class="mt-2 space-y-1 pl-6">
+                <div v-if="chapter.tracks?.length" class="mt-2 space-y-1 pl-8">
                   <div
                     v-for="track in chapter.tracks"
                     :key="track.key"
@@ -436,7 +459,7 @@ const detailId = (cardId: string) => `card-detail-${cardId}`
                   class="min-h-11 rounded text-sm font-medium text-yoto-red hover:text-yoto-red-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
                   @click="handleDelete(card)"
                 >
-                  Delete Card
+                  Delete card
                 </button>
               </div>
             </div>

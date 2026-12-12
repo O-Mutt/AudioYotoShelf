@@ -114,8 +114,9 @@ const RouterLinkStub = {
   template: '<a :data-to="to"><slot /></a>',
 }
 
-function mountPanel() {
+function mountPanel(options: { attachTo?: HTMLElement } = {}) {
   return mount(CardPlanPanel, {
+    ...options,
     global: { stubs: { 'router-link': RouterLinkStub } },
     props: {
       seriesId: 'ser-1',
@@ -322,6 +323,69 @@ describe('CardPlanPanel', () => {
 
     const labels = wrapper.findAll('input[aria-label]').map((i) => i.attributes('aria-label'))
     expect(labels).toEqual(['Card 1 title', 'Card 2 title'])
+  })
+
+  it.each([
+    ['Transferred', 'On Yoto', 'success'],
+    ['Queued', 'Queued', 'info'],
+    ['Transferring', 'Sending…', 'info'],
+    ['Failed', 'Failed', 'danger'],
+    ['Draft', 'Not sent', 'neutral'],
+  ] as const)('draws a %s card with the shared %s badge', async (status, label, tone) => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 3, { status })])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const badge = wrapper.find('[data-testid="card-0-status"]')
+    expect(badge.text()).toBe(label)
+    expect(badge.attributes('data-tone')).toBe(tone)
+    expect(badge.classes()).not.toEqual(
+      expect.arrayContaining(['bg-green-100', 'bg-blue-100', 'text-blue-700']),
+    )
+  })
+
+  it('gives the books toggle a 44px target and keeps a disclosure marker', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const summary = wrapper.find('[data-testid="plan-books-toggle"]')
+    expect(summary.element.tagName).toBe('SUMMARY')
+    expect(summary.classes()).toEqual(expect.arrayContaining(['min-h-11', 'flex', 'items-center']))
+    const marker = summary.find('[data-testid="plan-books-marker"]')
+    expect(marker.attributes('aria-hidden')).toBe('true')
+    expect(marker.classes()).toContain('group-open:rotate-90')
+  })
+
+  it('makes each book row 44px tall, and its label toggles the book', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 3)])))
+    api.update.mockReturnValue(ok({ ...saved([card(0, 0, 2)]), excludedItemIds: ['b1'] }))
+
+    const wrapper = mountPanel({ attachTo: document.body })
+    await flushPromises()
+
+    const row = wrapper.find('[data-testid="plan-book-b1"]')
+    expect(row.classes()).toContain('min-h-11')
+    const checkbox = row.find<HTMLInputElement>('input[type="checkbox"]')
+    expect(checkbox.attributes('id')).toBe('include-b1')
+    expect(checkbox.classes()).toEqual(expect.arrayContaining(['h-5', 'w-5', 'accent-yoto-blue']))
+    const label = row.find('label')
+    expect(label.attributes('for')).toBe('include-b1')
+    expect(label.classes()).toEqual(expect.arrayContaining(['flex-1', 'self-stretch']))
+    // The checkbox sits beside the label, not inside a second clickable element.
+    expect(checkbox.element.closest('label, button')).toBeNull()
+
+    ;(label.element as HTMLLabelElement).click()
+    await flushPromises()
+
+    expect(api.update).toHaveBeenCalledWith('set-1', { excludedItemIds: ['b1'] })
+    expect(row.find<HTMLInputElement>('input[type="checkbox"]').element.checked).toBe(false)
+    wrapper.unmount()
   })
 
   it('describes a split book’s parts in words', async () => {

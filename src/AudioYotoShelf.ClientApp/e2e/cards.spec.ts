@@ -57,6 +57,10 @@ const CARDS = [
   },
 ]
 
+// A 1x1 PNG: enough for the browser to lay out the chapter icon.
+const ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
+
 function cardDetail(cardId: string) {
   return {
     cardId,
@@ -67,7 +71,7 @@ function cardDetail(cardId: string) {
         {
           key: '01',
           title: 'Chapter One',
-          display: null,
+          display: { icon16x16: ICON },
           tracks: [
             {
               key: '01',
@@ -89,6 +93,7 @@ async function mockCards(page: Page, opts: { fail?: boolean } = {}) {
     (url) => url.pathname.startsWith('/api/cards'),
     (route) => {
       const path = new URL(route.request().url()).pathname
+      if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
       if (path === '/api/cards')
         return opts.fail
           ? json(route, 500, { message: 'Server unavailable' })
@@ -182,12 +187,37 @@ test.describe('My Yoto Cards', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     const panel = page.locator(`#${await toggle.getAttribute('aria-controls')}`)
     await expect(panel).toContainText('Chapter One')
-    const remove = panel.getByRole('button', { name: 'Delete Card' })
+    const remove = panel.getByRole('button', { name: 'Delete card' })
     expect((await remove.boundingBox())?.height).toBeGreaterThanOrEqual(44)
 
     await page.keyboard.press('Space')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(panel).toHaveCount(0)
+  })
+
+  test('chapter icons show at 24px, pixelated', async ({ page }) => {
+    await mockCards(page)
+    await page.goto('/cards')
+
+    await page.getByRole('button', { name: /^The Gruffalo/ }).click()
+    const icon = page.locator('[data-test="chapter-icon"]')
+    await expect(icon).toBeVisible()
+    const box = await icon.boundingBox()
+    expect(box?.width).toBe(24)
+    expect(box?.height).toBe(24)
+    expect(await icon.evaluate((el) => getComputedStyle(el).imageRendering)).toBe('pixelated')
+  })
+
+  test('after a delete, focus moves to the next card, not the page body', async ({ page }) => {
+    await mockCards(page)
+    await page.goto('/cards')
+
+    await page.getByRole('button', { name: /^Bluey/ }).click()
+    await page.getByRole('button', { name: 'Delete card' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+
+    await expect(page.locator('[data-test="card-row"]')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: /^The Gruffalo/ })).toBeFocused()
   })
 
   test('a failed load shows an error with Try again, not the empty state', async ({ page }) => {
@@ -258,6 +288,30 @@ test.describe('Card plan', () => {
       for (const height of heights) expect(height).toBeGreaterThanOrEqual(44)
       const fits = await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)
       expect(fits).toBe(true)
+    })
+
+    test('the books toggle and each book row are 44px, and a label toggles its book', async ({
+      page,
+    }) => {
+      await mockYoto(page, true)
+      await page.goto('/series/s1?libraryId=lib-1')
+
+      const plan = page.getByTestId('card-plan')
+      const toggle = plan.getByTestId('plan-books-toggle')
+      expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      await toggle.click()
+
+      const row = plan.getByTestId('plan-book-b1')
+      await expect(row).toBeVisible()
+      expect((await row.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      const checkbox = row.getByRole('checkbox')
+      await expect(checkbox).toBeChecked()
+      // Tap the far end of the label, well away from the checkbox itself.
+      const label = row.locator('label')
+      await label.scrollIntoViewIfNeeded()
+      const box = (await label.boundingBox())!
+      await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2)
+      await expect(checkbox).not.toBeChecked()
     })
   })
 })

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, watch } from 'vue'
 import { useCardSetStore } from '@/stores/cardSetStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useConfirm } from '@/composables/useConfirm'
+import StatusBadge, { type StatusBadgeTone } from '@/components/common/StatusBadge.vue'
 import type { CardSetBook, CardSetCard, PackingMode } from '@/types'
 
 export interface SeriesBookOption {
@@ -122,6 +123,20 @@ function statusLabel(card: CardSetCard) {
       return 'Failed'
     default:
       return store.isSaved ? 'Not sent' : null
+  }
+}
+
+function statusTone(card: CardSetCard): StatusBadgeTone {
+  switch (card.status) {
+    case 'Transferred':
+      return 'success'
+    case 'Transferring':
+    case 'Queued':
+      return 'info'
+    case 'Failed':
+      return 'danger'
+    default:
+      return 'neutral'
   }
 }
 
@@ -297,20 +312,14 @@ async function deleteSet() {
               />
               <p v-else class="font-medium text-gray-900 truncate">{{ card.title }}</p>
             </div>
-            <span
+            <StatusBadge
               v-if="statusLabel(card)"
-              class="shrink-0 px-2 py-0.5 rounded-full text-xs font-medium"
-              :class="{
-                'bg-green-100 text-green-700': card.status === 'Transferred',
-                'bg-blue-100 text-blue-700':
-                  card.status === 'Transferring' || card.status === 'Queued',
-                'bg-yoto-red/10 text-yoto-red': card.status === 'Failed',
-                'bg-gray-100 text-gray-600': card.status === 'Draft',
-              }"
+              :tone="statusTone(card)"
+              class="shrink-0"
               :data-testid="`card-${index}-status`"
             >
               {{ statusLabel(card) }}
-            </span>
+            </StatusBadge>
           </div>
 
           <div class="mt-3 h-2 rounded-full bg-gray-100 overflow-hidden" aria-hidden="true">
@@ -376,18 +385,47 @@ async function deleteSet() {
     </div>
 
     <!-- Books in or out of the plan -->
-    <details class="text-sm" :open="store.unsplittable.length > 0">
-      <summary class="cursor-pointer text-gray-600">Books in the plan</summary>
-      <ul class="mt-2 space-y-1">
-        <li v-for="book in seriesBooks" :key="book.id" class="flex items-center gap-2">
+    <details class="group text-sm" :open="store.unsplittable.length > 0">
+      <!-- display:flex drops the browser's disclosure marker, so the chevron stands in for it. -->
+      <summary
+        class="min-h-11 flex items-center gap-1 cursor-pointer list-none text-gray-600 hover:text-gray-900 rounded [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+        data-testid="plan-books-toggle"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          class="h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none group-open:rotate-90"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          aria-hidden="true"
+          data-testid="plan-books-marker"
+        >
+          <path
+            fill-rule="evenodd"
+            d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+            clip-rule="evenodd"
+          />
+        </svg>
+        Books in the plan
+      </summary>
+      <ul class="mt-1">
+        <li
+          v-for="book in seriesBooks"
+          :key="book.id"
+          class="min-h-11 flex items-center"
+          :data-testid="`plan-book-${book.id}`"
+        >
           <input
             :id="`include-${book.id}`"
             type="checkbox"
+            class="h-5 w-5 shrink-0 accent-yoto-blue"
             :checked="!store.excluded.includes(book.id)"
             :disabled="store.isSaving"
             @change="store.toggleExcluded(book.id)"
           />
-          <label :for="`include-${book.id}`" class="text-gray-700">
+          <label
+            :for="`include-${book.id}`"
+            class="flex-1 self-stretch flex flex-wrap items-center gap-x-1 py-2 pl-3 pr-2 cursor-pointer text-gray-700"
+          >
             <span v-if="book.sequence" class="text-gray-500">#{{ book.sequence }}</span>
             {{ book.title }}
           </label>
