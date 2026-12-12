@@ -1,15 +1,36 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useConnectionStore } from '@/stores/connectionStore'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 const connectionStore = useConnectionStore()
 const router = useRouter()
+const route = useRoute()
+
+const menuOpen = ref(false)
+const menuId = 'app-nav-menu'
 
 function logout() {
+  menuOpen.value = false
   connectionStore.logout()
   router.push('/setup')
 }
+
+watch(
+  () => route.fullPath,
+  () => {
+    menuOpen.value = false
+  },
+)
+
+const links = computed(() =>
+  [
+    { to: '/library', label: 'Library', show: true },
+    { to: '/transfers', label: 'Transfers', show: true },
+    { to: '/cards', label: 'My Cards', show: connectionStore.isYotoConnected },
+    { to: '/admin', label: 'Admin', show: connectionStore.isAdmin },
+  ].filter((link) => link.show && connectionStore.isAbsConnected),
+)
 
 const statusDot = computed(() => {
   if (connectionStore.isFullyConnected) return 'bg-green-400'
@@ -33,58 +54,46 @@ const statusText = computed(() => {
             AudioYotoShelf
           </router-link>
 
-          <template v-if="connectionStore.isAbsConnected">
-            <router-link
-              to="/library"
-              class="text-gray-600 hover:text-gray-900 font-medium"
-              active-class="text-yoto-blue"
-            >
-              Library
-            </router-link>
-            <router-link
-              to="/transfers"
-              class="text-gray-600 hover:text-gray-900 font-medium"
-              active-class="text-yoto-blue"
-            >
-              Transfers
-            </router-link>
-            <router-link
-              v-if="connectionStore.isYotoConnected"
-              to="/cards"
-              class="text-gray-600 hover:text-gray-900 font-medium"
-              active-class="text-yoto-blue"
-            >
-              My Cards
-            </router-link>
-            <router-link
-              v-if="connectionStore.isAdmin"
-              to="/admin"
-              class="text-gray-600 hover:text-gray-900 font-medium"
-              active-class="text-yoto-blue"
-            >
-              Admin
-            </router-link>
-          </template>
+          <router-link
+            v-for="link in links"
+            :key="link.to"
+            :to="link.to"
+            class="hidden md:inline text-gray-600 hover:text-gray-900 font-medium"
+            active-class="text-yoto-blue"
+          >
+            {{ link.label }}
+          </router-link>
         </div>
 
         <div class="flex items-center space-x-4">
           <div class="flex items-center space-x-2 text-sm text-gray-500">
-            <span class="relative flex h-2.5 w-2.5">
+            <span class="relative flex h-2.5 w-2.5" aria-hidden="true">
               <span
-                class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
+                class="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full opacity-75"
                 :class="statusDot"
               />
               <span class="relative inline-flex rounded-full h-2.5 w-2.5" :class="statusDot" />
             </span>
-            <span>{{ statusText }}</span>
+            <!-- On a phone only the dot shows; screen readers still get the words. -->
+            <span class="sr-only sm:not-sr-only">{{ statusText }}</span>
           </div>
 
-          <span v-if="connectionStore.username" class="text-sm text-gray-600">
+          <span v-if="connectionStore.username" class="hidden md:inline text-sm text-gray-600">
             {{ connectionStore.username }}
           </span>
 
-          <router-link to="/settings" class="text-gray-400 hover:text-gray-600">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <router-link
+            to="/settings"
+            aria-label="Settings"
+            class="hidden md:inline text-gray-500 hover:text-gray-700"
+          >
+            <svg
+              aria-hidden="true"
+              class="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
               <path
                 stroke-linecap="round"
                 stroke-linejoin="round"
@@ -102,12 +111,81 @@ const statusText = computed(() => {
 
           <button
             v-if="connectionStore.isAbsConnected"
+            type="button"
             @click="logout"
-            class="text-sm text-gray-400 hover:text-red-500"
+            class="hidden md:inline text-sm text-gray-500 hover:text-yoto-red"
           >
             Logout
           </button>
+
+          <button
+            type="button"
+            class="md:hidden -mr-2 p-2 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100"
+            :aria-expanded="menuOpen"
+            :aria-controls="menuId"
+            aria-label="Menu"
+            @click="menuOpen = !menuOpen"
+          >
+            <svg
+              aria-hidden="true"
+              class="w-6 h-6"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                v-if="menuOpen"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M6 18L18 6M6 6l12 12"
+              />
+              <path
+                v-else
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M4 6h16M4 12h16M4 18h16"
+              />
+            </svg>
+          </button>
         </div>
+      </div>
+    </div>
+
+    <div
+      v-show="menuOpen"
+      :id="menuId"
+      class="md:hidden border-t border-gray-100 px-4 py-3 space-y-1"
+    >
+      <router-link
+        v-for="link in links"
+        :key="link.to"
+        :to="link.to"
+        class="block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium"
+        active-class="text-yoto-blue"
+      >
+        {{ link.label }}
+      </router-link>
+      <router-link
+        to="/settings"
+        class="block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium"
+        active-class="text-yoto-blue"
+      >
+        Settings
+      </router-link>
+      <div class="flex items-center justify-between border-t border-gray-100 mt-2 pt-3 px-3">
+        <span v-if="connectionStore.username" class="text-sm text-gray-600">
+          {{ connectionStore.username }}
+        </span>
+        <button
+          v-if="connectionStore.isAbsConnected"
+          type="button"
+          @click="logout"
+          class="ml-auto text-sm text-gray-500 hover:text-yoto-red"
+        >
+          Logout
+        </button>
       </div>
     </div>
   </nav>

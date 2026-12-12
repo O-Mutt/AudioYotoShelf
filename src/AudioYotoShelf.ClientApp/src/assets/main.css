@@ -1,10 +1,13 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-yoto-blue: #4a90d9;
+  /* Dark enough for white text at WCAG AA (4.5:1): #2f74c0 is 4.79:1, the -dark shades more. */
+  --color-yoto-blue: #2f74c0;
+  --color-yoto-blue-dark: #245f9e;
   --color-yoto-green: #7bc67e;
   --color-yoto-orange: #f5a623;
   --color-yoto-red: #d0021b;
+  --color-yoto-red-dark: #a80216;
   --color-yoto-purple: #9b59b6;
 }
 
@@ -17,7 +20,7 @@
 @layer components {
   .btn-primary {
     @apply bg-yoto-blue text-white px-4 py-2 rounded-lg font-medium
-           hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+           hover:bg-yoto-blue-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-secondary {
     @apply bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium
@@ -25,7 +28,7 @@
   }
   .btn-danger {
     @apply bg-yoto-red text-white px-4 py-2 rounded-lg font-medium
-           hover:bg-red-700 transition-colors;
+           hover:bg-yoto-red-dark transition-colors;
   }
   .card {
     @apply bg-white rounded-xl shadow-sm border border-gray-100 p-6;
