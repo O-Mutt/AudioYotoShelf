@@ -181,7 +181,8 @@ public class CardSetService(
                     cards.Where(c => c.Status != PlaylistStatus.Draft).Max(LastStatusChange),
                     cards.Select((c, i) => new CardSetSendCardResponse(
                         c.Id, c.SetIndex ?? i, c.Name, c.Status, c.YotoCardId, c.ErrorMessage, c.TransferredAt,
-                        c.Items.OrderBy(item => item.Position).Select(item => item.BookTitle).ToArray())).ToArray());
+                        c.Items.OrderBy(item => item.Position).Select(item => item.BookTitle).ToArray(),
+                        c.CurrentStep, c.LastProgressAt)).ToArray());
             })
             .Where(s => status is null || s.Status == status)
             .OrderByDescending(s => s.LastActivityAt)

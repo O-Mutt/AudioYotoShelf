@@ -57,6 +57,13 @@ public class CardTransfer : BaseEntity
     /// </summary>
     public DateTimeOffset? LastProgressAt { get; set; }
 
+    /// <summary>
+    /// What the running transfer last said it is doing, e.g. "Cutting chapter 12 of 39", so a page
+    /// opened between live messages can show it. Stored with <see cref="LastProgressAt"/>, so it can
+    /// be up to one write interval behind the live message.
+    /// </summary>
+    public string? CurrentStep { get; set; }
+
     // Navigation
     public ICollection<TrackMapping> TrackMappings { get; set; } = [];
 }

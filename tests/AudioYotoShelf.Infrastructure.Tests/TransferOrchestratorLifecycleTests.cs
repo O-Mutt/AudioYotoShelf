@@ -67,6 +67,8 @@ public partial class TransferOrchestratorTests
 
         updates.Select(u => (u.Status, u.ProgressPercent, u.CurrentStep)).Should().Equal(
             (TransferStatus.DownloadingAudio, 5, "Downloading audio"),
+            (TransferStatus.DownloadingAudio, 12, "Downloading audio from Audiobookshelf… 100%"),
+            (TransferStatus.DownloadingAudio, 12, "Cutting chapter 1 of 1"),
             (TransferStatus.UploadingToYoto, 20, "Uploading & transcoding on Yoto"),
             (TransferStatus.UploadingToYoto, 20, "Track 1/1 is on Yoto"),
             (TransferStatus.GeneratingIcons, 70, "Generating chapter icons"),

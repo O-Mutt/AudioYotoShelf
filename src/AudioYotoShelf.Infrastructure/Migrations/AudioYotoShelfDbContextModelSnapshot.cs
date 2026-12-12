@@ -122,6 +122,10 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("CurrentStep")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<string>("ErrorMessage")
                         .HasMaxLength(4096)
                         .HasColumnType("character varying(4096)");
@@ -281,6 +285,10 @@ namespace AudioYotoShelf.Infrastructure.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CurrentStep")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
 
                     b.Property<string>("DefaultGrouping")
                         .IsRequired()

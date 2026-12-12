@@ -277,6 +277,8 @@ public class TransfersController(
             tm.EndTime - tm.StartTime, tm.IsUploaded,
             tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
         t.AbsSeriesId,
-        t.AbsLibraryId
+        t.AbsLibraryId,
+        t.CurrentStep,
+        t.LastProgressAt
     );
 }

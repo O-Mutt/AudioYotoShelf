@@ -1,4 +1,5 @@
 using AudioYotoShelf.Core.Entities;
+using AudioYotoShelf.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -57,6 +58,7 @@ public class CardTransferConfiguration : IEntityTypeConfiguration<CardTransfer>
         builder.Property(x => x.YotoCardId).HasMaxLength(256);
         builder.Property(x => x.AgeSuggestionReason).HasMaxLength(512).IsRequired();
         builder.Property(x => x.ErrorMessage).HasMaxLength(4096);
+        builder.Property(x => x.CurrentStep).HasMaxLength(StepText.MaxLength);
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(64);
         builder.Property(x => x.Category).HasConversion<string>().HasMaxLength(64);
         builder.Property(x => x.PlaybackType).HasConversion<string>().HasMaxLength(64);
@@ -105,6 +107,7 @@ public class PlaylistConfiguration : IEntityTypeConfiguration<Playlist>
         builder.Property(x => x.Name).HasMaxLength(256).IsRequired();
         builder.Property(x => x.YotoCardId).HasMaxLength(256);
         builder.Property(x => x.ErrorMessage).HasMaxLength(4096);
+        builder.Property(x => x.CurrentStep).HasMaxLength(StepText.MaxLength);
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(64);
         builder.Property(x => x.DefaultGrouping).HasConversion<string>().HasMaxLength(64);
 

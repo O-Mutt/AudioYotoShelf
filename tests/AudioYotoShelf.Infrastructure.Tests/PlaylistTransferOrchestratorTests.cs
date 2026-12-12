@@ -1,4 +1,5 @@
 using AudioYotoShelf.Core.Configuration;
+using AudioYotoShelf.Core.DTOs.CardSet;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
@@ -26,6 +27,7 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
     private readonly TransferRuns _runs = new();
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private readonly Mock<IProgressHeartbeat> _heartbeat = new();
+    private readonly Mock<ICardSetProgressNotifier> _cardSetNotifier = new();
     private readonly PlaylistTransferOrchestrator _sut;
     private readonly string _tempDir = Directory.CreateTempSubdirectory("ays-playlist-").FullName;
 
@@ -56,7 +58,7 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Transfer:TempDirectory"] = tempDirectory })
             .Build(),
-        _runs, _heartbeat.Object, new TransferTimeouts(), _clock,
+        _runs, _heartbeat.Object, _cardSetNotifier.Object, new TransferTimeouts(), _clock,
         Mock.Of<ILogger<PlaylistTransferOrchestrator>>());
 
     public void Dispose()
@@ -132,6 +134,108 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
         captured!.Chapters.Should().HaveCount(2);                 // one chapter per book
         captured.Chapters.Sum(c => c.Tracks.Length).Should().Be(3); // 2 + 1 tracks
     }
+
+    private async Task<Guid> SeedTwoBookSetCardAsync(Guid cardSetId)
+    {
+        _yotoService.Setup(s => s.CreateOrUpdateCardAsync(
+                It.IsAny<string>(), It.IsAny<YotoCardContent>(), It.IsAny<YotoCardMetadata>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("card-abc");
+        var playlistId = await SeedPlaylistAsync(
+            grouping: TrackGrouping.Chapters,
+            items:
+            [
+                new PlaylistItem { AbsLibraryItemId = "book-1", Position = 0, BookTitle = "Book 1",
+                    TrackDurations = [300, 300], TrackBytes = [1_000_000, 1_000_000] },
+                new PlaylistItem { AbsLibraryItemId = "book-2", Position = 1, BookTitle = "Book 2",
+                    TrackDurations = [300], TrackBytes = [1_000_000] },
+            ]);
+        var playlist = await _fixture.DbContext.Playlists.SingleAsync(p => p.Id == playlistId);
+        playlist.CardSetId = cardSetId;
+        playlist.SetIndex = 2;
+        playlist.CurrentStep = "left from an earlier send";
+        await _fixture.DbContext.SaveChangesAsync();
+        SetupBook("book-1", TestData.CreateAbsMedia(audioFiles:
+        [
+            TestData.CreateAbsAudioFile(0, "ino-1", duration: 300),
+            TestData.CreateAbsAudioFile(1, "ino-2", duration: 300),
+        ]));
+        SetupBook("book-2", TestData.CreateAbsMedia(
+            audioFiles: [TestData.CreateAbsAudioFile(0, "ino-3", duration: 300)], chapters: []));
+        return playlistId;
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_ACardOfASet_PushesEachNewStepToTheSetAsTransferring()
+    {
+        var cardSetId = Guid.NewGuid();
+        var pushed = new List<CardSetProgressUpdate>();
+        _cardSetNotifier.Setup(n => n.CardChangedAsync(It.IsAny<CardSetProgressUpdate>(), It.IsAny<CancellationToken>()))
+            .Callback<CardSetProgressUpdate, CancellationToken>((u, _) => pushed.Add(u))
+            .Returns(Task.CompletedTask);
+        _yotoService.Setup(s => s.UploadAndTranscodeAsync(
+                It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
+                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Stream _, long _, string _, IProgress<int>? progress, CancellationToken _) =>
+            {
+                progress!.Report(30);
+                progress.Report(30);   // the same words again: not pushed twice
+                progress.Report(80);
+                return new YotoTranscodeResult("sha-123", null, null, null);
+            });
+        var playlistId = await SeedTwoBookSetCardAsync(cardSetId);
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        pushed.Should().OnlyContain(u => u.CardSetId == cardSetId && u.PlaylistId == playlistId
+            && u.CardIndex == 2 && u.Status == PlaylistStatus.Transferring && u.ErrorMessage == null);
+        pushed.Select(u => u.CurrentStep).Should().Equal(
+            "Book 1 of 2: downloading from Audiobookshelf",
+            "Book 1 of 2: uploading track 1 of 2",
+            "Book 1 of 2: transcoding track 1 of 2 on Yoto… 50%",
+            "Book 1 of 2: uploading track 2 of 2",
+            "Book 1 of 2: transcoding track 2 of 2 on Yoto… 50%",
+            "Book 2 of 2: downloading from Audiobookshelf",
+            "Book 2 of 2: uploading track 1 of 1",
+            "Book 2 of 2: transcoding track 1 of 1 on Yoto… 50%",
+            "Creating the Yoto card");
+        _heartbeat.Verify(h => h.PlaylistProgressedAsync(playlistId, "Book 2 of 2: uploading track 1 of 1"), Times.AtLeastOnce);
+        (await _fixture.DbContext.Playlists.SingleAsync(p => p.Id == playlistId)).CurrentStep.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_ACardOutsideASet_PushesNoStep()
+    {
+        var playlistId = await SeedPlaylistAsync(items:
+            new PlaylistItem
+            {
+                AbsLibraryItemId = "book-1",
+                Position = 0,
+                BookTitle = "Book 1",
+                TrackDurations = [300],
+                TrackBytes = [1_000_000]
+            });
+        SetupBook("book-1", TestData.CreateAbsMedia(
+            audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", duration: 300)], chapters: []));
+        _yotoService.Setup(s => s.CreateOrUpdateCardAsync(
+                It.IsAny<string>(), It.IsAny<YotoCardContent>(), It.IsAny<YotoCardMetadata>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("card-abc");
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        _cardSetNotifier.VerifyNoOtherCalls();
+        // One book: no "Book 1 of 1" in front.
+        _heartbeat.Verify(h => h.PlaylistProgressedAsync(playlistId, "Uploading track 1 of 1"), Times.AtLeastOnce);
+    }
+
+    [Theory]
+    [InlineData(0, "uploading track 2 of 5")]
+    [InlineData(59, "uploading track 2 of 5")]
+    [InlineData(60, "transcoding track 2 of 5 on Yoto… 0%")]
+    [InlineData(100, "transcoding track 2 of 5 on Yoto… 100%")]
+    public void DescribeUpload_SaysUploadingThenYotosTranscodePercent(int progress, string expected) =>
+        PlaylistTransferOrchestrator.DescribeUpload("track 2 of 5", progress).Should().Be(expected);
 
     [Fact]
     public async Task TransferPlaylist_DeletesEachBooksTempFilesBeforeTheNextBookDownloads()

@@ -9,11 +9,17 @@ namespace AudioYotoShelf.Infrastructure.Services;
 /// <summary>Records that a running transfer or card send made progress, for the watchdog to read.</summary>
 public interface IProgressHeartbeat
 {
-    /// <summary>Stores now as the transfer's <c>LastProgressAt</c>, unless it was stored less than the write interval ago.</summary>
-    Task TransferProgressedAsync(Guid transferId);
+    /// <summary>
+    /// Stores now as the transfer's <c>LastProgressAt</c>, and <paramref name="step"/> as its
+    /// <c>CurrentStep</c> when given, unless they were stored less than the write interval ago.
+    /// </summary>
+    Task TransferProgressedAsync(Guid transferId, string? step);
 
-    /// <summary>Stores now as the playlist's <c>LastProgressAt</c>, unless it was stored less than the write interval ago.</summary>
-    Task PlaylistProgressedAsync(Guid playlistId);
+    /// <summary>
+    /// Stores now as the playlist's <c>LastProgressAt</c>, and <paramref name="step"/> as its
+    /// <c>CurrentStep</c> when given, unless they were stored less than the write interval ago.
+    /// </summary>
+    Task PlaylistProgressedAsync(Guid playlistId, string? step);
 }
 
 /// <summary>
@@ -29,21 +35,23 @@ public sealed class ProgressHeartbeat(
 {
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastWritten = new();
 
-    public Task TransferProgressedAsync(Guid transferId) =>
+    public Task TransferProgressedAsync(Guid transferId, string? step) =>
         WriteIfDueAsync(transferId, async (db, now) =>
         {
             var transfer = await db.CardTransfers.FindAsync(transferId);
             if (transfer is null) return;
             transfer.LastProgressAt = now;
+            if (step is not null) transfer.CurrentStep = StepText.Fit(step);
             await db.SaveChangesAsync();
         });
 
-    public Task PlaylistProgressedAsync(Guid playlistId) =>
+    public Task PlaylistProgressedAsync(Guid playlistId, string? step) =>
         WriteIfDueAsync(playlistId, async (db, now) =>
         {
             var playlist = await db.Playlists.FindAsync(playlistId);
             if (playlist is null) return;
             playlist.LastProgressAt = now;
+            if (step is not null) playlist.CurrentStep = StepText.Fit(step);
             await db.SaveChangesAsync();
         });
 

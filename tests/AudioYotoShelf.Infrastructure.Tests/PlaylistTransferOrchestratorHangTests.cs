@@ -88,6 +88,6 @@ public partial class PlaylistTransferOrchestratorTests
         await _sut.TransferPlaylistAsync(playlistId);
 
         (await ReadPlaylistAsync(playlistId)).LastProgressAt.Should().Be(_clock.GetUtcNow());
-        _heartbeat.Verify(h => h.PlaylistProgressedAsync(playlistId), Times.AtLeastOnce);
+        _heartbeat.Verify(h => h.PlaylistProgressedAsync(playlistId, It.IsAny<string?>()), Times.AtLeastOnce);
     }
 }

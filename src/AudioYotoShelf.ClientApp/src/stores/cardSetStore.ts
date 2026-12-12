@@ -68,9 +68,14 @@ export const useCardSetStore = defineStore('cardSet', () => {
   let writes = 0
   const signalR = useSignalR()
 
-  // A card of this set changed while sending: re-read now rather than at the next poll.
+  // A card of this set changed while sending: re-read now rather than at the next poll. A step push
+  // (what a sending card is doing, many a minute) changes nothing this page shows once the card is
+  // known to be sending, so it is not worth a read.
   watch(signalR.cardSetUpdate, (update) => {
-    if (update && update.cardSetId === cardSet.value?.id) void refresh()
+    if (!update || update.cardSetId !== cardSet.value?.id) return
+    const card = cardSet.value.cards.find((c) => c.playlistId === update.playlistId)
+    if (update.currentStep && card && card.status !== 'Queued') return
+    void refresh()
   })
 
   const view = computed(() => cardSet.value ?? preview.value)

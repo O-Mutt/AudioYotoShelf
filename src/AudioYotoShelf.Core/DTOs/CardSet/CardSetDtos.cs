@@ -108,7 +108,11 @@ public record CardSetSummaryResponse(
     int SentCount,
     CardSetStatus Status);
 
-/// <summary>One card of a set on the Transfers page, with the titles of the books it holds in card order.</summary>
+/// <summary>
+/// One card of a set on the Transfers page, with the titles of the books it holds in card order.
+/// <see cref="CurrentStep"/> and <see cref="LastProgressAt"/> are what a send of the card last said
+/// and when, stored at most every 30 seconds.
+/// </summary>
 public record CardSetSendCardResponse(
     Guid PlaylistId,
     int Index,
@@ -117,7 +121,9 @@ public record CardSetSendCardResponse(
     string? YotoCardId,
     string? ErrorMessage,
     DateTimeOffset? TransferredAt,
-    string[] BookTitles);
+    string[] BookTitles,
+    string? CurrentStep = null,
+    DateTimeOffset? LastProgressAt = null);
 
 /// <summary>
 /// A set that has been sent, or is being sent, for the Transfers page. <see cref="LastActivityAt"/> is
@@ -161,9 +167,15 @@ public record CardLimitsResponse(
     int TranscodedBitrateKbps);
 
 /// <summary>Pushed to a set's SignalR group whenever one of its cards changes state while sending.</summary>
+/// <param name="CurrentStep">
+/// Set only on a step push from a card being sent, e.g. "Book 2 of 3: uploading track 4 of 9". Such a
+/// push says what the card is doing, not that its status changed: one can arrive after the push
+/// that the card is on Yoto.
+/// </param>
 public record CardSetProgressUpdate(
     Guid CardSetId,
     Guid PlaylistId,
     int? CardIndex,
     PlaylistStatus Status,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    string? CurrentStep = null);

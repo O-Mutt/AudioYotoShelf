@@ -39,11 +39,14 @@ public sealed class ProgressHeartbeatTests : IDisposable
         return entity;
     }
 
-    private async Task<DateTimeOffset?> LastProgressOfTransferAsync(Guid id)
+    private async Task<DateTimeOffset?> LastProgressOfTransferAsync(Guid id) =>
+        (await ReadTransferAsync(id)).LastProgressAt;
+
+    private async Task<CardTransfer> ReadTransferAsync(Guid id)
     {
         await using var scope = _services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AudioYotoShelfDbContext>();
-        return (await db.CardTransfers.SingleAsync(t => t.Id == id)).LastProgressAt;
+        return await db.CardTransfers.SingleAsync(t => t.Id == id);
     }
 
     [Fact]
@@ -51,7 +54,7 @@ public sealed class ProgressHeartbeatTests : IDisposable
     {
         var transfer = await SeedAsync(TestData.CreateCardTransfer());
 
-        await _sut.TransferProgressedAsync(transfer.Id);
+        await _sut.TransferProgressedAsync(transfer.Id, null);
 
         (await LastProgressOfTransferAsync(transfer.Id)).Should().Be(_clock.GetUtcNow());
     }
@@ -62,14 +65,14 @@ public sealed class ProgressHeartbeatTests : IDisposable
         var transfer = await SeedAsync(TestData.CreateCardTransfer());
         var first = _clock.GetUtcNow();
 
-        await _sut.TransferProgressedAsync(transfer.Id);
+        await _sut.TransferProgressedAsync(transfer.Id, null);
         _clock.Advance(TimeSpan.FromSeconds(29));
-        await _sut.TransferProgressedAsync(transfer.Id);
+        await _sut.TransferProgressedAsync(transfer.Id, null);
 
         (await LastProgressOfTransferAsync(transfer.Id)).Should().Be(first);
 
         _clock.Advance(TimeSpan.FromSeconds(1));
-        await _sut.TransferProgressedAsync(transfer.Id);
+        await _sut.TransferProgressedAsync(transfer.Id, null);
 
         (await LastProgressOfTransferAsync(transfer.Id)).Should().Be(first.AddSeconds(30));
     }
@@ -79,7 +82,7 @@ public sealed class ProgressHeartbeatTests : IDisposable
     {
         var playlist = await SeedAsync(new Playlist { UserConnectionId = Guid.NewGuid(), Name = "Card 1" });
 
-        await _sut.PlaylistProgressedAsync(playlist.Id);
+        await _sut.PlaylistProgressedAsync(playlist.Id, null);
 
         await using var scope = _services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AudioYotoShelfDbContext>();
@@ -87,9 +90,47 @@ public sealed class ProgressHeartbeatTests : IDisposable
     }
 
     [Fact]
+    public async Task TransferProgressed_StoresTheStepWithTheTime_AndKeepsTheStoredStepWhenGivenNone()
+    {
+        var transfer = await SeedAsync(TestData.CreateCardTransfer());
+
+        await _sut.TransferProgressedAsync(transfer.Id, "Cutting chapter 12 of 39");
+        (await ReadTransferAsync(transfer.Id)).CurrentStep.Should().Be("Cutting chapter 12 of 39");
+
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        await _sut.TransferProgressedAsync(transfer.Id, null);
+
+        var stored = await ReadTransferAsync(transfer.Id);
+        (stored.CurrentStep, stored.LastProgressAt).Should().Be(("Cutting chapter 12 of 39", _clock.GetUtcNow()));
+    }
+
+    [Fact]
+    public async Task TransferProgressed_CutsAStepLongerThanTheColumn()
+    {
+        var transfer = await SeedAsync(TestData.CreateCardTransfer());
+
+        await _sut.TransferProgressedAsync(transfer.Id, new string('x', StepText.MaxLength + 10));
+
+        (await ReadTransferAsync(transfer.Id)).CurrentStep.Should().HaveLength(StepText.MaxLength);
+    }
+
+    [Fact]
+    public async Task PlaylistProgressed_StoresTheStep()
+    {
+        var playlist = await SeedAsync(new Playlist { UserConnectionId = Guid.NewGuid(), Name = "Card 1" });
+
+        await _sut.PlaylistProgressedAsync(playlist.Id, "Book 2 of 3: uploading track 4 of 9");
+
+        await using var scope = _services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AudioYotoShelfDbContext>();
+        (await db.Playlists.SingleAsync(p => p.Id == playlist.Id)).CurrentStep
+            .Should().Be("Book 2 of 3: uploading track 4 of 9");
+    }
+
+    [Fact]
     public async Task AMissingRow_IsIgnored()
     {
-        var act = () => _sut.TransferProgressedAsync(Guid.NewGuid());
+        var act = () => _sut.TransferProgressedAsync(Guid.NewGuid(), null);
 
         await act.Should().NotThrowAsync();
     }
@@ -101,11 +142,11 @@ public sealed class ProgressHeartbeatTests : IDisposable
         var broken = new ProgressHeartbeat(scopes, new TransferTimeouts(), _clock, NullLogger<ProgressHeartbeat>.Instance);
         var id = Guid.NewGuid();
 
-        var act = () => broken.TransferProgressedAsync(id);
+        var act = () => broken.TransferProgressedAsync(id, null);
         await act.Should().NotThrowAsync();
 
         // The write slot is given back, so the next progress tries again instead of waiting 30 seconds.
-        await broken.TransferProgressedAsync(id);
+        await broken.TransferProgressedAsync(id, null);
         scopes.Calls.Should().Be(2);
     }
 
