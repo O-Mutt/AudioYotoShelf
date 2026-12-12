@@ -36,6 +36,16 @@ public class TransferOrchestrator(
     // The ErrorMessage column is bounded; a longer message is cut rather than failing the save.
     private const int MaxStoredErrorLength = 4000;
 
+    // Where the bar stands as each early phase starts. A single-file book is downloaded whole and
+    // then cut into chapters, which can take many minutes, so both move the bar.
+    private const int DownloadPhaseStart = 5;
+    private const int CutPhaseStart = 12;
+    private const int UploadPhaseStart = 20;
+
+    // The last step told to the browser, stored with each heartbeat so a page opened between live
+    // messages can show it.
+    private string? _lastStep;
+
     private string TempDir => configuration.GetValue("Transfer:TempDirectory", "/app/temp")!;
 
     // Scopes temp files to this run so an overlapping run of the same transfer (e.g. a Hangfire
@@ -79,6 +89,7 @@ public class TransferOrchestrator(
             transfer.CompletedAt = null;
             transfer.AllowOversized = request.AllowOversized;
             transfer.LastProgressAt = clock.GetUtcNow();
+            transfer.CurrentStep = null;
         }
         else
         {
@@ -102,6 +113,7 @@ public class TransferOrchestrator(
         }
 
         await db.SaveChangesAsync(ct);
+        _lastStep = null;
 
         // From here every step uses the run's token, which Cancel and the watchdog can fire while a
         // download or ffmpeg is in progress, not just between steps.
@@ -139,11 +151,11 @@ public class TransferOrchestrator(
             if (!request.AllowOversized && BookCapacity.Check(item, planner, calculator) is { } refusal)
                 throw new CardCapacityExceededException(refusal);
 
-            await UpdateStatus(transfer, TransferStatus.DownloadingAudio, 5, ct);
+            await UpdateStatus(transfer, TransferStatus.DownloadingAudio, DownloadPhaseStart, ct);
             var (trackMappings, chapterPaths) = await BuildTrackMappingsAsync(user, item, transfer, ct);
             extractedChapterFiles = chapterPaths.Values;
 
-            await UpdateStatus(transfer, TransferStatus.UploadingToYoto, 20, ct);
+            await UpdateStatus(transfer, TransferStatus.UploadingToYoto, UploadPhaseStart, ct);
             var yotoAccessToken = await EnsureYotoTokenAsync(user, ct);
             await UploadTracksAsync(yotoAccessToken, trackMappings, chapterPaths, transfer, ct);
 
@@ -175,6 +187,7 @@ public class TransferOrchestrator(
             transfer.Status = TransferStatus.Completed;
             transfer.ProgressPercent = 100;
             transfer.ErrorMessage = null; // clear any error from a prior failed attempt
+            transfer.CurrentStep = null;
             transfer.CompletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
 
@@ -496,12 +509,13 @@ public class TransferOrchestrator(
 
                 if (!downloaded)
                 {
-                    await DownloadToFileAsync(user, item.Id, singleFile.Ino, tempInputPath, transfer.Id, ct);
+                    var reportDownload = WholeFileDownloadReporter(transfer);
+                    await DownloadToFileAsync(user, item.Id, singleFile.Ino, tempInputPath, transfer, reportDownload, ct);
                     downloaded = true;
                 }
 
-                // Cutting a long book sends no live message, so the watchdog is told here.
-                await heartbeat.TransferProgressedAsync(transfer.Id);
+                transfer.ProgressPercent = CutPhaseStart + (UploadPhaseStart - CutPhaseStart) * i / media.Chapters.Length;
+                await NotifyAsync(transfer, $"Cutting chapter {i + 1} of {media.Chapters.Length}", ct);
 
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
                     tempInputPath, chapter.Start, chapter.End, "m4a", ct);
@@ -621,7 +635,7 @@ public class TransferOrchestrator(
                 // Direct download from ABS — need to buffer to temp file for content-length
                 var tempPath = Path.Combine(TempDir, $"{TempFilePrefix(transfer.Id)}_track{i}.tmp");
                 ReportTrack(TrackPhase.Downloading, null, $"Downloading track {i + 1}/{mappings.Count} from Audiobookshelf…");
-                contentType = await DownloadToFileAsync(user!, transfer.AbsLibraryItemId, mapping.AbsFileIno, tempPath, transfer.Id, ct);
+                contentType = await DownloadToFileAsync(user!, transfer.AbsLibraryItemId, mapping.AbsFileIno, tempPath, transfer, null, ct);
                 audioStream = File.OpenRead(tempPath);
                 contentLength = new FileInfo(tempPath).Length;
             }
@@ -655,7 +669,7 @@ public class TransferOrchestrator(
         }
     }
 
-    private static int UploadPhaseProgress(int tracksDone, int trackCount) => 20 + tracksDone * 50 / trackCount;
+    private static int UploadPhaseProgress(int tracksDone, int trackCount) => UploadPhaseStart + tracksDone * 50 / trackCount;
 
     private readonly record struct TrackUpdate(Guid TrackId, TrackPhase Phase, int? Percent);
 
@@ -693,7 +707,7 @@ public class TransferOrchestrator(
         {
             var mapping = mappings[i];
             // Icons for a long book can take many minutes with no live message; the watchdog is told per icon.
-            await heartbeat.TransferProgressedAsync(mapping.CardTransferId);
+            await heartbeat.TransferProgressedAsync(mapping.CardTransferId, _lastStep);
             var prompt = iconService.BuildChapterIconPrompt(mapping.ChapterTitle, bookTitle, primaryGenre);
             var contentHash = ComputeContentHash(prompt);
 
@@ -858,23 +872,64 @@ public class TransferOrchestrator(
     /// (e.g. an ogg/opus file sent as "audio/mpeg") produced a card that Yoto played for about a
     /// second per track before moving on, because it decoded the bytes as the wrong format.
     /// </summary>
+    /// <param name="progress">
+    /// Called after each chunk with the bytes so far and the size Audiobookshelf announced (-1 when
+    /// it gave none). Without one, each chunk only tells the watchdog.
+    /// </param>
     private async Task<string> DownloadToFileAsync(
-        UserConnection user, string itemId, string fileIno, string outputPath, Guid transferId, CancellationToken ct)
+        UserConnection user, string itemId, string fileIno, string outputPath, CardTransfer transfer,
+        Action<long, long>? progress, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
 
-        var (sourceStream, _, contentType) = await absService.DownloadAudioFileWithMetadataAsync(
+        var (sourceStream, contentLength, contentType) = await absService.DownloadAudioFileWithMetadataAsync(
             user.AudiobookshelfUrl, user.AudiobookshelfToken!, itemId, fileIno, ct);
         await using (sourceStream)
         await using (var fileStream = File.Create(outputPath))
             await IdleTimeoutCopy.CopyAsync(
                 sourceStream, fileStream, timeouts.DownloadIdleTimeout, clock,
-                bytes => _ = heartbeat.TransferProgressedAsync(transferId), ct);
+                bytes =>
+                {
+                    if (progress is not null) progress(bytes, contentLength);
+                    else _ = heartbeat.TransferProgressedAsync(transfer.Id, _lastStep);
+                }, ct);
 
         var fileSize = new FileInfo(outputPath).Length;
         logger.LogInformation("Downloaded {FileIno} to {Path} ({Size} bytes, {ContentType})",
             fileIno, outputPath, fileSize, contentType);
         return contentType;
+    }
+
+    /// <summary>
+    /// Reports the download of a single-file book, which is fetched whole before any chapter is cut:
+    /// the bar moves from <see cref="DownloadPhaseStart"/> to <see cref="CutPhaseStart"/> by bytes,
+    /// and a live message goes out only when the words change, not for every chunk.
+    /// </summary>
+    private Action<long, long> WholeFileDownloadReporter(CardTransfer transfer) => (bytes, total) =>
+    {
+        var step = DescribeDownload(bytes, total);
+        if (step == _lastStep)
+        {
+            _ = heartbeat.TransferProgressedAsync(transfer.Id, _lastStep);
+            return;
+        }
+
+        if (total > 0)
+            transfer.ProgressPercent = DownloadPhaseStart + (int)((CutPhaseStart - DownloadPhaseStart) * Math.Min(1.0, (double)bytes / total));
+        _ = NotifyAsync(transfer, step, CancellationToken.None);
+    };
+
+    /// <summary>
+    /// "Downloading audio… 45%", or the megabytes so far in tens when the size is unknown, so the
+    /// words, and with them the live messages, change at most a hundred times or once per 10 MB.
+    /// </summary>
+    internal static string DescribeDownload(long bytes, long total)
+    {
+        const string downloading = "Downloading audio from Audiobookshelf…";
+        if (total > 0)
+            return $"{downloading} {(int)(Math.Min(1.0, (double)bytes / total) * 100)}%";
+        var tens = bytes / 10_000_000 * 10;
+        return tens > 0 ? $"{downloading} {tens} MB" : downloading;
     }
 
     /// <summary>
@@ -906,6 +961,8 @@ public class TransferOrchestrator(
 
         transfer.Status = status;
         transfer.ProgressPercent = progress;
+        // Saved here rather than left to the heartbeat, which may skip a write made within its interval.
+        transfer.CurrentStep = StepLabel(status);
         await db.SaveChangesAsync(ct);
 
         await NotifyAsync(transfer, StepLabel(status), ct);
@@ -913,6 +970,7 @@ public class TransferOrchestrator(
 
     private async Task NotifyAsync(CardTransfer transfer, string step, CancellationToken ct, TrackUpdate? track = null)
     {
+        _lastStep = step;
         try
         {
             await notifier.SendProgressAsync(
@@ -928,8 +986,9 @@ public class TransferOrchestrator(
         }
 
         // After the send, so a heartbeat write never reorders live messages sent without awaiting.
-        // It writes at most once per interval and never throws.
-        await heartbeat.TransferProgressedAsync(transfer.Id);
+        // It writes at most once per interval and never throws. An ended run keeps no step.
+        var ended = transfer.Status is TransferStatus.Completed or TransferStatus.Failed or TransferStatus.Cancelled;
+        await heartbeat.TransferProgressedAsync(transfer.Id, ended ? null : step);
     }
 
     private static string StepLabel(TransferStatus status) => status switch
@@ -1052,6 +1111,8 @@ public class TransferOrchestrator(
             tm.EndTime - tm.StartTime, tm.IsUploaded,
             tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
         t.AbsSeriesId,
-        t.AbsLibraryId
+        t.AbsLibraryId,
+        t.CurrentStep,
+        t.LastProgressAt
     );
 }

@@ -728,6 +728,24 @@ public class CardSetServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Sends_GiveEachCardItsStoredStepAndLastProgress()
+    {
+        var userId = await SeedUserAsync();
+        var setId = await SeedSentSetAsync(userId, "sending",
+            new SeedCard(PlaylistStatus.Transferring, T0), new SeedCard(PlaylistStatus.Queued, T0));
+        var card = await _fixture.DbContext.Playlists.SingleAsync(p => p.CardSetId == setId && p.SetIndex == 0);
+        card.CurrentStep = "Book 2 of 3: uploading track 4 of 9";
+        card.LastProgressAt = T0.AddMinutes(5);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        var cards = (await _sut.SendsAsync(userId)).Sets.Single().Cards;
+
+        cards.Select(c => (c.CurrentStep, c.LastProgressAt)).Should().Equal(
+            ("Book 2 of 3: uploading track 4 of 9", T0.AddMinutes(5)),
+            (null, null));
+    }
+
+    [Fact]
     public async Task Sends_ComeLatestActivityFirst_CountingOnlyCardsThatWereSent()
     {
         var userId = await SeedUserAsync();

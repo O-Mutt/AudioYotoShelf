@@ -52,6 +52,8 @@ public record UpdateSettingsRequest(
 
 // --- Transfer Responses ---
 
+/// <param name="CurrentStep">What a running transfer last said it is doing; stored at most every 30 seconds.</param>
+/// <param name="LastProgressAt">When a running transfer last made progress; stored at most every 30 seconds.</param>
 public record TransferResponse(
     Guid Id,
     string AbsLibraryItemId,
@@ -68,7 +70,9 @@ public record TransferResponse(
     DateTimeOffset? CompletedAt,
     TrackMappingResponse[] Tracks,
     string? AbsSeriesId = null,
-    string? AbsLibraryId = null
+    string? AbsLibraryId = null,
+    string? CurrentStep = null,
+    DateTimeOffset? LastProgressAt = null
 );
 
 public record AgeRangeResponse(

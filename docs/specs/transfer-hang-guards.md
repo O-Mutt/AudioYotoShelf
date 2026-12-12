@@ -76,7 +76,8 @@ run sets it when it starts. `ProgressHeartbeat` then writes it, at most once per
 `ProgressWriteInterval`, through a database context of its own, because progress also arrives from
 upload callbacks that are not awaited. A transfer writes it on every live message, each chapter cut,
 each icon and each downloaded chunk. A card send writes it on each downloaded chunk, chapter cut,
-upload progress report and finished book.
+upload progress report and finished book. The same write stores the run's current step for the
+Transfers page (see [transfer-progress.md](transfer-progress.md)).
 
 `TransferWatchdog.FailStalledAsync` marks as Failed, with "No progress for 30 minutes":
 

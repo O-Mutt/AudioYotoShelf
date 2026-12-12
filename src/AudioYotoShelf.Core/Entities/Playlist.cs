@@ -34,6 +34,12 @@ public class Playlist : BaseEntity
     /// </summary>
     public DateTimeOffset? LastProgressAt { get; set; }
 
+    /// <summary>
+    /// What a running send of this card last said it is doing, e.g. "Book 2 of 3: uploading track 4 of 9".
+    /// Stored with <see cref="LastProgressAt"/>, so it can be up to one write interval behind.
+    /// </summary>
+    public string? CurrentStep { get; set; }
+
     /// <summary>Set when this playlist is one card of a series card set.</summary>
     public Guid? CardSetId { get; set; }
     public CardSet? CardSet { get; set; }

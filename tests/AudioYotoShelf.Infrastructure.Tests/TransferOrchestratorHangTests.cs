@@ -187,8 +187,8 @@ public partial class TransferOrchestratorTests
 
         (await ReadTransferAsync(transferId)).LastProgressAt.Should().Be(_clock.GetUtcNow());
         // At least once per chapter cut and per live message.
-        _heartbeat.Verify(h => h.TransferProgressedAsync(transferId), Times.AtLeast(ChaptersInSingleFileBook + 4));
-        _heartbeat.Verify(h => h.TransferProgressedAsync(It.Is<Guid>(id => id != transferId)), Times.Never);
+        _heartbeat.Verify(h => h.TransferProgressedAsync(transferId, It.IsAny<string?>()), Times.AtLeast(ChaptersInSingleFileBook + 4));
+        _heartbeat.Verify(h => h.TransferProgressedAsync(It.Is<Guid>(id => id != transferId), It.IsAny<string?>()), Times.Never);
     }
 
     [Fact]

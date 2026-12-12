@@ -155,7 +155,12 @@ describe('cardSetStore', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
   })
-  afterEach(() => useCardSetStore().stopPolling())
+  afterEach(() => {
+    const store = useCardSetStore()
+    store.stopPolling()
+    // Stops its watchers, so a later test's push to the shared hub refs reaches only that test's store.
+    store.$dispose()
+  })
 
   it('previews a plan when the series has no set yet', async () => {
     api.list.mockReturnValue(ok([]))
@@ -426,6 +431,34 @@ describe('cardSetStore', () => {
     await flushMicrotasks()
     expect(api.get).toHaveBeenCalledWith('set-1', false)
   })
+  it('does not re-read the set for a step push about a card it already shows as sending', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(
+      ok(saved([card(0, 0, 3, { playlistId: 'p1', status: 'Transferring', locked: true })])),
+    )
+    const store = useCardSetStore()
+    await store.load('ser-1', 'lib-1')
+    api.get.mockClear()
+    const step = (playlistId: string) =>
+      ({
+        cardSetId: 'set-1',
+        playlistId,
+        cardIndex: 0,
+        status: 'Transferring',
+        errorMessage: null,
+        currentStep: 'Book 1 of 2: uploading track 1 of 4',
+      }) as never
+
+    ;(signalR.cardSetUpdate as unknown as { value: unknown }).value = step('p1')
+    await flushMicrotasks()
+    expect(api.get).not.toHaveBeenCalled()
+
+    // A card the page does not know yet is read, whatever the push says.
+    ;(signalR.cardSetUpdate as unknown as { value: unknown }).value = step('p-new')
+    await flushMicrotasks()
+    expect(api.get).toHaveBeenCalledWith('set-1', false)
+  })
+
   it('ignores a slow load for the series the page has already left', async () => {
     let finishFirst: (v: unknown) => void = () => {}
     api.list.mockReturnValueOnce(new Promise((resolve) => (finishFirst = resolve)) as never)

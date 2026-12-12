@@ -195,6 +195,10 @@ export interface TransferResponse {
   yotoCardId: string | null
   createdAt: string
   completedAt: string | null
+  /** What a running transfer last said it is doing, stored at most every 30 seconds. */
+  currentStep: string | null
+  /** When a running transfer last made progress, stored at most every 30 seconds. */
+  lastProgressAt: string | null
   tracks: TrackMappingResponse[]
 }
 
@@ -428,6 +432,9 @@ export interface CardSetSendCard {
   errorMessage: string | null
   transferredAt: string | null
   bookTitles: string[]
+  /** What a send of this card last said it is doing, and when it last made progress; stored at most every 30 seconds. */
+  currentStep: string | null
+  lastProgressAt: string | null
 }
 
 /** A set with a card that was ever queued or sent, for the Transfers page. */
@@ -473,10 +480,15 @@ export interface CardLimits {
   transcodedBitrateKbps: number
 }
 
+/**
+ * A push with `currentStep` says what a sending card is doing, not that its status changed; it can
+ * arrive after the push that the card is on Yoto.
+ */
 export interface CardSetProgressUpdate {
   cardSetId: string
   playlistId: string
   cardIndex: number | null
   status: PlaylistStatus
   errorMessage: string | null
+  currentStep?: string | null
 }

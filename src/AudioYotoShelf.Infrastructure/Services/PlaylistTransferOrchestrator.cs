@@ -1,6 +1,7 @@
 using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
+using AudioYotoShelf.Core.DTOs.CardSet;
 using AudioYotoShelf.Core.DTOs.Playlist;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
@@ -30,11 +31,18 @@ public class PlaylistTransferOrchestrator(
     IConfiguration configuration,
     TransferRuns runs,
     IProgressHeartbeat heartbeat,
+    ICardSetProgressNotifier cardSetNotifier,
     TransferTimeouts timeouts,
     TimeProvider clock,
     ILogger<PlaylistTransferOrchestrator> logger) : IPlaylistTransferOrchestrator
 {
     private string TempDir => configuration.GetValue("Transfer:TempDirectory", "/app/temp")!;
+
+    // The card being sent, and the last step said about it. A card set sends its cards one after
+    // another through one instance, so these are set again at the start of each send.
+    private Playlist _playlist = null!;
+    private string? _lastStep;
+    private string _bookPrefix = "";
 
     private sealed record LocalTrack(string Path, double DurationSeconds, string Title);
 
@@ -68,7 +76,10 @@ public class PlaylistTransferOrchestrator(
         playlist.Status = PlaylistStatus.Transferring;
         playlist.ErrorMessage = null;
         playlist.LastProgressAt = clock.GetUtcNow();
+        playlist.CurrentStep = null;
         await db.SaveChangesAsync(ct);
+        _playlist = playlist;
+        _lastStep = null;
 
         // The watchdog fires this run's token when the card makes no progress for too long.
         using var run = runs.Start(playlistId, ct);
@@ -85,6 +96,8 @@ public class PlaylistTransferOrchestrator(
             for (var bookIndex = 0; bookIndex < orderedItems.Count; bookIndex++)
             {
                 var item = orderedItems[bookIndex];
+                _bookPrefix = orderedItems.Count > 1 ? $"Book {bookIndex + 1} of {orderedItems.Count}: " : "";
+                ReportStep("downloading from Audiobookshelf");
                 var libraryItem = await absService.GetLibraryItemAsync(
                     user.AudiobookshelfUrl, user.AudiobookshelfToken!, item.AbsLibraryItemId, ct);
                 var media = libraryItem.Media
@@ -112,9 +125,11 @@ public class PlaylistTransferOrchestrator(
 
                 logger.LogInformation("Playlist {PlaylistId}: book {Index}/{Total} '{Title}' -> {Tracks} tracks",
                     playlistId, bookIndex + 1, orderedItems.Count, item.BookTitle, chapter.Tracks.Length);
-                await heartbeat.PlaylistProgressedAsync(playlistId);
+                await heartbeat.PlaylistProgressedAsync(playlistId, _lastStep);
             }
 
+            _bookPrefix = "";
+            ReportStep("creating the Yoto card");
             var content = new YotoCardContent(
                 Chapters: chapters.ToArray(),
                 Config: new YotoCardConfig(AllowSkip: true, AllowFastForward: true, AllowRewind: true),
@@ -138,6 +153,7 @@ public class PlaylistTransferOrchestrator(
                 yotoToken, content, metadata, title: playlist.Name, existingCardId: playlist.YotoCardId, ct: ct);
 
             playlist.YotoCardId = cardId;
+            playlist.CurrentStep = null;
             playlist.Status = PlaylistStatus.Transferred;
             playlist.TransferredAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
@@ -183,15 +199,20 @@ public class PlaylistTransferOrchestrator(
 
         var yotoTracks = new List<YotoTrack>();
         var trackNumber = 1;
-        foreach (var baseTrack in baseTracks)
+        for (var baseIndex = 0; baseIndex < baseTracks.Count; baseIndex++)
         {
-            foreach (var piece in await SplitIfNeededAsync(baseTrack, temp, ct))
+            var pieces = await SplitIfNeededAsync(baseTracks[baseIndex], temp, ct);
+            for (var pieceIndex = 0; pieceIndex < pieces.Count; pieceIndex++)
             {
+                var piece = pieces[pieceIndex];
+                var track = $"track {baseIndex + 1} of {baseTracks.Count}"
+                            + (pieces.Count > 1 ? $", part {pieceIndex + 1} of {pieces.Count}" : "");
+                ReportStep($"uploading {track}");
                 var length = new FileInfo(piece.Path).Length;
                 await using var stream = File.OpenRead(piece.Path);
                 var result = await yotoService.UploadAndTranscodeAsync(
                     yotoToken, stream, length, ContentTypeFor(piece.Path),
-                    new InlineProgress<int>(percent => _ = heartbeat.PlaylistProgressedAsync(item.PlaylistId)), ct);
+                    new InlineProgress<int>(percent => ReportStep(DescribeUpload(track, percent))), ct);
 
                 yotoTracks.Add(new YotoTrack(
                     Key: $"{chapterIndex:D2}{trackNumber:D2}",
@@ -239,6 +260,7 @@ public class PlaylistTransferOrchestrator(
                 var parts = new List<string>();
                 foreach (var f in files)
                     parts.Add(await DownloadToTempAsync(user, libraryItem.Id, playlistId, f, temp, ct));
+                ReportStep("joining the audio files");
                 mergedPath = await chapterExtractor.ConcatenateAsync(parts, "m4a", ct);
                 temp.Add(mergedPath);
                 DeleteConsumed(parts, mergedPath);
@@ -267,12 +289,13 @@ public class PlaylistTransferOrchestrator(
         {
             var inputPath = await DownloadToTempAsync(user, libraryItem.Id, playlistId, files[0], temp, ct);
             var result = new List<LocalTrack>();
-            foreach (var chapter in media.Chapters)
+            for (var c = 0; c < media.Chapters.Length; c++)
             {
+                var chapter = media.Chapters[c];
+                ReportStep($"cutting chapter {c + 1} of {media.Chapters.Length}");
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
                     inputPath, chapter.Start, chapter.End, "m4a", ct);
                 temp.Add(chapterPath);
-                await heartbeat.PlaylistProgressedAsync(playlistId);
                 result.Add(new LocalTrack(chapterPath, chapter.End - chapter.Start, chapter.Title));
             }
             DeleteConsumed([inputPath], result.Select(t => t.Path));
@@ -326,9 +349,9 @@ public class PlaylistTransferOrchestrator(
                 var (start, end, title) = timeSegments
                     ? (total * i / planned, total * (i + 1) / planned, $"{item.BookTitle} ({i + 1})")
                     : (media.Chapters[i].Start, media.Chapters[i].End, media.Chapters[i].Title);
+                ReportStep($"cutting chapter {i - first + 1} of {last - first + 1}");
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(inputPath, start, end, "m4a", ct);
                 temp.Add(chapterPath);
-                await heartbeat.PlaylistProgressedAsync(playlistId);
                 tracks.Add(new LocalTrack(chapterPath, end - start, title));
             }
             DeleteConsumed([inputPath], tracks.Select(t => t.Path));
@@ -338,6 +361,7 @@ public class PlaylistTransferOrchestrator(
             PlaylistCapacity.ChapterTracks(item), grouping, item.BookTitle).Count == 1;
         if (!merge) return tracks;
 
+        ReportStep("joining the chapters");
         var mergedPath = await chapterExtractor.ConcatenateAsync(tracks.Select(t => t.Path).ToList(), "m4a", ct);
         temp.Add(mergedPath);
         DeleteConsumed(tracks.Select(t => t.Path), mergedPath);
@@ -367,6 +391,7 @@ public class PlaylistTransferOrchestrator(
         var parts = calculator.ProjectedTrackCount(new SourceTrack(track.Title, track.DurationSeconds, sizeBytes));
         if (parts <= 1) return [track];
 
+        ReportStep("splitting a long track");
         var segments = await chapterExtractor.SplitAsync(track.Path, track.DurationSeconds / parts, "m4a", ct);
         foreach (var segment in segments) temp.Add(segment);
         DeleteConsumed([track.Path], segments);
@@ -428,10 +453,45 @@ public class PlaylistTransferOrchestrator(
         await using (var fileStream = File.Create(path))
             await IdleTimeoutCopy.CopyAsync(
                 source, fileStream, timeouts.DownloadIdleTimeout, clock,
-                bytes => _ = heartbeat.PlaylistProgressedAsync(playlistId), ct);
+                bytes => _ = heartbeat.PlaylistProgressedAsync(playlistId, _lastStep), ct);
 
         return path;
     }
+
+    /// <summary>
+    /// Says what the card send is doing: stored with the heartbeat, and pushed to the card's set on
+    /// the Transfers page when the words change. Best effort, like the book transfer's live messages.
+    /// </summary>
+    private void ReportStep(string what)
+    {
+        var step = _bookPrefix.Length > 0 ? _bookPrefix + what : char.ToUpperInvariant(what[0]) + what[1..];
+        if (step != _lastStep)
+        {
+            _lastStep = step;
+            if (_playlist.CardSetId is { } cardSetId)
+                _ = PushStepAsync(cardSetId, _playlist.Id, _playlist.SetIndex, step);
+        }
+        _ = heartbeat.PlaylistProgressedAsync(_playlist.Id, step);
+    }
+
+    private async Task PushStepAsync(Guid cardSetId, Guid playlistId, int? setIndex, string step)
+    {
+        try
+        {
+            await cardSetNotifier.CardChangedAsync(new CardSetProgressUpdate(
+                cardSetId, playlistId, setIndex, PlaylistStatus.Transferring, null, step));
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not push the step of card {PlaylistId}", playlistId);
+        }
+    }
+
+    /// <summary>"uploading track 2 of 5" while the bytes go up, then Yoto's transcode percentage.</summary>
+    internal static string DescribeUpload(string track, int trackProgress) =>
+        trackProgress < YotoUploadProgress.TranscodeStart
+            ? $"uploading {track}"
+            : $"transcoding {track} on Yoto… {YotoUploadProgress.ToTranscodePercent(trackProgress)}%";
 
     /// <summary>
     /// The declared type sent to Yoto's transcoder, which trusts it rather than sniffing the bytes.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { fakeHub } from './fakeHub'
 import { mockBackend } from './helpers'
 
 function transfer(id: string, title: string, status: string, extra: Record<string, unknown> = {}) {
@@ -16,6 +17,8 @@ function transfer(id: string, title: string, status: string, extra: Record<strin
     yotoCardId: status === 'Completed' ? 'hLH5V2xQ9' : null,
     createdAt: '2026-12-01T10:00:00Z',
     completedAt: null,
+    currentStep: null,
+    lastProgressAt: null,
     tracks: [
       {
         id: `${id}-t1`,
@@ -173,4 +176,203 @@ test('with the hub unreachable, says live updates paused and reloads every 15 se
   await expect.poll(() => loads).toBe(before + 1)
   await page.clock.runFor(15_000)
   await expect.poll(() => loads).toBe(before + 2)
+})
+
+// #186: a running transfer showed only a bar, so a quiet phase looked stuck.
+test.describe('current step and last progress', () => {
+  const NOW = new Date('2026-12-12T15:00:00Z')
+  const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString()
+
+  async function serve(page: Page, transfers: unknown[], sets: unknown[] = []) {
+    await page.route(
+      (url) => url.pathname === '/api/transfers',
+      (route) => route.fulfill({ json: { results: transfers, total: transfers.length } }),
+    )
+    await page.route(
+      (url) => url.pathname === '/api/cardsets/sends',
+      (route) => route.fulfill({ json: { sets, olderCount: 0 } }),
+    )
+  }
+
+  function sendingSet(cardStatuses: string[], first: Record<string, unknown> = {}) {
+    return {
+      id: 'set-1',
+      name: 'The Sample Series',
+      absSeriesId: 's1',
+      absLibraryId: 'lib-1',
+      status: 'Sending',
+      cardCount: cardStatuses.length,
+      sentCount: 0,
+      lastActivityAt: minutesAgo(11),
+      cards: cardStatuses.map((status, i) => ({
+        playlistId: `p${i}`,
+        index: i,
+        title: `Card ${i + 1}`,
+        status,
+        yotoCardId: null,
+        errorMessage: null,
+        transferredAt: null,
+        bookTitles: [`Book ${i + 1}`],
+        currentStep: null,
+        lastProgressAt: null,
+        ...(i === 0 ? first : {}),
+      })),
+    }
+  }
+
+  /** WCAG contrast of an element's text against the white card, read from the rendered colours. */
+  async function contrastOf(page: Page, selector: string): Promise<number> {
+    return page
+      .locator(selector)
+      .first()
+      .evaluate((el) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 1
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+        const rgb = (color: string) => {
+          ctx.clearRect(0, 0, 1, 1)
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+          return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+        }
+        const luminance = (c: number[]) => {
+          const [r, g, b] = c.map((v) => {
+            const s = v / 255
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+          })
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        const text = luminance(rgb(getComputedStyle(el).color))
+        const white = 1
+        return (white + 0.05) / (text + 0.05)
+      })
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(NOW)
+  })
+
+  test('a page opened during a quiet phase shows the stored step and when it last moved', async ({
+    page,
+  }) => {
+    await fakeHub(page)
+    await serve(page, [
+      transfer('t1', 'The Single-File Book', 'DownloadingAudio', {
+        currentStep: 'Cutting chapter 12 of 39',
+        lastProgressAt: minutesAgo(4),
+      }),
+    ])
+    await page.goto('/transfers')
+
+    const card = page.locator('[data-test="transfer"]')
+    await expect(card.locator('[data-test="transfer-step"]')).toHaveText('Cutting chapter 12 of 39')
+    await expect(card.locator('[data-test="last-progress"]')).toHaveText('Last progress 4m ago')
+    await expect(page.locator('[data-test="live-updates-paused"]')).toHaveCount(0)
+  })
+
+  test('a live message replaces the stored step, and the track bar follows Yoto', async ({
+    page,
+  }) => {
+    const hub = await fakeHub(page)
+    await serve(page, [
+      transfer('t1', 'The Long Upload', 'UploadingToYoto', {
+        currentStep: 'Transcoding track 1/1 on Yoto…',
+        lastProgressAt: minutesAgo(2),
+      }),
+    ])
+    await page.goto('/transfers')
+    await hub.joined('t1')
+
+    hub.push('TransferProgress', {
+      transferId: 't1',
+      status: 'UploadingToYoto',
+      progressPercent: 45,
+      currentStep: 'Transcoding track 1/1 on Yoto… 45%',
+      errorMessage: null,
+      trackId: 't1-t1',
+      trackPhase: 'Transcoding',
+      trackPercent: 45,
+    })
+
+    await expect(page.locator('[data-test="transfer-step"]')).toHaveText(
+      'Transcoding track 1/1 on Yoto… 45%',
+    )
+    await expect(page.locator('[data-test="last-progress"]')).toHaveText('Last progress just now')
+    await expect(
+      page.getByRole('progressbar', { name: 'Track 1 of 1, Chapter One' }),
+    ).toHaveAttribute('aria-valuenow', '45')
+  })
+
+  test('ten quiet minutes show the amber warning, with readable contrast', async ({ page }) => {
+    await fakeHub(page)
+    await serve(page, [
+      transfer('t1', 'The Quiet Book', 'UploadingToYoto', {
+        currentStep: 'Transcoding track 1/1 on Yoto… 40%',
+        lastProgressAt: minutesAgo(12),
+      }),
+    ])
+    await page.goto('/transfers')
+
+    await expect(page.locator('[data-test="no-progress"]')).toHaveText('No progress for 12 minutes')
+    expect(await contrastOf(page, '[data-test="no-progress"]')).toBeGreaterThanOrEqual(4.5)
+    expect(await contrastOf(page, '[data-test="transfer-step"]')).toBeGreaterThanOrEqual(4.5)
+    const cancel = await page.getByRole('button', { name: 'Cancel The Quiet Book' }).boundingBox()
+    expect(cancel?.height).toBeGreaterThanOrEqual(44)
+  })
+
+  test('a queued card set says waiting to start, then the card it is sending', async ({ page }) => {
+    const hub = await fakeHub(page)
+    await serve(page, [], [sendingSet(['Queued', 'Queued'])])
+    await page.goto('/transfers')
+
+    const set = page.locator('[data-test="card-set"]')
+    await expect(set.locator('[data-test="card-set-status"]')).toHaveText('Waiting to start')
+    await hub.joined('set-1')
+
+    hub.push('CardSetProgress', {
+      cardSetId: 'set-1',
+      playlistId: 'p0',
+      cardIndex: 0,
+      status: 'Transferring',
+      errorMessage: null,
+      currentStep: 'Book 1 of 1: uploading track 2 of 9',
+    })
+
+    await expect(set.locator('[data-test="card-set-status"]')).toHaveText('Sending')
+    await expect(set.locator('[data-test="card-set-step"]')).toHaveText(
+      'Sending card 1 of 2 · Book 1 of 1: uploading track 2 of 9',
+    )
+    expect(await contrastOf(page, '[data-test="card-set-status"]')).toBeGreaterThanOrEqual(4.5)
+  })
+
+  test.describe('on a 375px phone', () => {
+    test.use({ viewport: { width: 375, height: 740 } })
+
+    test('the step, the warning and a sending set fit without scrolling sideways', async ({
+      page,
+    }) => {
+      await fakeHub(page)
+      await serve(
+        page,
+        [
+          transfer('t1', 'The Quiet Book', 'UploadingToYoto', {
+            currentStep: 'Transcoding track 12/39 on Yoto… 40%',
+            lastProgressAt: minutesAgo(12),
+          }),
+        ],
+        [
+          sendingSet(['Transferring', 'Queued'], {
+            currentStep: 'Book 2 of 3: transcoding track 4 of 9, part 2 of 3 on Yoto… 40%',
+            lastProgressAt: minutesAgo(1),
+          }),
+        ],
+      )
+      await page.goto('/transfers')
+
+      await expect(page.locator('[data-test="no-progress"]').first()).toBeVisible()
+      await expect(page.locator('[data-test="card-set-step"]')).toBeVisible()
+      const fits = await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)
+      expect(fits).toBe(true)
+    })
+  })
 })

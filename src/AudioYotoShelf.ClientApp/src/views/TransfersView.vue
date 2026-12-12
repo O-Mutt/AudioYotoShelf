@@ -10,6 +10,14 @@ import LoadError from '@/components/common/LoadError.vue'
 import { cardSetApi, transferApi } from '@/services/api'
 import { cardSetQueryFor, timeAgo } from '@/utils/cardSetSends'
 import { errorMessage } from '@/utils/errors'
+import { deriveTrackRows } from '@/utils/trackStates'
+import {
+  cardSetPhase,
+  currentTrackProgress,
+  lastProgressMs,
+  noProgressWarning,
+  sinceText,
+} from '@/utils/transferProgress'
 import {
   isActiveTransfer as isActive,
   TRANSFER_STATUS_OPTIONS,
@@ -64,9 +72,9 @@ const joinedSets = new Set<string>()
 // page closes, so the hub client does not keep rejoining it after every reconnect.
 const joinedTransfers = new Set<string>()
 
-// Track last SignalR update time per transfer for the activity indicator
+// When this page last heard from each transfer, and what it said, e.g. "Cutting chapter 12 of 39".
+// The stored step and time from the API stand in until the first live message.
 const lastUpdateTime = ref<Record<string, number>>({})
-// What the server last said it is doing per transfer, e.g. "Transcoding track 2/17 on Yoto… 55%".
 const liveStep = ref<Record<string, string | null>>({})
 const now = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval>
@@ -110,6 +118,13 @@ watch(reconnectedAt, () => {
 // A transfer or a card set send was queued or ended (possibly from another page) — refresh both.
 watch(listChangedAt, refreshQuietly)
 
+// What was heard live goes stale while the hub is down; the stored values read by the polls take over.
+watch(liveUpdatesPaused, (paused) => {
+  if (!paused) return
+  liveStep.value = {}
+  lastUpdateTime.value = {}
+})
+
 onUnmounted(() => {
   unmounted = true
   clearInterval(nowTimer)
@@ -124,15 +139,26 @@ watch(cardSetUpdate, (update) => {
   const set = cardSets.value.find((s) => s.id === update.cardSetId)
   const card = set?.cards.find((c) => c.playlistId === update.playlistId)
   if (!set || !card) return
+  now.value = Date.now()
+  if (update.currentStep) {
+    // A step push says what a sending card is doing. It can arrive after the push that the card is
+    // on Yoto, so it only moves a queued card on and never takes a card back from another status.
+    if (card.status === 'Queued') card.status = 'Transferring'
+    if (card.status !== 'Transferring') return
+    card.currentStep = update.currentStep
+    card.lastProgressAt = new Date(now.value).toISOString()
+    return
+  }
   const wasDone = set.cards.every((c) => c.status === 'Transferred')
   const cardWasFailed = card.status === 'Failed'
   card.status = update.status
   card.errorMessage = update.errorMessage
+  if (update.status === 'Transferring') card.lastProgressAt = new Date(now.value).toISOString()
+  else card.currentStep = null
   set.sentCount = set.cards.filter((c) => c.status === 'Transferred').length
   if (update.status === 'Failed' && !cardWasFailed) void announce(`${card.title} failed`)
   else if (!wasDone && set.sentCount === set.cards.length) void announce(`${set.name} is on Yoto`)
-  set.lastActivityAt = new Date().toISOString()
-  now.value = Date.now()
+  set.lastActivityAt = new Date(now.value).toISOString()
 })
 
 function onFilterChange() {
@@ -271,6 +297,10 @@ function toggleOlderSets() {
   void loadCardSets()
 }
 
+function isWaiting(cardSetId: string): boolean {
+  return cardSetProgress.value[cardSetId]?.waiting ?? false
+}
+
 function toggleSet(cardSetId: string) {
   expandedSets.value[cardSetId] = !expandedSets.value[cardSetId]
 }
@@ -329,6 +359,10 @@ async function handleRetry(transferId: string, title: string) {
       t.status = 'Pending'
       t.progressPercent = 0
       t.errorMessage = null
+      t.currentStep = null
+      t.lastProgressAt = null
+      delete liveStep.value[transferId]
+      delete lastUpdateTime.value[transferId]
     }
     await watchTransfer(transferId)
   } catch {
@@ -417,14 +451,72 @@ function canDelete(status: TransferStatus): boolean {
   return status === 'Failed' || status === 'Cancelled'
 }
 
-function timeSinceUpdate(transferId: string): string | null {
-  const t = lastUpdateTime.value[transferId]
-  if (!t) return null
-  const secs = Math.round((now.value - t) / 1000)
-  if (secs < 15) return 'just now'
-  if (secs < 60) return `${secs}s ago`
-  return `${Math.round(secs / 60)}m ago`
+interface ProgressView {
+  /** What the run is doing, in words. */
+  step: string | null
+  /** "Last progress 4m ago", or null when nothing is known yet. */
+  lastProgress: string | null
+  /** "No progress for 12 minutes" once it has been quiet for 10 minutes. */
+  warning: string | null
 }
+
+interface TransferProgressView extends ProgressView {
+  /** The current track's own bar, while Yoto transcodes it. */
+  track: { label: string; percent: number } | null
+}
+
+function progressView(step: string | null, lastMs: number | null, waiting: boolean): ProgressView {
+  // A queued run has made no progress yet, and may wait behind another for longer than 10 minutes.
+  if (waiting) return { step: 'Waiting to start', lastProgress: null, warning: null }
+  return {
+    step,
+    lastProgress: lastMs === null ? null : `Last progress ${sinceText(lastMs, now.value)}`,
+    warning: noProgressWarning(lastMs, now.value),
+  }
+}
+
+const transferProgress = computed<Record<string, TransferProgressView>>(() =>
+  Object.fromEntries(
+    transfers.value
+      .filter((t) => isActive(t.status))
+      .map((t) => {
+        const rows = deriveTrackRows(t.status, t.tracks, trackStates.value[t.id] ?? {})
+        const track = currentTrackProgress(rows)
+        const view: TransferProgressView = {
+          ...progressView(
+            liveStep.value[t.id] ?? t.currentStep,
+            lastProgressMs(lastUpdateTime.value[t.id], t.lastProgressAt),
+            t.status === 'Pending',
+          ),
+          track: track && {
+            label: `Track ${track.row.number} of ${rows.length}, ${track.row.title}`,
+            percent: track.percent,
+          },
+        }
+        return [t.id, view]
+      }),
+  ),
+)
+
+interface CardSetProgressView extends ProgressView {
+  /** Every card not yet on Yoto is queued: no worker has taken the set yet. */
+  waiting: boolean
+}
+
+const cardSetProgress = computed<Record<string, CardSetProgressView | null>>(() =>
+  Object.fromEntries(
+    cardSets.value.map((set) => {
+      const phase = cardSetPhase(set)
+      if (!phase) return [set.id, null]
+      if (phase.kind === 'waiting')
+        return [set.id, { ...progressView(null, null, true), waiting: true }]
+      const sending = `Sending card ${phase.position} of ${phase.count}`
+      const step = phase.card.currentStep ? `${sending} · ${phase.card.currentStep}` : sending
+      const lastMs = lastProgressMs(undefined, phase.card.lastProgressAt)
+      return [set.id, { ...progressView(step, lastMs, false), waiting: false }]
+    }),
+  ),
+)
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, {
@@ -521,7 +613,7 @@ function formatDate(iso: string): string {
           >
             <div class="flex items-center gap-2 flex-wrap">
               <span
-                v-if="set.status === 'Sending'"
+                v-if="set.status === 'Sending' && !isWaiting(set.id)"
                 data-test="activity-dot"
                 aria-hidden="true"
                 class="inline-block w-2 h-2 rounded-full bg-yoto-blue animate-pulse motion-reduce:animate-none flex-shrink-0"
@@ -530,9 +622,11 @@ function formatDate(iso: string): string {
               <span
                 data-test="card-set-status"
                 class="px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"
-                :class="setStatusColor(set.status)"
+                :class="
+                  isWaiting(set.id) ? 'bg-gray-100 text-gray-600' : setStatusColor(set.status)
+                "
               >
-                {{ setStatusLabel(set.status) }}
+                {{ isWaiting(set.id) ? 'Waiting to start' : setStatusLabel(set.status) }}
               </span>
             </div>
             <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
@@ -555,6 +649,30 @@ function formatDate(iso: string): string {
           >
             View series <span aria-hidden="true">→</span>
           </router-link>
+        </div>
+
+        <!-- Outside the toggle, so the words that change while a card is sent are not its name. -->
+        <div
+          v-if="cardSetProgress[set.id] && !isWaiting(set.id)"
+          class="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs"
+        >
+          <p data-test="card-set-step" class="min-w-0 break-words text-gray-600">
+            {{ cardSetProgress[set.id]!.step }}
+          </p>
+          <p
+            v-if="cardSetProgress[set.id]!.warning"
+            data-test="no-progress"
+            class="font-medium text-amber-800"
+          >
+            {{ cardSetProgress[set.id]!.warning }}
+          </p>
+          <p
+            v-else-if="cardSetProgress[set.id]!.lastProgress"
+            data-test="last-progress"
+            class="text-gray-500"
+          >
+            {{ cardSetProgress[set.id]!.lastProgress }}
+          </p>
         </div>
 
         <ol v-if="expandedSets[set.id]" data-test="card-set-cards" class="mt-3 space-y-2">
@@ -732,17 +850,44 @@ function formatDate(iso: string): string {
               :style="{ width: `${transfer.progressPercent}%` }"
             />
           </div>
+          <!-- The current track's own bar: one track can take many minutes at Yoto. -->
+          <div
+            v-if="transferProgress[transfer.id]?.track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="transferProgress[transfer.id]!.track!.percent"
+            :aria-label="transferProgress[transfer.id]!.track!.label"
+            data-test="track-progress"
+            class="mt-1 w-full bg-gray-100 rounded-full h-1"
+          >
+            <div
+              class="bg-yoto-blue h-1 rounded-full transition-all duration-300 motion-reduce:transition-none"
+              :style="{ width: `${transferProgress[transfer.id]!.track!.percent}%` }"
+            />
+          </div>
           <p
-            v-if="liveStep[transfer.id]"
+            v-if="transferProgress[transfer.id]?.step"
             data-test="transfer-step"
             class="mt-1 text-xs text-gray-600 break-words"
           >
-            {{ liveStep[transfer.id] }}
+            {{ transferProgress[transfer.id]!.step }}
           </p>
-          <div class="flex items-center justify-between mt-1">
-            <p class="text-xs text-gray-500">{{ transfer.progressPercent }}%</p>
-            <p v-if="timeSinceUpdate(transfer.id)" class="text-xs text-gray-500">
-              Updated {{ timeSinceUpdate(transfer.id) }}
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4 mt-1 text-xs">
+            <p class="text-gray-500">{{ transfer.progressPercent }}%</p>
+            <p
+              v-if="transferProgress[transfer.id]?.warning"
+              data-test="no-progress"
+              class="font-medium text-amber-800"
+            >
+              {{ transferProgress[transfer.id]!.warning }}
+            </p>
+            <p
+              v-else-if="transferProgress[transfer.id]?.lastProgress"
+              data-test="last-progress"
+              class="text-gray-500"
+            >
+              {{ transferProgress[transfer.id]!.lastProgress }}
             </p>
           </div>
         </div>
@@ -822,7 +967,7 @@ function formatDate(iso: string): string {
     <!-- Pagination -->
     <div
       v-if="!isLoading && !loadError && totalTransfers > 20"
-      class="flex justify-center space-x-2 pt-4"
+      class="flex items-center justify-center space-x-2 pt-4"
     >
       <button
         @click="loadTransfers(currentPage - 1)"

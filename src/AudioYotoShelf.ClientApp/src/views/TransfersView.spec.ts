@@ -87,6 +87,8 @@ function transfer(status: TransferStatus, uploadedTracks = 1, trackCount = 3): T
     yotoCardId: null,
     createdAt: '2026-09-20T19:11:22Z',
     completedAt: null,
+    currentStep: null,
+    lastProgressAt: null,
     tracks: Array.from({ length: trackCount }, (_, i) => ({
       id: `track-${i}`,
       chapterTitle: `Chapter ${i + 1}`,
@@ -139,6 +141,8 @@ function cardSet(status: CardSetSend['status'], extra: Partial<CardSetSend> = {}
         yotoCardId: null,
         errorMessage: null,
         transferredAt: null,
+        currentStep: null,
+        lastProgressAt: null,
         bookTitles: ['Pups Save the Day', 'Ready for Action'],
       },
       {
@@ -149,6 +153,8 @@ function cardSet(status: CardSetSend['status'], extra: Partial<CardSetSend> = {}
         yotoCardId: null,
         errorMessage: null,
         transferredAt: null,
+        currentStep: null,
+        lastProgressAt: null,
         bookTitles: ['Pups Save Christmas'],
       },
     ],
@@ -954,5 +960,240 @@ describe('TransfersView transfer groups', () => {
 
     expect(signalR.joinTransfer).not.toHaveBeenCalled()
     expect(signalR.leaveTransfer).not.toHaveBeenCalled()
+  })
+})
+
+// A running transfer looked stuck: the step and the time came only from live messages, and a card
+// set counted as sending while no worker had it (#186). Time is vitest's fake clock.
+describe('TransfersView progress, step and quiet warning', () => {
+  const NOW = new Date('2026-12-12T15:00:00Z')
+  const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString()
+  const isConnected = () => signalR.isConnected as unknown as Ref<boolean>
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+    isConnected().value = true
+    ;(signalR.progressUpdates as unknown as Ref<Map<string, unknown>>).value = new Map()
+    ;(signalR.trackStates as unknown as Ref<Record<string, unknown>>).value = {}
+    ;(signalR.cardSetUpdate as unknown as Ref<unknown>).value = null
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    isConnected().value = true
+  })
+
+  function running(extra: Partial<TransferResponse> = {}): TransferResponse {
+    return { ...transfer('DownloadingAudio', 0, 0), progressPercent: 14, ...extra }
+  }
+
+  it('shows the stored step and last progress on load, before any live message', async () => {
+    const wrapper = await mountWith(
+      running({ currentStep: 'Cutting chapter 12 of 39', lastProgressAt: minutesAgo(4) }),
+    )
+
+    expect(wrapper.get('[data-test="transfer-step"]').text()).toBe('Cutting chapter 12 of 39')
+    expect(wrapper.get('[data-test="last-progress"]').text()).toBe('Last progress 4m ago')
+  })
+
+  it('takes the live step and time over the stored ones once a message arrives', async () => {
+    const wrapper = await mountWith(
+      running({ currentStep: 'Cutting chapter 12 of 39', lastProgressAt: minutesAgo(4) }),
+    )
+
+    pushLiveUpdate({ status: 'DownloadingAudio', currentStep: 'Cutting chapter 13 of 39' })
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="transfer-step"]').text()).toBe('Cutting chapter 13 of 39')
+    expect(wrapper.get('[data-test="last-progress"]').text()).toBe('Last progress just now')
+  })
+
+  it('counts the time since the last progress up as the page stays open', async () => {
+    const wrapper = await mountWith(running({ lastProgressAt: minutesAgo(0) }))
+
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+
+    expect(wrapper.get('[data-test="last-progress"]').text()).toBe('Last progress 3m ago')
+  })
+
+  it('warns in amber, without a live region, after 10 minutes with no progress', async () => {
+    const wrapper = await mountWith(running({ lastProgressAt: minutesAgo(9) }))
+    expect(wrapper.find('[data-test="no-progress"]').exists()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+
+    const warning = wrapper.get('[data-test="no-progress"]')
+    expect(warning.text()).toBe('No progress for 12 minutes')
+    expect(warning.classes()).toContain('text-amber-800')
+    expect(warning.attributes('role')).toBeUndefined()
+    expect(wrapper.find('[data-test="last-progress"]').exists()).toBe(false)
+  })
+
+  it('drops the warning when progress comes back', async () => {
+    const wrapper = await mountWith(running({ lastProgressAt: minutesAgo(15) }))
+    expect(wrapper.find('[data-test="no-progress"]').exists()).toBe(true)
+
+    pushLiveUpdate({ status: 'DownloadingAudio', currentStep: 'Cutting chapter 14 of 39' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="no-progress"]').exists()).toBe(false)
+  })
+
+  it('says a queued transfer is waiting to start, with no time and no warning', async () => {
+    const wrapper = await mountWith(
+      running({ status: 'Pending', currentStep: null, lastProgressAt: minutesAgo(45) }),
+    )
+
+    expect(wrapper.get('[data-test="transfer-step"]').text()).toBe('Waiting to start')
+    expect(wrapper.find('[data-test="last-progress"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="no-progress"]').exists()).toBe(false)
+  })
+
+  it('shows no step, time or warning for a transfer that ended', async () => {
+    const wrapper = await mountWith({
+      ...transfer('Failed'),
+      currentStep: 'Cutting chapter 12 of 39',
+      lastProgressAt: minutesAgo(45),
+    })
+
+    expect(wrapper.find('[data-test="transfer-step"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="no-progress"]').exists()).toBe(false)
+  })
+
+  it('shows the stored values again while the hub is down, not the last live ones', async () => {
+    const wrapper = await mountWith(
+      running({ currentStep: 'Cutting chapter 12 of 39', lastProgressAt: minutesAgo(1) }),
+    )
+    pushLiveUpdate({ status: 'DownloadingAudio', currentStep: 'Cutting chapter 13 of 39' })
+    await flushPromises()
+
+    isConnected().value = false
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="transfer-step"]').text()).toBe('Cutting chapter 12 of 39')
+    expect(wrapper.get('[data-test="last-progress"]').text()).toBe('Last progress 1m ago')
+  })
+
+  it("shows a thin bar for the current track's percent while Yoto transcodes it", async () => {
+    const wrapper = await mountWith(transfer('UploadingToYoto', 1, 3))
+    expect(wrapper.find('[data-test="track-progress"]').exists()).toBe(false)
+
+    ;(signalR.trackStates as unknown as Ref<Record<string, unknown>>).value = {
+      [TRANSFER_ID]: { 'track-1': { phase: 'Transcoding', percent: 45 } },
+    }
+    await flushPromises()
+
+    const bar = wrapper.get('[data-test="track-progress"]')
+    expect(bar.attributes('role')).toBe('progressbar')
+    expect(bar.attributes('aria-valuenow')).toBe('45')
+    expect(bar.attributes('aria-label')).toBe('Track 2 of 3, Chapter 2')
+    expect(bar.get('div').attributes('style')).toContain('width: 45%')
+  })
+
+  it('announces no step change', async () => {
+    const wrapper = await mountWith(running())
+
+    pushLiveUpdate({ status: 'DownloadingAudio', currentStep: 'Cutting chapter 1 of 39' })
+    await flushPromises()
+    pushLiveUpdate({ status: 'DownloadingAudio', currentStep: 'Cutting chapter 2 of 39' })
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="live-announcement"]').text()).toBe('')
+  })
+
+  describe('card sets', () => {
+    function queued(): CardSetSend {
+      const set = cardSet('Sending')
+      return { ...set, cards: set.cards.map((c) => ({ ...c, status: 'Queued' as const })) }
+    }
+
+    function pushCard(update: Partial<CardSetProgressUpdate>) {
+      ;(signalR.cardSetUpdate as unknown as Ref<CardSetProgressUpdate>).value = {
+        cardSetId: SET_ID,
+        playlistId: 'card-1',
+        cardIndex: 0,
+        status: 'Transferring',
+        errorMessage: null,
+        ...update,
+      }
+    }
+
+    it('says a set whose cards are all queued is waiting to start, not sending', async () => {
+      const wrapper = await mountWith(null, [queued()])
+
+      const row = wrapper.get('[data-test="card-set"]')
+      expect(row.get('[data-test="card-set-status"]').text()).toBe('Waiting to start')
+      expect(row.find('[data-test="activity-dot"]').exists()).toBe(false)
+      expect(row.find('[data-test="card-set-step"]').exists()).toBe(false)
+    })
+
+    it('says which card is going, with its stored step and last progress', async () => {
+      const set = cardSet('Sending')
+      set.cards[0] = {
+        ...set.cards[0],
+        currentStep: 'Book 2 of 5: uploading track 4 of 9',
+        lastProgressAt: minutesAgo(2),
+      }
+      const wrapper = await mountWith(null, [set])
+
+      const row = wrapper.get('[data-test="card-set"]')
+      expect(row.get('[data-test="card-set-status"]').text()).toBe('Sending')
+      expect(row.get('[data-test="card-set-step"]').text()).toBe(
+        'Sending card 1 of 2 · Book 2 of 5: uploading track 4 of 9',
+      )
+      expect(row.get('[data-test="last-progress"]').text()).toBe('Last progress 2m ago')
+    })
+
+    it('moves from waiting to sending on the first push, and shows each pushed step', async () => {
+      const wrapper = await mountWith(null, [queued()])
+
+      pushCard({ currentStep: 'Book 1 of 5: downloading from Audiobookshelf' })
+      await flushPromises()
+
+      const row = wrapper.get('[data-test="card-set"]')
+      expect(row.get('[data-test="card-set-status"]').text()).toBe('Sending')
+      expect(row.get('[data-test="card-set-step"]').text()).toBe(
+        'Sending card 1 of 2 · Book 1 of 5: downloading from Audiobookshelf',
+      )
+      expect(row.get('[data-test="last-progress"]').text()).toBe('Last progress just now')
+      expect(wrapper.get('[data-test="live-announcement"]').text()).toBe('')
+    })
+
+    it('does not take a card back from On Yoto for a step push that arrives late', async () => {
+      const wrapper = await mountWith(null, [cardSet('Sending')])
+      pushCard({ status: 'Transferred' })
+      await flushPromises()
+
+      pushCard({ currentStep: 'Creating the Yoto card' })
+      await flushPromises()
+      await wrapper.get('[data-test="card-set"] button').trigger('click')
+
+      expect(wrapper.findAll('[data-test="card-status"]')[0].text()).toBe('On Yoto')
+    })
+
+    it('warns when the card being sent has made no progress for 10 minutes', async () => {
+      const set = cardSet('Sending')
+      set.cards[0] = { ...set.cards[0], lastProgressAt: minutesAgo(11) }
+      const wrapper = await mountWith(null, [set])
+
+      expect(wrapper.get('[data-test="card-set"] [data-test="no-progress"]').text()).toBe(
+        'No progress for 11 minutes',
+      )
+    })
+
+    it('uses no text lighter than gray-500 in any of these states', async () => {
+      const set = cardSet('Sending')
+      set.cards[0] = { ...set.cards[0], lastProgressAt: minutesAgo(11) }
+      const wrapper = await mountWith(running({ lastProgressAt: minutesAgo(12) }), [
+        set,
+        { ...queued(), id: 'set-2' },
+      ])
+
+      expect(wrapper.html()).not.toMatch(/text-gray-[34]00/)
+    })
   })
 })
