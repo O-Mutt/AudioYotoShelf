@@ -38,4 +38,16 @@ describe('main.css shared controls', () => {
       expect.arrayContaining(['min-h-11', 'disabled:bg-gray-100', 'disabled:text-gray-500']),
     )
   })
+
+  it('.input-field keeps an outline that forced-colors mode can draw on focus', () => {
+    // forced-colors mode removes box shadows, so the ring alone shows nothing in high contrast.
+    expect(utilities('.input-field')).toEqual(
+      expect.arrayContaining(['focus:outline-hidden', 'focus:ring-2']),
+    )
+    expect(utilities('.input-field')).not.toContain('focus:outline-none')
+  })
+
+  it('defines no unused yoto-purple colour', () => {
+    expect(css).not.toContain('yoto-purple')
+  })
 })

@@ -31,7 +31,7 @@ test.describe('on a 375px phone', () => {
     await menuButton.click()
     await expect(menuButton).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('link', { name: 'Transfers' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Logout' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
 
     await menuButton.click()
     await expect(page.getByRole('link', { name: 'Transfers' })).toBeHidden()
@@ -55,6 +55,37 @@ test.describe('on a 375px phone', () => {
 
     await expect(menuButton).toHaveAttribute('aria-expanded', 'false')
     await expect(menuButton).toBeFocused()
+  })
+
+  test('Tab through the open menu shows a yoto-blue outline on each stop', async ({ page }) => {
+    await signIn(page)
+    const menuButton = page.getByRole('button', { name: 'Menu' })
+    await menuButton.click()
+
+    const outline = () =>
+      page.evaluate(() => {
+        const style = getComputedStyle(document.activeElement!)
+        return {
+          name: document.activeElement!.textContent!.trim(),
+          style: style.outlineStyle,
+          color: style.outlineColor,
+        }
+      })
+    // #2f74c0, the yoto-blue theme colour.
+    const yotoBlue = 'rgb(47, 116, 192)'
+
+    await menuButton.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    expect(await outline()).toMatchObject({ style: 'solid', color: yotoBlue })
+
+    const names: string[] = []
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab')
+      const stop = await outline()
+      expect(stop).toMatchObject({ style: 'solid', color: yotoBlue })
+      names.push(stop.name)
+    }
+    expect(names).toEqual(['Library', 'Transfers', 'Settings', 'Log out'])
   })
 
   test('every shared button is at least 44px tall', async ({ page }) => {
@@ -106,6 +137,35 @@ test('Skip to content is the first tab stop and moves focus to the main content'
   await page.keyboard.press('Enter')
 
   await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeFocused()
+})
+
+test('a focused text field keeps an outline with forced colors on', async ({ page }) => {
+  await mockBackend(page)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await page.goto('/')
+
+  const field = page.locator('input[type="url"]')
+  await field.focus()
+
+  const style = await field.evaluate((el) => {
+    const s = getComputedStyle(el)
+    return { style: s.outlineStyle, width: s.outlineWidth }
+  })
+  expect(style).toEqual({ style: 'solid', width: '2px' })
+})
+
+test('a home screen icon is linked and served as a 180px PNG', async ({ page }) => {
+  await mockBackend(page)
+  await page.goto('/')
+
+  const href = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href')
+  expect(href).toBe('/apple-touch-icon.png')
+  const icon = await page.request.get(href!)
+  expect(icon.ok()).toBe(true)
+  expect(icon.headers()['content-type']).toBe('image/png')
+  const png = await icon.body()
+  // The IHDR chunk holds the width and height as big-endian 32-bit numbers at bytes 16 and 20.
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([180, 180])
 })
 
 test('the browser tab uses the AudioYotoShelf icon and theme colour', async ({ page }) => {

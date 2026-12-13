@@ -152,15 +152,15 @@ const statusNeedsAction = computed(
             v-if="connectionStore.isAbsConnected"
             type="button"
             @click="logout"
-            class="hidden md:inline-flex items-center min-h-11 px-2 rounded-lg text-sm text-gray-500 hover:text-yoto-red focus-visible:outline-2 focus-visible:outline-yoto-blue"
+            class="hidden md:inline-flex items-center min-h-11 px-2 rounded-lg text-sm text-gray-500 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-yoto-blue"
           >
-            Logout
+            Log out
           </button>
 
           <button
             type="button"
             ref="menuButton"
-            class="md:hidden -mr-2 p-2.5 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100"
+            class="md:hidden -mr-2 p-2.5 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-yoto-blue"
             :aria-expanded="menuOpen"
             :aria-controls="menuId"
             aria-label="Menu"
@@ -202,13 +202,13 @@ const statusNeedsAction = computed(
         v-for="link in links"
         :key="link.to"
         :to="link.to"
-        class="flex items-center min-h-11 rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium aria-[current=page]:bg-yoto-blue/10 aria-[current=page]:text-yoto-blue"
+        class="flex items-center min-h-11 rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium aria-[current=page]:bg-yoto-blue/10 aria-[current=page]:text-yoto-blue focus-visible:outline-2 focus-visible:outline-yoto-blue"
       >
         {{ link.label }}
       </router-link>
       <router-link
         to="/settings"
-        class="flex items-center min-h-11 rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium aria-[current=page]:bg-yoto-blue/10 aria-[current=page]:text-yoto-blue"
+        class="flex items-center min-h-11 rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium aria-[current=page]:bg-yoto-blue/10 aria-[current=page]:text-yoto-blue focus-visible:outline-2 focus-visible:outline-yoto-blue"
       >
         Settings
       </router-link>
@@ -220,9 +220,9 @@ const statusNeedsAction = computed(
           v-if="connectionStore.isAbsConnected"
           type="button"
           @click="logout"
-          class="ml-auto min-h-11 text-sm text-gray-500 hover:text-yoto-red"
+          class="ml-auto inline-flex items-center min-h-11 px-2 rounded-lg text-sm text-gray-500 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-yoto-blue"
         >
-          Logout
+          Log out
         </button>
       </div>
     </div>

@@ -74,7 +74,7 @@ describe('AppNav', () => {
     expect(shown()).toBe(true)
     expect(menu.text()).toContain('Library')
     expect(menu.text()).toContain('My Cards')
-    expect(menu.text()).toContain('Logout')
+    expect(menu.text()).toContain('Log out')
 
     await button.trigger('click')
     expect(button.attributes('aria-expanded')).toBe('false')
@@ -168,7 +168,7 @@ describe('AppNav', () => {
     },
   )
 
-  it('gives the logo, the page links and the desktop Logout the same focus outline', async () => {
+  it('gives the logo, the page links and the desktop Log out the same focus outline', async () => {
     const nav = await mountNav()
 
     const logo = nav.wrapper.find('a[href="/"]')
@@ -178,8 +178,44 @@ describe('AppNav', () => {
     for (const el of [logo, ...desktopLinks, logout]) {
       expect(el.classes()).toContain('focus-visible:outline-yoto-blue')
     }
-    expect(logout.text()).toBe('Logout')
+    expect(logout.text()).toBe('Log out')
     expect(logout.classes()).toEqual(expect.arrayContaining(['min-h-11', 'px-2']))
+  })
+
+  it('gives the phone menu button, its links and its Log out the same focus outline', async () => {
+    const nav = await mountNav({ isAdmin: true })
+
+    const menuButton = nav.wrapper.find('button[aria-label="Menu"]')
+    const menuLinks = nav.wrapper.findAll('#app-nav-menu a')
+    const logout = nav.wrapper.find('#app-nav-menu button')
+    expect(menuLinks.map((a) => a.text())).toEqual([
+      'Library',
+      'Transfers',
+      'My Cards',
+      'Admin',
+      'Settings',
+    ])
+    for (const el of [menuButton, ...menuLinks, logout]) {
+      expect(el.classes()).toEqual(
+        expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-yoto-blue']),
+      )
+    }
+    // Padding keeps the outline off the text.
+    expect(logout.classes()).toEqual(
+      expect.arrayContaining(['inline-flex', 'items-center', 'px-2', 'rounded-lg', 'min-h-11']),
+    )
+  })
+
+  it('says "Log out" on desktop and phone and does not turn it red on hover', async () => {
+    const nav = await mountNav()
+
+    const logouts = nav.wrapper.findAll('button').filter((b) => b.text().includes('Log'))
+    expect(logouts).toHaveLength(2)
+    for (const logout of logouts) {
+      expect(logout.text()).toBe('Log out')
+      expect(logout.classes()).toContain('hover:text-gray-900')
+      expect(logout.classes().some((c) => c.includes('yoto-red'))).toBe(false)
+    }
   })
 
   it('keeps My Cards while Yoto needs a reconnect, so the page can offer it', async () => {

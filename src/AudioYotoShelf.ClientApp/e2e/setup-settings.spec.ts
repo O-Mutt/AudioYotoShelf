@@ -59,7 +59,7 @@ test('Settings keeps Log out in an Account section', async ({ page }) => {
 
   await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Danger Zone' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button', { name: 'Log out' })).toBeVisible()
 })
 
 test('a refused Yoto sign-in reads as a sentence on Setup, and a reload does not show it again', async ({
@@ -91,7 +91,7 @@ test('the Log out confirm button is the blue primary one, not red', async ({ pag
   await mockBackend(page, { signedIn: true })
   await page.goto('/settings')
 
-  await page.getByRole('button', { name: 'Log out' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Log out' }).click()
   const confirm = page.getByRole('dialog').getByRole('button', { name: 'Log out' })
   await expect(confirm).toHaveClass(/btn-primary/)
   await expect(confirm).not.toHaveClass(/btn-danger/)
