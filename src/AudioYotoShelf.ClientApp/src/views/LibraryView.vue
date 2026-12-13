@@ -128,7 +128,7 @@ async function handleBatchTransfer() {
   const ok = await confirm({
     title: `Transfer ${ids.length} book${ids.length > 1 ? 's' : ''} to Yoto?`,
     message: `This will create ${ids.length} Yoto MYO card${ids.length > 1 ? 's' : ''}. Each book will be queued as a separate transfer.`,
-    confirmText: 'Transfer All',
+    confirmText: 'Transfer all',
     variant: 'primary',
   })
   if (!ok) return
@@ -141,7 +141,7 @@ async function handleBatchTransfer() {
     toast.success(`Queued ${data.queued} transfer${data.queued > 1 ? 's' : ''}`)
     clearSelection()
   } catch {
-    toast.error('Failed to queue batch transfer')
+    toast.error('Could not queue the transfers. Try again.')
   } finally {
     isBatchTransferring.value = false
   }
@@ -185,8 +185,9 @@ const CARD_FOCUS =
       <h1 class="text-2xl font-bold text-gray-900">Library</h1>
 
       <div class="flex flex-wrap items-center gap-3">
-        <!-- Library selector -->
+        <!-- A picker with one option is noise: show it only when there is a choice. -->
         <select
+          v-if="libraryStore.libraries.length > 1"
           v-model="libraryStore.selectedLibraryId"
           aria-label="Library"
           @change="libraryStore.selectLibrary(($event.target as HTMLSelectElement).value)"
@@ -198,12 +199,12 @@ const CARD_FOCUS =
         </select>
 
         <!-- View mode toggle -->
-        <div class="flex bg-gray-100 rounded-lg p-1">
+        <div class="flex bg-gray-100 rounded-lg p-1" role="group" aria-label="Show">
           <button
             type="button"
             :aria-pressed="libraryStore.viewMode === 'books'"
             @click="libraryStore.viewMode = 'books'"
-            class="min-h-11 px-3 rounded-md text-sm font-medium transition-colors"
+            class="min-h-11 px-3 rounded-md text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             :class="
               libraryStore.viewMode === 'books'
                 ? 'bg-white shadow-sm text-yoto-blue'
@@ -216,7 +217,7 @@ const CARD_FOCUS =
             type="button"
             :aria-pressed="libraryStore.viewMode === 'series'"
             @click="libraryStore.viewMode = 'series'"
-            class="min-h-11 px-3 rounded-md text-sm font-medium transition-colors"
+            class="min-h-11 px-3 rounded-md text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             :class="
               libraryStore.viewMode === 'series'
                 ? 'bg-white shadow-sm text-yoto-blue'
@@ -254,7 +255,7 @@ const CARD_FOCUS =
           v-model="libraryStore.searchQuery"
           type="search"
           aria-label="Search books"
-          placeholder="Search by title, author..."
+          placeholder="Search by title or author…"
           class="input-field min-h-11 pl-10 pr-11 w-full placeholder:text-gray-500"
         />
         <button
@@ -262,7 +263,7 @@ const CARD_FOCUS =
           type="button"
           aria-label="Clear search"
           @click="libraryStore.clearSearch()"
-          class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center min-h-11 min-w-11 rounded-lg text-gray-500 hover:text-gray-700 transition-colors"
+          class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center min-h-11 min-w-11 rounded-lg text-gray-500 hover:text-gray-700 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
         >
           <svg
             aria-hidden="true"
@@ -298,7 +299,7 @@ const CARD_FOCUS =
           :aria-label="sortDirectionAction"
           :title="sortDirectionAction"
           @click="libraryStore.sortDesc = !libraryStore.sortDesc"
-          class="flex items-center justify-center min-h-11 min-w-11 rounded-lg hover:bg-gray-100 transition-colors text-gray-500"
+          class="flex items-center justify-center min-h-11 min-w-11 rounded-lg hover:bg-gray-100 transition-colors text-gray-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
         >
           <svg
             v-if="!libraryStore.sortDesc"
@@ -343,7 +344,7 @@ const CARD_FOCUS =
 
       <!-- Selection actions -->
       <div v-if="isSelectionMode" class="flex items-center gap-2">
-        <button @click="handleSelectAll()" class="btn-secondary text-sm">Select All</button>
+        <button @click="handleSelectAll()" class="btn-secondary text-sm">Select all</button>
         <button @click="clearSelection()" class="btn-secondary text-sm">Cancel</button>
       </div>
 
@@ -391,9 +392,9 @@ const CARD_FOCUS =
             d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"
           />
         </svg>
-        <h3 class="mt-4 text-lg font-medium text-gray-700">
+        <h2 class="mt-4 text-lg font-medium text-gray-700">
           {{ libraryStore.searchQuery ? 'No books match your search' : 'No books in this library' }}
-        </h3>
+        </h2>
         <p class="mt-2 text-sm text-gray-500">
           {{
             libraryStore.searchQuery
@@ -470,7 +471,7 @@ const CARD_FOCUS =
             d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z"
           />
         </svg>
-        <h3 class="mt-4 text-lg font-medium text-gray-700">No series found</h3>
+        <h2 class="mt-4 text-lg font-medium text-gray-700">No series found</h2>
         <p class="mt-2 text-sm text-gray-500">
           Series are detected from your audiobook metadata in Audiobookshelf.
         </p>
@@ -486,7 +487,7 @@ const CARD_FOCUS =
             v-for="f in seriesFilters"
             :key="f.value"
             type="button"
-            class="min-h-11 px-4 rounded-full text-sm border"
+            class="min-h-11 px-4 rounded-full text-sm border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             :class="
               seriesFilter === f.value
                 ? 'bg-yoto-blue text-white border-yoto-blue'
@@ -533,7 +534,7 @@ const CARD_FOCUS =
             </div>
           </div>
           <div class="p-3">
-            <h3 class="font-semibold text-sm text-gray-900 line-clamp-2">{{ s.name }}</h3>
+            <h2 class="font-semibold text-sm text-gray-900 line-clamp-2">{{ s.name }}</h2>
             <p class="text-xs text-gray-500 mt-1">
               {{ s.books.length }} book{{ s.books.length !== 1 ? 's' : '' }} ·
               {{ formatDuration(s.totalDuration) }}
@@ -671,7 +672,7 @@ const CARD_FOCUS =
           </button>
           <button
             type="button"
-            class="min-h-11 px-3 text-sm text-gray-500 hover:text-gray-700"
+            class="min-h-11 px-3 text-sm text-gray-500 hover:text-gray-700 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             @click="clearSelection()"
           >
             Cancel

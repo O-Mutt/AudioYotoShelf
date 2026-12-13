@@ -42,6 +42,7 @@ async function mountSeries() {
     history: createMemoryHistory(),
     routes: [
       { path: '/library', name: 'library', component: Blank },
+      { path: '/settings', name: 'settings', component: Blank },
       { path: '/book/:itemId', name: 'book-detail', component: Blank },
       { path: '/series/:seriesId', name: 'series-detail', component: Blank },
     ],
@@ -116,9 +117,48 @@ describe('SeriesDetailView', () => {
     await flushPromises()
 
     const message = wrapper.get('[data-test="transfer-message"]')
-    expect(message.text()).toBe('Error: Yoto is down')
+    expect(message.text()).toBe('Could not queue the series: Yoto is down')
     expect(message.attributes('role')).toBe('alert')
     expect(message.classes()).toContain('text-yoto-red')
+  })
+
+  it('says why "One card per book" is off when Yoto is not connected, with a link to Settings', async () => {
+    useConnectionStore().status = { id: 'c1', yotoConnected: false, absConnected: true } as never
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    const { wrapper } = await mountSeries()
+
+    const button = wrapper.get('button.btn-secondary')
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.classes()).not.toContain('min-h-11')
+    const hint = wrapper.get('[data-test="yoto-hint"]')
+    expect(hint.text()).toBe('Connect Yoto in Settings to send books.')
+    expect(button.attributes('aria-describedby')).toBe(hint.attributes('id'))
+    expect(hint.get('a').attributes('href')).toBe('/settings')
+    expect(hint.get('a').classes()).toContain('min-h-11')
+  })
+
+  it('shows no Yoto hint when Yoto is connected', async () => {
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
+    const { wrapper } = await mountSeries()
+
+    const button = wrapper.get('button.btn-secondary')
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(button.attributes('aria-describedby')).toBeUndefined()
+    expect(wrapper.find('[data-test="yoto-hint"]').exists()).toBe(false)
+  })
+
+  it('writes "1 chapter" in the singular, "Unknown title" for a missing title, and a gray cover', async () => {
+    const one = structuredClone(HARRY_POTTER)
+    one.books[0]!.media!.numChapters = 1
+    one.books.push({ id: 'b2', sequence: '2', media: null } as never)
+    vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: one } as never)
+    const { wrapper } = await mountSeries()
+
+    const row = wrapper.get('[data-testid="series-book-b1"]')
+    expect(row.text()).toContain('1 chapter')
+    expect(row.text()).not.toContain('1 chapters')
+    expect(row.get('img').classes()).toContain('bg-gray-100')
+    expect(wrapper.get('[data-testid="series-book-b2"]').text()).toContain('Unknown title')
   })
 
   it('makes each book a link to the book, and writes "1 book" in the singular', async () => {

@@ -123,7 +123,7 @@ describe('LibraryView book layouts', () => {
     expect(wrapper.find('button[aria-label="List view"]').exists()).toBe(false)
   })
 
-  it('selects rows, Selects All and transfers the batch in List layout', async () => {
+  it('selects rows, Select all and transfers the batch in List layout', async () => {
     localStorage.setItem('ays:library:bookLayout', 'list')
     const { wrapper } = await mountLibrary()
 
@@ -136,7 +136,7 @@ describe('LibraryView book layouts', () => {
     expect(wrapper.get('[data-testid="book-row-b1"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.text()).toContain('1 selected')
 
-    await button(wrapper, 'Select All').trigger('click')
+    await button(wrapper, 'Select all').trigger('click')
     expect(wrapper.get('[data-testid="book-row-b2"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.text()).toContain('2 selected')
 

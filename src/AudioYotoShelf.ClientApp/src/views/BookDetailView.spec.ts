@@ -313,12 +313,20 @@ describe('BookDetailView', () => {
     expect(min.attributes('aria-valuetext')).toBe('8 years')
   })
 
+  it('heads the age card "Age range", in sentence case as Settings does', async () => {
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    const headings = wrapper.findAll('h2').map((h) => h.text())
+    expect(headings).toContain('Age range')
+    expect(headings).not.toContain('Age Range')
+  })
+
   it('ties the age labels to their sliders', async () => {
     const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
 
-    expect(wrapper.get('label[for="book-min-age"]').text()).toContain('Min Age')
+    expect(wrapper.get('label[for="book-min-age"]').text()).toBe('Youngest age: 8 years')
     expect(wrapper.find('input#book-min-age[type="range"]').exists()).toBe(true)
-    expect(wrapper.get('label[for="book-max-age"]').text()).toContain('Max Age')
+    expect(wrapper.get('label[for="book-max-age"]').text()).toBe('Oldest age: 12 years')
     expect(wrapper.find('input#book-max-age[type="range"]').exists()).toBe(true)
   })
 
@@ -329,26 +337,67 @@ describe('BookDetailView', () => {
 
     const error = wrapper.get('[data-test="age-error"]')
     expect(error.attributes('role')).toBe('alert')
-    expect(error.text()).toBe('Min age must be lower than max age.')
+    expect(error.text()).toBe('The youngest age must be lower than the oldest age.')
     expect(wrapper.get('[data-test="min-age"]').attributes('aria-invalid')).toBe('true')
     expect(wrapper.get('[data-test="min-age"]').attributes('aria-describedby')).toBe(
       'book-age-error',
     )
-    expect(wrapper.get('button.btn-primary').attributes('disabled')).toBeDefined()
+    const transfer = wrapper.get('[data-test="transfer-button"]')
+    expect(transfer.attributes('disabled')).toBeDefined()
+    // The reason sits in the age card, which can be far above the sticky button.
+    expect(transfer.attributes('aria-describedby')).toBe('book-age-error')
 
     await wrapper.get('[data-test="max-age"]').setValue('14')
 
     expect(wrapper.find('[data-test="age-error"]').exists()).toBe(false)
-    expect(wrapper.get('button.btn-primary').attributes('disabled')).toBeUndefined()
+    expect(transfer.attributes('disabled')).toBeUndefined()
+    expect(transfer.attributes('aria-describedby')).toBeUndefined()
   })
 
-  it('writes the override note in amber-700, not yoto-orange', async () => {
+  it('says in gray-600 that the age range was changed from the suggestion', async () => {
     const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
 
     await wrapper.get('[data-test="max-age"]').setValue('14')
 
-    expect(wrapper.html()).toContain('text-amber-700')
+    const note = wrapper.get('[data-test="age-changed"]')
+    expect(note.text()).toBe('You changed this from the suggested 8–12 years.')
+    expect(note.classes()).toContain('text-gray-600')
+    expect(wrapper.html()).not.toContain('text-amber-700')
     expect(wrapper.html()).not.toContain('text-yoto-orange')
+    expect(wrapper.text()).not.toContain('overridden')
+  })
+
+  it('names the Transfer button in sentence case, and "Transfer again" after a finished one', async () => {
+    const fresh = await mountBook()
+    expect(fresh.get('[data-test="transfer-button"]').text()).toBe('Transfer to Yoto card')
+    fresh.unmount()
+
+    const done = await mountBook(
+      bookDetail({
+        existingTransfer: { id: 't1', status: 'Completed', yotoCardId: 'c', completedAt: null },
+      } as never),
+    )
+    expect(done.get('[data-test="transfer-button"]').text()).toBe('Transfer again')
+  })
+
+  it('uses the singular for one chapter and one file, and says "Unknown author"', async () => {
+    const detail = bookDetail()
+    Object.assign(detail.item.media!, { numChapters: 1, numAudioFiles: 1 })
+    const one = await mountBook(detail)
+    expect(one.text()).toContain('1 chapter')
+    expect(one.text()).toContain('1 file')
+    expect(one.text()).not.toMatch(/1 (chapters|files)/)
+    expect(one.text()).toContain('Unknown author')
+    expect(one.text()).not.toContain('by Unknown')
+    one.unmount()
+
+    const many = bookDetail()
+    Object.assign(many.item.media!, { numChapters: 12, numAudioFiles: 3 })
+    many.item.media!.metadata.authors = [{ id: 'a', name: 'J.K. Rowling' }] as never
+    const wrapper = await mountBook(many)
+    expect(wrapper.text()).toContain('12 chapters')
+    expect(wrapper.text()).toContain('3 files')
+    expect(wrapper.text()).toContain('by J.K. Rowling')
   })
 
   it('links to Setup when Yoto is not connected, instead of a disabled button', async () => {
@@ -442,6 +491,49 @@ describe('BookDetailView', () => {
     const status = wrapper.get('[data-test="transfer-status"]')
     expect(status.attributes('aria-live')).toBe('polite')
     expect(status.text()).toBe('Uploading track 2 of 5')
+  })
+
+  it('shows live progress straight under the book header, above the age card and chapters', async () => {
+    signalR.updates.set('t1', {
+      transferId: 't1',
+      status: 'UploadingToYoto',
+      progressPercent: 40,
+      currentStep: null,
+      errorMessage: null,
+    } satisfies Partial<TransferProgressUpdate>)
+    const wrapper = await mountBook(
+      bookDetail({
+        ageSuggestion: AGE_SUGGESTION,
+        existingTransfer: { id: 't1', status: 'UploadingToYoto', yotoCardId: null },
+      } as never),
+    )
+
+    const card = wrapper.get('[role="progressbar"]').element.parentElement!
+    const header = wrapper.get('[data-test="book-cover"]').element.parentElement!
+    expect(header.nextElementSibling).toBe(card)
+    const heading = card.querySelector('h2')!
+    expect(heading.textContent!.trim()).toBe('Transfer progress')
+    const chapters = wrapper.findAll('h2').find((h) => h.text().startsWith('Chapters'))!
+    expect(
+      card.compareDocumentPosition(chapters.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(wrapper.find('h3').exists()).toBe(false)
+  })
+
+  it('shows a capacity refusal under the book header, above the age card and chapters', async () => {
+    vi.mocked(transferApi.transferBook).mockRejectedValue(tooBig())
+    const wrapper = await mountBook(bookDetail({ ageSuggestion: AGE_SUGGESTION } as never))
+
+    await wrapper.get('[data-test="transfer-button"]').trigger('click')
+    await flushPromises()
+
+    const refusal = wrapper.get('[data-test="transfer-refusal"]').element
+    const header = wrapper.get('[data-test="book-cover"]').element.parentElement!
+    expect(header.nextElementSibling).toBe(refusal)
+    const age = wrapper.findAll('h2').find((h) => h.text() === 'Age range')!
+    expect(
+      refusal.compareDocumentPosition(age.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('does not use gray-400 text', async () => {

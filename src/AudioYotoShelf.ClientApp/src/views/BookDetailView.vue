@@ -69,6 +69,15 @@ function yearsText(age: number): string {
   return age === 1 ? '1 year' : `${age} years`
 }
 
+function countText(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+const authorLine = computed(() => {
+  const names = metadata.value?.authors?.map((a) => a.name).join(', ')
+  return names ? `by ${names}` : 'Unknown author'
+})
+
 // The back link returns to the series page the person came from, or else to the Library. The web
 // history keeps the previous path in its state, through a reload too; a direct load has none.
 const router = useRouter()
@@ -215,9 +224,7 @@ async function queueTransfer(allowOversized: boolean) {
         <div class="flex-1 min-w-0 space-y-3">
           <h1 class="text-3xl font-bold text-gray-900 break-words">{{ metadata?.title }}</h1>
           <p v-if="metadata?.subtitle" class="text-lg text-gray-500">{{ metadata.subtitle }}</p>
-          <p class="text-gray-600">
-            by {{ metadata?.authors?.map((a) => a.name).join(', ') ?? 'Unknown' }}
-          </p>
+          <p class="text-gray-600">{{ authorLine }}</p>
           <p v-if="metadata?.narrators?.length" class="text-sm text-gray-500">
             Narrated by {{ metadata.narrators.join(', ') }}
           </p>
@@ -232,8 +239,8 @@ async function queueTransfer(allowOversized: boolean) {
           </div>
           <div class="flex items-center space-x-4 text-sm text-gray-500 pt-2">
             <span>{{ formatDuration(book.item.media?.duration ?? 0) }}</span>
-            <span>{{ book.item.media?.numChapters ?? 0 }} chapters</span>
-            <span>{{ book.item.media?.numAudioFiles ?? 0 }} files</span>
+            <span>{{ countText(book.item.media?.numChapters ?? 0, 'chapter') }}</span>
+            <span>{{ countText(book.item.media?.numAudioFiles ?? 0, 'file') }}</span>
           </div>
 
           <!-- Series info -->
@@ -268,135 +275,11 @@ async function queueTransfer(allowOversized: boolean) {
         </div>
       </div>
 
-      <!-- Description -->
-      <div v-if="metadata?.description" class="card">
-        <h2 class="text-lg font-semibold mb-2">Description</h2>
-        <p class="text-sm text-gray-600 whitespace-pre-line leading-relaxed">
-          {{ metadata.description }}
-        </p>
-      </div>
-
-      <!-- Age Range Section -->
-      <div class="card">
-        <h2 class="text-lg font-semibold mb-4">Age Range</h2>
-
-        <div v-if="ageSuggestion" class="space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p class="text-sm text-gray-600">
-                <span class="font-medium">Suggested:</span> {{ ageSuggestion.suggestedMinAge }}–{{
-                  ageSuggestion.suggestedMaxAge
-                }}
-                years
-              </p>
-              <p class="text-xs text-gray-500 mt-1">{{ ageSuggestion.reason }}</p>
-            </div>
-            <button
-              v-if="isOverridden"
-              type="button"
-              data-test="reset-age"
-              @click="resetAgeOverride"
-              class="inline-flex items-center min-h-11 text-sm text-yoto-blue hover:underline"
-            >
-              Reset to suggested
-            </button>
-          </div>
-
-          <!-- Signals breakdown -->
-          <div v-if="ageSuggestion.signals.length" class="flex flex-wrap gap-2">
-            <span
-              v-for="signal in ageSuggestion.signals"
-              :key="`${signal.signal}-${signal.value}`"
-              class="px-2 py-1 bg-gray-50 text-gray-500 rounded text-xs"
-            >
-              {{ signal.signal }}: {{ signal.value }} ({{ signal.weight }}%)
-            </span>
-          </div>
-
-          <!-- Override sliders -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
-            <div>
-              <label for="book-min-age" class="block text-sm font-medium text-gray-700 mb-1">
-                Min Age: <strong>{{ effectiveMinAge }}</strong>
-              </label>
-              <input
-                id="book-min-age"
-                data-test="min-age"
-                type="range"
-                min="0"
-                max="18"
-                :value="effectiveMinAge"
-                :aria-valuetext="yearsText(effectiveMinAge)"
-                :aria-invalid="!isAgeRangeValid"
-                :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
-                @input="overrideMinAge = Number(($event.target as HTMLInputElement).value)"
-                class="w-full h-11 accent-yoto-blue"
-              />
-            </div>
-            <div>
-              <label for="book-max-age" class="block text-sm font-medium text-gray-700 mb-1">
-                Max Age: <strong>{{ effectiveMaxAge }}</strong>
-              </label>
-              <input
-                id="book-max-age"
-                data-test="max-age"
-                type="range"
-                min="0"
-                max="18"
-                :value="effectiveMaxAge"
-                :aria-valuetext="yearsText(effectiveMaxAge)"
-                :aria-invalid="!isAgeRangeValid"
-                :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
-                @input="overrideMaxAge = Number(($event.target as HTMLInputElement).value)"
-                class="w-full h-11 accent-yoto-blue"
-              />
-            </div>
-          </div>
-
-          <p
-            v-if="!isAgeRangeValid"
-            id="book-age-error"
-            data-test="age-error"
-            role="alert"
-            class="text-sm text-yoto-red"
-          >
-            Min age must be lower than max age.
-          </p>
-
-          <p v-if="isOverridden" class="text-xs text-amber-700">
-            Age range overridden from suggested {{ ageSuggestion.suggestedMinAge }}–{{
-              ageSuggestion.suggestedMaxAge
-            }}
-          </p>
-        </div>
-      </div>
-
-      <!-- Chapters -->
-      <div class="card">
-        <h2 class="text-lg font-semibold mb-4">
-          Chapters ({{ book.item.media?.chapters?.length ?? 0 }})
-        </h2>
-        <div class="divide-y divide-gray-100">
-          <div
-            v-for="(chapter, i) in book.item.media?.chapters ?? []"
-            :key="chapter.id"
-            class="py-3 flex items-center justify-between"
-          >
-            <div class="flex items-center space-x-3">
-              <span class="text-xs text-gray-500 w-6 text-right">{{ i + 1 }}</span>
-              <span class="text-sm text-gray-800">{{ chapter.title }}</span>
-            </div>
-            <span class="text-xs text-gray-500">
-              {{ formatDuration(chapter.end - chapter.start) }}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Live transfer progress (Phase 6: SignalR wired) -->
+      <!-- Live progress and a capacity refusal sit under the header, so a transfer started from
+           the sticky button shows near the top of the page. -->
       <div v-if="liveProgress" class="card">
         <div class="flex items-center justify-between mb-2">
-          <h3 class="text-sm font-medium text-gray-700">Transfer Progress</h3>
+          <h2 class="text-lg font-semibold">Transfer progress</h2>
           <StatusBadge data-test="live-status" :tone="transferTone(liveProgress.status)">
             {{ transferLabel(liveProgress.status) }}
           </StatusBadge>
@@ -442,6 +325,132 @@ async function queueTransfer(allowOversized: boolean) {
         </div>
       </div>
 
+      <!-- Description -->
+      <div v-if="metadata?.description" class="card">
+        <h2 class="text-lg font-semibold mb-2">Description</h2>
+        <p class="text-sm text-gray-600 whitespace-pre-line leading-relaxed">
+          {{ metadata.description }}
+        </p>
+      </div>
+
+      <!-- Age range -->
+      <div class="card">
+        <h2 class="text-lg font-semibold mb-4">Age range</h2>
+
+        <div v-if="ageSuggestion" class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-sm text-gray-600">
+                <span class="font-medium">Suggested:</span> {{ ageSuggestion.suggestedMinAge }}–{{
+                  ageSuggestion.suggestedMaxAge
+                }}
+                years
+              </p>
+              <p class="text-xs text-gray-500 mt-1">{{ ageSuggestion.reason }}</p>
+            </div>
+            <button
+              v-if="isOverridden"
+              type="button"
+              data-test="reset-age"
+              @click="resetAgeOverride"
+              class="inline-flex items-center min-h-11 text-sm text-yoto-blue hover:underline"
+            >
+              Reset to suggested
+            </button>
+          </div>
+
+          <!-- Signals breakdown -->
+          <div v-if="ageSuggestion.signals.length" class="flex flex-wrap gap-2">
+            <span
+              v-for="signal in ageSuggestion.signals"
+              :key="`${signal.signal}-${signal.value}`"
+              class="px-2 py-1 bg-gray-50 text-gray-500 rounded text-xs"
+            >
+              {{ signal.signal }}: {{ signal.value }} ({{ signal.weight }}%)
+            </span>
+          </div>
+
+          <!-- Override sliders -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
+            <div>
+              <label for="book-min-age" class="block text-sm font-medium text-gray-700 mb-1">
+                Youngest age: {{ yearsText(effectiveMinAge) }}
+              </label>
+              <input
+                id="book-min-age"
+                data-test="min-age"
+                type="range"
+                min="0"
+                max="18"
+                :value="effectiveMinAge"
+                :aria-valuetext="yearsText(effectiveMinAge)"
+                :aria-invalid="!isAgeRangeValid"
+                :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
+                @input="overrideMinAge = Number(($event.target as HTMLInputElement).value)"
+                class="w-full h-11 accent-yoto-blue"
+              />
+            </div>
+            <div>
+              <label for="book-max-age" class="block text-sm font-medium text-gray-700 mb-1">
+                Oldest age: {{ yearsText(effectiveMaxAge) }}
+              </label>
+              <input
+                id="book-max-age"
+                data-test="max-age"
+                type="range"
+                min="0"
+                max="18"
+                :value="effectiveMaxAge"
+                :aria-valuetext="yearsText(effectiveMaxAge)"
+                :aria-invalid="!isAgeRangeValid"
+                :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
+                @input="overrideMaxAge = Number(($event.target as HTMLInputElement).value)"
+                class="w-full h-11 accent-yoto-blue"
+              />
+            </div>
+          </div>
+
+          <p
+            v-if="!isAgeRangeValid"
+            id="book-age-error"
+            data-test="age-error"
+            role="alert"
+            class="text-sm text-yoto-red"
+          >
+            The youngest age must be lower than the oldest age.
+          </p>
+
+          <p v-if="isOverridden" data-test="age-changed" class="text-xs text-gray-600">
+            You changed this from the suggested {{ ageSuggestion.suggestedMinAge }}–{{
+              ageSuggestion.suggestedMaxAge
+            }}
+            years.
+          </p>
+        </div>
+      </div>
+
+      <!-- Chapters -->
+      <div class="card">
+        <h2 class="text-lg font-semibold mb-4">
+          Chapters ({{ book.item.media?.chapters?.length ?? 0 }})
+        </h2>
+        <div class="divide-y divide-gray-100">
+          <div
+            v-for="(chapter, i) in book.item.media?.chapters ?? []"
+            :key="chapter.id"
+            class="py-3 flex items-center justify-between"
+          >
+            <div class="flex items-center space-x-3">
+              <span class="text-xs text-gray-500 w-6 text-right">{{ i + 1 }}</span>
+              <span class="text-sm text-gray-800">{{ chapter.title }}</span>
+            </div>
+            <span class="text-xs text-gray-500">
+              {{ formatDuration(chapter.end - chapter.start) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
       <!-- Transfer button -->
       <div class="sticky bottom-4">
         <RouterLink
@@ -457,14 +466,16 @@ async function queueTransfer(allowOversized: boolean) {
           type="button"
           @click="startTransfer"
           :disabled="isTransferring || !!activeTransferId || !isAgeRangeValid"
+          :aria-describedby="isAgeRangeValid ? undefined : 'book-age-error'"
+          data-test="transfer-button"
           class="btn-primary w-full text-lg py-3 shadow-lg"
         >
           <template v-if="isTransferring">Queueing transfer…</template>
           <template v-else-if="activeTransferId">Transfer in progress…</template>
-          <template v-else-if="book.existingTransfer?.status === 'Completed'"
-            >Re-transfer to Yoto</template
-          >
-          <template v-else>Transfer to Yoto Card</template>
+          <template v-else-if="book.existingTransfer?.status === 'Completed'">
+            Transfer again
+          </template>
+          <template v-else>Transfer to Yoto card</template>
         </button>
       </div>
     </div>
