@@ -153,7 +153,7 @@ const isBoundaryOfSplit = (index: number) =>
 
 async function deleteSet() {
   const ok = await confirm({
-    title: 'Delete card set?',
+    title: 'Delete card set',
     message:
       'The cards stay as playlists and nothing on Yoto changes. You can plan the series again afterwards.',
     confirmText: 'Delete set',
@@ -167,7 +167,7 @@ async function deleteSet() {
   <section class="card p-5 space-y-4" data-testid="card-plan">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 class="text-xl font-semibold text-gray-900">Card plan</h2>
+        <h2 class="text-lg font-semibold text-gray-900">Card plan</h2>
         <p v-if="store.cards.length" class="text-sm text-gray-500">
           {{ store.cards.length }} {{ store.cards.length === 1 ? 'card' : 'cards' }}
           <template v-if="store.cardSet">
@@ -224,7 +224,7 @@ async function deleteSet() {
       </p>
       <button
         type="button"
-        class="btn-primary min-h-11 text-sm"
+        class="btn-primary text-sm"
         data-testid="add-new-books"
         :disabled="store.isSaving"
         @click="store.addNewBooks()"
@@ -244,24 +244,56 @@ async function deleteSet() {
           <template v-if="isBoundaryOfSplit(index)">
             <button
               type="button"
-              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              class="min-h-11 sm:min-h-8 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-gray-300 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               :data-testid="`split-${index}-earlier`"
               :aria-label="moveLabel(index, 'chapter', -1)"
               :disabled="!store.canMoveSplit(index, -1)"
               @click="store.moveSplit(index, -1)"
             >
-              <span aria-hidden="true">◀</span> One chapter earlier
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                class="h-4 w-4 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke-width="2"
+                stroke="currentColor"
+                aria-hidden="true"
+                data-testid="move-chevron"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M15.75 19.5 8.25 12l7.5-7.5"
+                />
+              </svg>
+              One chapter earlier
             </button>
             <span>split</span>
             <button
               type="button"
-              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              class="min-h-11 sm:min-h-8 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-gray-300 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               :data-testid="`split-${index}-later`"
               :aria-label="moveLabel(index, 'chapter', 1)"
               :disabled="!store.canMoveSplit(index, 1)"
               @click="store.moveSplit(index, 1)"
             >
-              One chapter later <span aria-hidden="true">▶</span>
+              One chapter later
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                class="h-4 w-4 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke-width="2"
+                stroke="currentColor"
+                aria-hidden="true"
+                data-testid="move-chevron"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="m8.25 4.5 7.5 7.5-7.5 7.5"
+                />
+              </svg>
             </button>
           </template>
           <template
@@ -269,24 +301,56 @@ async function deleteSet() {
           >
             <button
               type="button"
-              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              class="min-h-11 sm:min-h-8 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-gray-300 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               :data-testid="`break-${index}-earlier`"
               :aria-label="moveLabel(index, 'book', -1)"
               :disabled="!store.canMoveBreak(index, -1)"
               @click="store.moveBreak(index, -1)"
             >
-              <span aria-hidden="true">◀</span> One book earlier
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                class="h-4 w-4 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke-width="2"
+                stroke="currentColor"
+                aria-hidden="true"
+                data-testid="move-chevron"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M15.75 19.5 8.25 12l7.5-7.5"
+                />
+              </svg>
+              One book earlier
             </button>
             <span>break</span>
             <button
               type="button"
-              class="min-h-11 sm:min-h-8 px-2 py-0.5 rounded border border-gray-200 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              class="min-h-11 sm:min-h-8 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-gray-300 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               :data-testid="`break-${index}-later`"
               :aria-label="moveLabel(index, 'book', 1)"
               :disabled="!store.canMoveBreak(index, 1)"
               @click="store.moveBreak(index, 1)"
             >
-              One book later <span aria-hidden="true">▶</span>
+              One book later
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                class="h-4 w-4 shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke-width="2"
+                stroke="currentColor"
+                aria-hidden="true"
+                data-testid="move-chevron"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="m8.25 4.5 7.5 7.5-7.5 7.5"
+                />
+              </svg>
             </button>
           </template>
         </li>
@@ -303,13 +367,34 @@ async function deleteSet() {
               <p class="text-xs uppercase tracking-wide text-gray-500">
                 Card {{ index + 1 }} of {{ store.cards.length }}
               </p>
-              <input
+              <div
                 v-if="store.isSaved && !card.locked && card.playlistId"
-                :value="card.title"
-                class="w-full font-medium text-gray-900 bg-transparent border-b border-gray-200 hover:border-gray-400 focus:border-yoto-blue focus:outline-none"
-                :aria-label="`Card ${index + 1} title`"
-                @change="rename(card, $event)"
-              />
+                class="flex items-center gap-2 border-b border-gray-300 hover:border-gray-400 focus-within:border-yoto-blue"
+              >
+                <input
+                  :value="card.title"
+                  class="min-h-11 min-w-0 flex-1 font-medium text-gray-900 bg-transparent focus:outline-none"
+                  :aria-label="`Card ${index + 1} title`"
+                  :data-testid="`card-${index}-title`"
+                  @change="rename(card, $event)"
+                />
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  class="h-4 w-4 shrink-0 text-gray-500"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke-width="1.5"
+                  stroke="currentColor"
+                  aria-hidden="true"
+                  :data-testid="`card-${index}-title-pencil`"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125"
+                  />
+                </svg>
+              </div>
               <p v-else class="font-medium text-gray-900 truncate">{{ card.title }}</p>
             </div>
             <StatusBadge
@@ -334,7 +419,8 @@ async function deleteSet() {
               >Over the card limit ·
             </span>
             ≈ {{ mib(card.capacity.bytes) }} MB of {{ mib(card.capacity.maxBytes) }} MB ·
-            {{ card.capacity.tracks }} tracks · {{ formatDuration(card.capacity.durationSeconds) }}
+            {{ card.capacity.tracks }} {{ card.capacity.tracks === 1 ? 'track' : 'tracks' }} ·
+            {{ formatDuration(card.capacity.durationSeconds) }}
             <template v-if="card.partNumber != null">
               · chapters {{ card.firstChapterIndex! + 1 }}–{{ card.lastChapterIndex! + 1 }}
             </template>
@@ -351,7 +437,7 @@ async function deleteSet() {
           <button
             v-if="card.status === 'Failed' && card.playlistId"
             type="button"
-            class="btn-secondary mt-2 min-h-11 text-sm"
+            class="btn-secondary mt-2 text-sm"
             :disabled="store.isSaving"
             @click="store.send([card.playlistId])"
           >
@@ -433,14 +519,14 @@ async function deleteSet() {
             v-if="book.sequence && duplicateSequences.has(book.sequence)"
             class="text-xs text-amber-700"
           >
-            duplicate?
+            Same number as another book
           </span>
           <span
             v-if="store.unsplittable.includes(book.id)"
             class="text-xs text-yoto-red"
             :data-testid="`unsplittable-${book.id}`"
           >
-            a chapter is longer than one card; leave it out to make the cards
+            A chapter in this book is longer than one card. Leave the book out to make the cards.
           </span>
         </li>
       </ul>
@@ -450,7 +536,7 @@ async function deleteSet() {
       <button
         v-if="!store.isSaved"
         type="button"
-        class="btn-primary min-h-11"
+        class="btn-primary"
         data-testid="make-cards"
         :disabled="
           !store.cards.length ||
@@ -470,7 +556,7 @@ async function deleteSet() {
       <template v-else>
         <button
           type="button"
-          class="btn-primary min-h-11"
+          class="btn-primary"
           data-testid="send-cards"
           :disabled="
             !store.unsentCards.length ||
@@ -488,12 +574,7 @@ async function deleteSet() {
                 : 'All cards on Yoto'
           }}
         </button>
-        <button
-          type="button"
-          class="btn-secondary min-h-11"
-          :disabled="store.isSaving"
-          @click="deleteSet"
-        >
+        <button type="button" class="btn-secondary" :disabled="store.isSaving" @click="deleteSet">
           Delete set
         </button>
       </template>

@@ -214,7 +214,7 @@ describe('CardsView', () => {
     pending.resolve({ data: detail('a', []) })
     await flushPromises()
 
-    expect(wrapper.find('[data-test="no-chapters"]').text()).toBe('This card has no chapters')
+    expect(wrapper.find('[data-test="no-chapters"]').text()).toBe('This card has no chapters.')
   })
 
   it('names the card in the delete dialog as the list does', async () => {
@@ -346,14 +346,17 @@ describe('CardsView', () => {
     expect(meta.text()).not.toContain('ch.')
   })
 
-  it('sends a person without Yoto to the Setup page and says so', async () => {
+  it('sends a person without Yoto to Settings and says so', async () => {
     useConnectionStore().status = { yotoConnected: false } as ConnectionStatus
     api.getCards.mockResolvedValue({ data: [] } as never)
     const wrapper = await mountView()
 
-    expect(wrapper.text()).toContain('on the Setup page')
-    expect(wrapper.text()).not.toContain('in Settings')
-    expect(wrapper.find('[data-to="/setup"]').text()).toBe('Connect Yoto')
+    expect(wrapper.text()).toContain('Connect your Yoto account in Settings to manage your cards.')
+    expect(wrapper.text()).not.toContain('Setup page')
+    const link = wrapper.find('[data-test="cards-connect-yoto"]')
+    expect(link.attributes('data-to')).toBe('/settings')
+    expect(link.text()).toBe('Connect Yoto')
+    expect(wrapper.find('[data-to="/setup"]').exists()).toBe(false)
   })
 
   describe('Yoto session expired', () => {
