@@ -89,7 +89,7 @@ function fmtPercent(rate: number): string {
 }
 
 function fmtDate(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleDateString() : '—'
+  return iso ? new Date(iso).toLocaleDateString() : 'Never'
 }
 
 function barHeight(value: number): string {
@@ -137,13 +137,13 @@ function isAlternateLabel(index: number): boolean {
               </dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
-              <dt class="text-sm text-gray-500">Active users (7d)</dt>
+              <dt class="text-sm text-gray-500">Active users, last 7 days</dt>
               <dd class="text-3xl font-bold text-gray-900 tabular-nums">
                 {{ overview.activeUsers7d }}
               </dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
-              <dt class="text-sm text-gray-500">Logins / sessions (7d)</dt>
+              <dt class="text-sm text-gray-500">Logins, last 7 days</dt>
               <dd class="text-3xl font-bold text-gray-900 tabular-nums">{{ overview.logins7d }}</dd>
             </div>
             <div class="card p-4 flex flex-col-reverse justify-end">
@@ -189,7 +189,7 @@ function isAlternateLabel(index: number): boolean {
           data-test="usage-empty"
           class="py-12 text-center text-sm text-gray-500"
         >
-          No logins or transfers in the last 14 days
+          No logins or transfers in the last 14 days.
         </p>
         <template v-else>
           <div
@@ -205,14 +205,15 @@ function isAlternateLabel(index: number): boolean {
             >
               <div
                 class="w-full flex items-end justify-center gap-0.5 h-full"
-                :title="`${p.date}: ${p.logins} logins, ${p.transfers} transfers`"
+                :title="`${longDayLabel(p.date)}: ${p.logins} logins, ${p.transfers} transfers`"
               >
                 <div
                   class="w-1/2 bg-yoto-blue rounded-t"
                   :style="{ height: barHeight(p.logins) }"
                 />
                 <div
-                  class="w-1/2 bg-yoto-green rounded-t"
+                  class="w-1/2 bg-yoto-green-dark rounded-t"
+                  data-test="transfers-bar"
                   :style="{ height: barHeight(p.transfers) }"
                 />
               </div>
@@ -248,7 +249,11 @@ function isAlternateLabel(index: number): boolean {
               <span class="w-3 h-3 bg-yoto-blue rounded-sm inline-block" /> Logins
             </span>
             <span class="flex items-center gap-1">
-              <span class="w-3 h-3 bg-yoto-green rounded-sm inline-block" /> Transfers
+              <span
+                class="w-3 h-3 bg-yoto-green-dark rounded-sm inline-block"
+                data-test="transfers-swatch"
+              />
+              Transfers
             </span>
           </div>
         </template>
@@ -263,6 +268,7 @@ function isAlternateLabel(index: number): boolean {
           v-else
           class="overflow-x-auto rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-yoto-blue"
           role="region"
+          aria-labelledby="users-heading"
           tabindex="0"
           data-test="users-scroll"
         >
@@ -344,7 +350,7 @@ function isAlternateLabel(index: number): boolean {
                 <td class="px-4 py-2 text-gray-600">{{ fmtDate(u.lastLoginAt) }}</td>
               </tr>
               <tr v-if="users.length === 0">
-                <td colspan="5" class="px-4 py-6 text-center text-gray-500">No users yet</td>
+                <td colspan="5" class="px-4 py-6 text-center text-gray-500">No users yet.</td>
               </tr>
             </tbody>
           </table>
