@@ -302,6 +302,25 @@ describe('SettingsView', () => {
       expect(replace).toHaveBeenCalledWith({ query: {} })
     })
 
+    it('shows the plain sentence for a known code even when Yoto also sent a description, and clears both', async () => {
+      route.query = { yotoError: 'access_denied', yotoErrorDetail: 'The user denied access' }
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'You cancelled the Yoto sign-in, or Yoto refused it. Try again.',
+      )
+      expect(replace).toHaveBeenCalledWith({ query: {} })
+    })
+
+    it('shows the description Yoto sent for a code it does not know', async () => {
+      route.query = { yotoError: 'consent_required', yotoErrorDetail: 'Consent is required' }
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'Yoto sign-in failed: Consent is required',
+      )
+    })
+
     it('shows a reason Yoto described in its own words as it came', async () => {
       route.query = { yotoError: 'The user did not authorize the request' }
       const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))

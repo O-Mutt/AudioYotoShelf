@@ -243,9 +243,96 @@ describe('CardPlanPanel', () => {
     expect(later.attributes('aria-label')).toBe(
       'Move the break between card 1 and card 2 one book later',
     )
-    expect(earlier.find('[aria-hidden="true"]').text()).toBe('◀')
-    expect(later.find('[aria-hidden="true"]').text()).toBe('▶')
-    expect(earlier.classes()).toContain('min-h-11')
+    for (const button of [earlier, later]) {
+      const chevron = button.find('svg[data-testid="move-chevron"]')
+      expect(chevron.attributes('aria-hidden')).toBe('true')
+      expect(chevron.attributes('stroke')).toBe('currentColor')
+      expect(chevron.classes()).toEqual(expect.arrayContaining(['h-4', 'w-4']))
+      expect(button.text()).not.toMatch(/[◀▶]/)
+      expect(button.classes()).toEqual(
+        expect.arrayContaining([
+          'min-h-11',
+          'rounded-lg',
+          'border-gray-300',
+          'disabled:opacity-50',
+        ]),
+      )
+    }
+    expect(wrapper.html()).not.toMatch(/[◀▶]/)
+  })
+
+  it('draws the split buttons with chevrons, not arrow characters', async () => {
+    const splitBook: CardSetBook = {
+      ...books[0]!,
+      split: true,
+      chapters: [0, 1, 2, 3].map((i) => ({
+        index: i,
+        title: `Chapter ${i + 1}`,
+        durationSeconds: 900,
+      })),
+    }
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(
+      ok(
+        saved(
+          [
+            card(0, 0, 0, {
+              partNumber: 1,
+              partCount: 2,
+              firstChapterIndex: 0,
+              lastChapterIndex: 1,
+            }),
+            card(1, 0, 0, {
+              partNumber: 2,
+              partCount: 2,
+              firstChapterIndex: 2,
+              lastChapterIndex: 3,
+            }),
+          ],
+          [splitBook],
+        ),
+      ),
+    )
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    for (const id of ['split-1-earlier', 'split-1-later']) {
+      const button = wrapper.find(`[data-testid="${id}"]`)
+      expect(button.find('svg[data-testid="move-chevron"]').attributes('aria-hidden')).toBe('true')
+      expect(button.classes()).toContain('border-gray-300')
+    }
+    expect(wrapper.html()).not.toMatch(/[◀▶]/)
+  })
+
+  it('says 1 track for a card with one track, and tracks for more', async () => {
+    const one = card(0, 0, 1)
+    one.capacity = { ...one.capacity, tracks: 1 }
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([one, card(1, 2, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="card-0-capacity"]').text()).toContain('1 track ·')
+    expect(wrapper.find('[data-testid="card-0-capacity"]').text()).not.toContain('1 tracks')
+    expect(wrapper.find('[data-testid="card-1-capacity"]').text()).toContain('2 tracks')
+  })
+
+  it('shows the saved card title as a 44px field with a pencil', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 1), card(1, 2, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const input = wrapper.find('[data-testid="card-0-title"]')
+    expect(input.attributes('aria-label')).toBe('Card 1 title')
+    expect(input.classes()).toContain('min-h-11')
+    expect(input.element.parentElement!.className).toContain('border-gray-300')
+    expect(wrapper.find('[data-testid="card-0-title-pencil"]').attributes('aria-hidden')).toBe(
+      'true',
+    )
   })
 
   it('says in words when a card is over the limit', async () => {

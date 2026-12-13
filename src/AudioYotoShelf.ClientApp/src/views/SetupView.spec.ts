@@ -514,8 +514,34 @@ describe('SetupView', () => {
       )
     })
 
+    it('shows the plain sentence for a known code even when Yoto also sent a description', async () => {
+      route.query = { yotoError: 'access_denied', yotoErrorDetail: 'The user denied access' }
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus()
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'You cancelled the Yoto sign-in, or Yoto refused it. Try again.',
+      )
+    })
+
+    it('shows the description Yoto sent for a code it does not know', async () => {
+      route.query = { yotoError: 'consent_required', yotoErrorDetail: 'Consent is required' }
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus()
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'Yoto sign-in failed: Consent is required',
+      )
+    })
+
     it('drops the Yoto error from the address, so a reload does not show it again', async () => {
-      route.query = { yotoError: 'access_denied', absUrl: 'http://abs.local' }
+      route.query = {
+        yotoError: 'access_denied',
+        yotoErrorDetail: 'The user denied access',
+        absUrl: 'http://abs.local',
+      }
       await mountWithServerUrlLocked(false)
 
       expect(replace).toHaveBeenCalledWith({ query: { absUrl: 'http://abs.local' } })

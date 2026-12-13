@@ -6,7 +6,7 @@ import StatusBadge, { type StatusBadgeTone } from '@/components/common/StatusBad
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { useConnectionStore } from '@/stores/connectionStore'
-import { yotoSignInErrorText } from '@/utils/yotoSignInError'
+import { yotoSignInErrorFromQuery } from '@/utils/yotoSignInError'
 
 const MIN_AGE = 0
 const MAX_AGE = 18
@@ -90,10 +90,10 @@ const yotoTone = computed<StatusBadgeTone>(() => {
 })
 
 onMounted(() => {
-  const { yoto, yotoError: returned, ...rest } = route.query
-  if (yoto === undefined && returned === undefined) return
+  const { yoto, yotoError: returned, yotoErrorDetail: detail, ...rest } = route.query
+  if (yoto === undefined && returned === undefined && detail === undefined) return
   if (yoto === 'connected') toast.success('Yoto connected')
-  if (typeof returned === 'string') yotoReturnError.value = yotoSignInErrorText(returned)
+  yotoReturnError.value = yotoSignInErrorFromQuery(route.query)
   // Drop the result from the address, so a reload does not say it again.
   router.replace({ query: rest })
 })

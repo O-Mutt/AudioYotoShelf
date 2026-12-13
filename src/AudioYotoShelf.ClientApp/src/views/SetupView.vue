@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { authApi } from '@/services/api'
 import { useConnectionStore } from '@/stores/connectionStore'
 import type { AbsConnectRequest } from '@/types'
-import { yotoSignInErrorText } from '@/utils/yotoSignInError'
+import { yotoSignInErrorFromQuery } from '@/utils/yotoSignInError'
 
 type AbsSignInMethod = 'password' | 'apiKey'
 
@@ -24,9 +24,7 @@ const connectionStore = useConnectionStore()
 
 const ssoNotice = computed(() => SSO_NOTICES.get(String(route.query.sso ?? '')) ?? null)
 // Set when Yoto sends the browser back here after a refused sign-in (?yotoError=).
-const yotoReturnError = ref(
-  typeof route.query.yotoError === 'string' ? yotoSignInErrorText(route.query.yotoError) : null,
-)
+const yotoReturnError = ref(yotoSignInErrorFromQuery(route.query))
 
 // ABS form
 const isServerUrlLocked = ref(false)
@@ -66,8 +64,8 @@ const areCredentialsInvalid = computed(() => formError.value === null && absErro
 
 // Drop the Yoto result from the address, so a reload does not say it again.
 function clearYotoReturn() {
-  const { yotoError: returned, ...rest } = route.query
-  if (returned !== undefined) router.replace({ query: rest })
+  const { yotoError: returned, yotoErrorDetail: detail, ...rest } = route.query
+  if (returned !== undefined || detail !== undefined) router.replace({ query: rest })
 }
 
 onMounted(async () => {

@@ -6,6 +6,7 @@ import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { cardsApi } from '@/services/api'
 import { errorMessage, yotoRefusal } from '@/utils/errors'
+import { yotoSignInErrorFromQuery } from '@/utils/yotoSignInError'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
@@ -34,10 +35,10 @@ let detailRequest = 0
 const headingRef = ref<HTMLHeadingElement | null>(null)
 
 onMounted(async () => {
-  const { yoto, yotoError: returned, ...rest } = route.query
-  if (yoto !== undefined || returned !== undefined) {
+  const { yoto, yotoError: returned, yotoErrorDetail: detail, ...rest } = route.query
+  if (yoto !== undefined || returned !== undefined || detail !== undefined) {
     if (yoto === 'connected') toast.success('Yoto connected')
-    if (typeof returned === 'string') yotoReturnError.value = `Yoto sign-in failed: ${returned}`
+    yotoReturnError.value = yotoSignInErrorFromQuery(route.query)
     // Drop the result from the address, so a reload does not say it again.
     router.replace({ query: rest })
   }
@@ -155,7 +156,7 @@ async function handleDelete(card: YotoCardSummary) {
       (neighbour && document.getElementById(toggleId(neighbour.cardId))) || headingRef.value
     target?.focus()
   } catch {
-    toast.error('Failed to delete card')
+    toast.error('Could not delete the card. Try again.')
   }
 }
 
@@ -178,7 +179,7 @@ const toggleId = (cardId: string) => `card-toggle-${cardId}`
         data-test="cards-heading"
         class="text-2xl font-bold text-gray-900 focus:outline-none"
       >
-        My Yoto Cards
+        My Yoto cards
       </h1>
       <span
         v-if="connectionStore.isYotoConnected && !yotoSessionExpired && !isLoading && !loadError"
@@ -217,9 +218,12 @@ const toggleId = (cardId: string) => `card-toggle-${cardId}`
       </svg>
       <h2 class="mt-4 text-lg font-medium text-gray-700">Yoto not connected</h2>
       <p class="mt-2 text-sm text-gray-500">
-        Connect your Yoto account on the Setup page to manage your cards.
+        Connect your Yoto account in Settings to manage your cards.
       </p>
-      <router-link to="/setup" class="mt-4 inline-block btn-primary text-sm"
+      <router-link
+        to="/settings"
+        data-test="cards-connect-yoto"
+        class="mt-4 inline-block btn-primary text-sm"
         >Connect Yoto</router-link
       >
     </div>
@@ -288,7 +292,7 @@ const toggleId = (cardId: string) => `card-toggle-${cardId}`
         Transfer books from your library to create Yoto cards.
       </p>
       <router-link to="/library" class="mt-4 inline-block btn-primary text-sm"
-        >Browse Library</router-link
+        >Browse library</router-link
       >
     </div>
 
@@ -414,7 +418,7 @@ const toggleId = (cardId: string) => `card-toggle-${cardId}`
                 class="text-sm text-gray-500"
                 data-test="no-chapters"
               >
-                This card has no chapters
+                This card has no chapters.
               </p>
               <div
                 v-for="chapter in expandedDetail.content?.chapters ?? []"
@@ -456,7 +460,7 @@ const toggleId = (cardId: string) => `card-toggle-${cardId}`
                 <button
                   type="button"
                   data-test="delete-card"
-                  class="min-h-11 rounded text-sm font-medium text-yoto-red hover:text-yoto-red-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+                  class="min-h-11 inline-flex items-center px-2 -ml-2 rounded text-sm font-medium text-yoto-red hover:text-yoto-red-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
                   @click="handleDelete(card)"
                 >
                   Delete card

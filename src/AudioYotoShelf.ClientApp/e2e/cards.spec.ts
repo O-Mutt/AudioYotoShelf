@@ -220,6 +220,18 @@ test.describe('My Yoto Cards', () => {
     await expect(page.getByRole('button', { name: /^The Gruffalo/ })).toBeFocused()
   })
 
+  test('a refused Yoto sign-in reads as a sentence, and the address is cleared', async ({
+    page,
+  }) => {
+    await mockCards(page)
+    await page.goto('/cards?yotoError=access_denied&yotoErrorDetail=The%20user%20denied%20access')
+
+    await expect(page.locator('[data-test="cards-yoto-error"]')).toHaveText(
+      'You cancelled the Yoto sign-in, or Yoto refused it. Try again.',
+    )
+    await expect(page).toHaveURL(/\/cards$/)
+  })
+
   test('a failed load shows an error with Try again, not the empty state', async ({ page }) => {
     await mockCards(page, { fail: true })
     await page.goto('/cards')

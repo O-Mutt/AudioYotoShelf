@@ -34,6 +34,8 @@ public class AuthController(
     private const string SetupPath = "/setup";
     private const string YotoReturnCookieName = "ays_yoto_return";
     private const string YotoReturnCookiePath = "/api/auth/yoto";
+    // Sent as ?yotoError= when Yoto came back with neither a code nor an OAuth error; the page knows it.
+    private const string MissingCodeError = "missing_code";
     private static readonly TimeSpan YotoAuthorizationLifetime = TimeSpan.FromMinutes(10);
 
     // The pages a Yoto authorization may return to. A key, not a path, so the callback can never
@@ -385,8 +387,13 @@ public class AuthController(
         if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state))
         {
             logger.LogWarning("Yoto authorization failed: {Error} {Description}", error, errorDescription);
-            var message = errorDescription ?? error ?? "Yoto did not return an authorization code";
-            return Redirect($"{returnPage ?? SetupPath}?yotoError={Uri.EscapeDataString(message)}");
+            // The code and the description go separately: the page turns a known code into a plain
+            // sentence, and falls back to the description only for a code it does not know.
+            var errorCode = string.IsNullOrEmpty(error) ? MissingCodeError : error;
+            var target = $"{returnPage ?? SetupPath}?yotoError={Uri.EscapeDataString(errorCode)}";
+            if (!string.IsNullOrEmpty(errorDescription))
+                target += $"&yotoErrorDetail={Uri.EscapeDataString(errorDescription)}";
+            return Redirect(target);
         }
 
         // Parse state = "{userConnectionId}:{nonce}"

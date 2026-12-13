@@ -377,7 +377,7 @@ Mockups: the "Series MYO Cards" canvas (C1–C3). Built in Vue with a new `cardS
   last. Fractional sequences (1.5 novellas) sort in place.
 - **Duplicate editions.** A series can hold two editions of one book (this library has *Chamber of
   Secrets* and its Full-Cast Edition). The plan shows both; the user excludes one, stored in
-  `ExcludedItemIds`. Same-sequence books get a "duplicate?" hint.
+  `ExcludedItemIds`. Same-sequence books get a "Same number as another book" hint.
 - **Series across libraries.** Use the library `GetSeriesDetail` resolves, as the series page does
   today.
 - **A book with no chapters that is too big for one card.** Split by time into equal segments
