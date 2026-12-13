@@ -957,7 +957,7 @@ describe('TransfersView details', () => {
     const link = wrapper.get('[data-test="view-in-library"]')
     const clear = wrapper.get('[data-test="clear-transfer"]')
     expect(link.element.parentElement).toBe(clear.element.parentElement)
-    expect(link.attributes('aria-label')).toBe(`View ${TITLE} in library`)
+    expect(link.attributes('aria-label')).toBe(`View in library: ${TITLE}`)
     expect(link.classes()).toEqual(
       expect.arrayContaining(['min-h-11', 'text-sm', 'focus-visible:outline-2']),
     )

@@ -1003,7 +1003,7 @@ function formatDate(iso: string): string {
             <router-link
               :to="{ name: 'book-detail', params: { itemId: transfer.absLibraryItemId } }"
               data-test="view-in-library"
-              :aria-label="`View ${transfer.bookTitle} in library`"
+              :aria-label="`View in library: ${transfer.bookTitle}`"
               class="inline-flex min-h-11 items-center gap-1 rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
             >
               View in library <span aria-hidden="true">→</span>

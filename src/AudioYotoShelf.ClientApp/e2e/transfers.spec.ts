@@ -479,7 +479,7 @@ test.describe('card sets, actions and pagination on a 375px phone', () => {
     await page.goto('/transfers')
 
     const targets = [
-      page.getByRole('link', { name: 'View The Finished Book in library' }),
+      page.getByRole('link', { name: 'View in library: The Finished Book' }),
       page.getByRole('link', { name: 'The Sample Series #1' }),
     ]
     for (const target of targets) {
