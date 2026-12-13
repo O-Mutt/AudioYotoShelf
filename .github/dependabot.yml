@@ -17,6 +17,15 @@ updates:
       # FluentAssertions 8+ requires a paid commercial license.
       - dependency-name: "FluentAssertions"
         update-types: ["version-update:semver-major"]
+      # The 11.x packages follow .NET 11, an STS release; stay on the .NET 10 LTS line (#227).
+      - dependency-name: "Microsoft.*"
+        versions: ["11.*"]
+      - dependency-name: "System.*"
+        versions: ["11.*"]
+      - dependency-name: "Npgsql.*"
+        versions: ["11.*"]
+      - dependency-name: "Serilog.AspNetCore"
+        versions: ["11.*"]
     commit-message:
       prefix: "chore(deps)"
 
@@ -35,6 +44,9 @@ updates:
       # Drop this once both support TypeScript 7.1+ (tracked in #125).
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # Matches the server's ASP.NET Core SignalR, which stays on the .NET 10 LTS (#227).
+      - dependency-name: "@microsoft/signalr"
+        versions: ["11.x"]
     commit-message:
       prefix: "chore(deps)"
 
@@ -51,5 +63,11 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # .NET 11 is an STS release; stay on the .NET 10 LTS images (#227).
+      - dependency-name: "dotnet/sdk"
+        versions: ["~> 11.0"]
+      - dependency-name: "dotnet/aspnet"
+        versions: ["~> 11.0"]
     commit-message:
       prefix: "chore(docker)"
