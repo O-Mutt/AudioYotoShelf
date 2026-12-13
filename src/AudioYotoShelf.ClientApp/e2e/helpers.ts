@@ -2,6 +2,8 @@ import type { Page } from '@playwright/test'
 
 interface MockOptions {
   isAdmin?: boolean
+  /** Report the Hangfire dashboard as turned on, as the server does when it is enabled. */
+  hangfireDashboardEnabled?: boolean
   /** Start with a session, so a test can open a page without signing in first. */
   signedIn?: boolean
   /** Fill the library with SAMPLE_BOOKS and SAMPLE_SERIES instead of leaving it empty. */
@@ -107,6 +109,7 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
         defaultMinAge: 5,
         defaultMaxAge: 10,
         isAdmin: Boolean(opts.isAdmin),
+        hangfireDashboardEnabled: Boolean(opts.hangfireDashboardEnabled),
       })
     }
 

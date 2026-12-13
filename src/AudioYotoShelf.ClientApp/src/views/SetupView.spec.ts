@@ -6,10 +6,13 @@ import { useConnectionStore } from '@/stores/connectionStore'
 import type { ConnectionStatus } from '@/types'
 import SetupView from '@/views/SetupView.vue'
 
-const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+const { route, replace } = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
+  replace: vi.fn(),
+}))
 
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace }),
   useRoute: () => route,
 }))
 
@@ -108,6 +111,14 @@ describe('SetupView', () => {
     })
   })
 
+  it('names the sign-in methods short enough to fit on one line on a phone', async () => {
+    const wrapper = await mountWithServerUrlLocked(false)
+
+    // "Username & password" wrapped to two lines at 375px.
+    expect(wrapper.find('[data-test="method-password"]').text()).toBe('Password')
+    expect(wrapper.find('[data-test="method-api-key"]').text()).toBe('API key')
+  })
+
   it('connects with username and password by default', async () => {
     const wrapper = await mountWithServerUrlLocked(false)
 
@@ -154,10 +165,15 @@ describe('SetupView', () => {
       expect(wrapper.find('[data-test="sso-connect"]').exists()).toBe(false)
     })
 
-    it('reveals the password form behind "use a different method"', async () => {
+    it('reveals the password form behind a button that names the other methods', async () => {
       const wrapper = await mountWithServerUrlLocked(true)
 
-      await wrapper.find('[data-test="other-methods"]').trigger('click')
+      const other = wrapper.find('[data-test="other-methods"]')
+      expect(other.text()).toBe('Sign in with a password or API key instead')
+      expect(other.classes()).toEqual(
+        expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-yoto-blue']),
+      )
+      await other.trigger('click')
 
       expect(wrapper.find('[data-test="abs-username"]').exists()).toBe(true)
     })
@@ -350,7 +366,14 @@ describe('SetupView', () => {
         expect(button.attributes('type')).toBe('button')
         expect(button.attributes('aria-controls')).toBe(field)
         expect(button.attributes('aria-pressed')).toBe('false')
-        expect(button.classes()).toEqual(expect.arrayContaining(['h-11', 'min-w-11']))
+        expect(button.classes()).toEqual(
+          expect.arrayContaining([
+            'h-11',
+            'min-w-11',
+            'focus-visible:outline-2',
+            'focus-visible:outline-yoto-blue',
+          ]),
+        )
         expect(button.text()).toContain('Show')
 
         await button.trigger('click')
@@ -468,14 +491,71 @@ describe('SetupView', () => {
       expect(wrapper.find('[data-test="abs-error"]').exists()).toBe(false)
     })
 
-    it('announces the error Yoto sent back', async () => {
+    it('announces the error Yoto sent back in plain words', async () => {
       route.query = { yotoError: 'access_denied' }
       const wrapper = await mountWithServerUrlLocked(false)
       useConnectionStore().status = connectedStatus()
       await flushPromises()
 
       expect(wrapper.find('[data-test="yoto-error"]').attributes('role')).toBe('alert')
-      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe('access_denied')
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'You cancelled the Yoto sign-in, or Yoto refused it. Try again.',
+      )
+    })
+
+    it('shows a reason Yoto described in its own words as it came', async () => {
+      route.query = { yotoError: 'The user did not authorize the request' }
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus()
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
+        'Yoto sign-in failed: The user did not authorize the request',
+      )
+    })
+
+    it('drops the Yoto error from the address, so a reload does not show it again', async () => {
+      route.query = { yotoError: 'access_denied', absUrl: 'http://abs.local' }
+      await mountWithServerUrlLocked(false)
+
+      expect(replace).toHaveBeenCalledWith({ query: { absUrl: 'http://abs.local' } })
+    })
+
+    it('leaves the address alone on an ordinary visit', async () => {
+      await mountWithServerUrlLocked(false)
+
+      expect(replace).not.toHaveBeenCalled()
+    })
+
+    it('clears the Yoto error when the person tries again', async () => {
+      route.query = { yotoError: 'access_denied' }
+      vi.mocked(authApi.getYotoAuthUrl).mockReturnValue(new Promise(() => {}))
+      const wrapper = await mountWithServerUrlLocked(false)
+      const store = useConnectionStore()
+      store.status = connectedStatus()
+      store.userConnectionId = 'c1'
+      await flushPromises()
+
+      await wrapper.find('[data-test="yoto-connect"]').trigger('click')
+
+      expect(wrapper.find('[data-test="yoto-error"]').exists()).toBe(false)
+    })
+
+    it('says plainly that Yoto is signed in, and offers to continue', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus({ yotoConnected: true })
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Signed in to Yoto.')
+      expect(wrapper.text()).not.toContain('authorized')
+    })
+
+    it('offers to continue without Yoto before it is connected', async () => {
+      const wrapper = await mountWithServerUrlLocked(false)
+      useConnectionStore().status = connectedStatus()
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Continue without Yoto')
     })
 
     it('shows "Connected" in a colour that is readable on white', async () => {

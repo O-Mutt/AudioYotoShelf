@@ -78,8 +78,8 @@ describe('SettingsView', () => {
       const loading = wrapper.find('[data-test="status-loading"]')
       expect(loading.attributes('role')).toBe('status')
       expect(loading.text()).toBe('Loading settings…')
-      expect(wrapper.text()).not.toContain('Disconnected')
-      expect(wrapper.text()).not.toContain('Min Age')
+      expect(wrapper.text()).not.toContain('Not connected')
+      expect(wrapper.text()).not.toContain('Youngest age')
       expect(wrapper.find('input').exists()).toBe(false)
     })
 
@@ -107,7 +107,7 @@ describe('SettingsView', () => {
       const { wrapper } = await mountWithStatus(status({ absConnected: false }))
 
       const badge = wrapper.find('[data-test="abs-badge"]')
-      expect(badge.text()).toBe('Disconnected')
+      expect(badge.text()).toBe('Not connected')
       expect(badge.attributes('data-tone')).toBe('danger')
       expect(badge.find('svg path').attributes('d')).toBe('M5 12h14')
       expect(badge.find('svg').attributes('aria-hidden')).toBe('true')
@@ -167,7 +167,9 @@ describe('SettingsView', () => {
       expect(disconnect.text()).toBe('Disconnect')
       for (const button of [reconnect, disconnect])
         expect(button.classes()).toContain('btn-secondary')
-      expect(disconnect.classes()).toContain('text-yoto-red')
+      // yoto-red is 3.9:1 on the gray-300 hover; the dark shade stays above 4.5:1.
+      expect(disconnect.classes()).toContain('text-yoto-red-dark')
+      expect(disconnect.classes()).not.toContain('text-yoto-red')
       expect(wrapper.find('[data-test="yoto-connect"]').exists()).toBe(false)
     })
 
@@ -290,14 +292,23 @@ describe('SettingsView', () => {
       expect(replace).toHaveBeenCalledWith({ query: { other: 'kept' } })
     })
 
-    it('shows the reason Yoto refused the sign-in after coming back', async () => {
-      route.query = { yotoError: 'access denied' }
+    it('says in plain words that Yoto refused the sign-in, and clears the address', async () => {
+      route.query = { yotoError: 'access_denied' }
+      const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
+
+      const error = wrapper.find('[data-test="yoto-error"]')
+      expect(error.text()).toBe('You cancelled the Yoto sign-in, or Yoto refused it. Try again.')
+      expect(error.attributes('role')).toBe('alert')
+      expect(replace).toHaveBeenCalledWith({ query: {} })
+    })
+
+    it('shows a reason Yoto described in its own words as it came', async () => {
+      route.query = { yotoError: 'The user did not authorize the request' }
       const { wrapper } = await mountWithStatus(status({ yotoConnected: false }))
 
       expect(wrapper.find('[data-test="yoto-error"]').text()).toBe(
-        'Yoto sign-in failed: access denied',
+        'Yoto sign-in failed: The user did not authorize the request',
       )
-      expect(replace).toHaveBeenCalledWith({ query: {} })
     })
 
     it('leaves the address alone on an ordinary visit', async () => {
@@ -374,6 +385,16 @@ describe('SettingsView', () => {
       }
     })
 
+    it('labels the sliders in sentence case, with the value in years', async () => {
+      const { wrapper } = await mountWithStatus()
+
+      expect(wrapper.find('form h2').text()).toBe('Default age range')
+      expect(wrapper.find('label[for="default-min-age"]').text()).toBe('Youngest age: 3 years')
+      expect(wrapper.find('label[for="default-max-age"]').text()).toBe('Oldest age: 8 years')
+      expect(wrapper.text()).toContain('Used for a book when its details do not give an age range.')
+      expect(wrapper.text()).not.toContain('metadata')
+    })
+
     it('reads the slider values out in years', async () => {
       const { wrapper } = await mountWithStatus()
 
@@ -400,7 +421,7 @@ describe('SettingsView', () => {
       await flushPromises()
 
       expect(authApi.updateSettings).toHaveBeenCalledWith({ defaultMinAge: 4, defaultMaxAge: 12 })
-      expect(wrapper.find('label[for="default-max-age"]').text()).toBe('Max Age: 12')
+      expect(wrapper.find('label[for="default-max-age"]').text()).toBe('Oldest age: 12 years')
       expect(save.attributes('disabled')).toBeDefined()
     })
 
@@ -458,14 +479,31 @@ describe('SettingsView', () => {
       expect(wrapper.find('[data-test="app-version"]').text()).toBe('Version 1.2.3')
     })
 
-    it('opens Hangfire in a new tab safely and says so', async () => {
-      const { wrapper } = await mountWithStatus()
+    it('opens Hangfire in a new tab safely and says so, for an admin', async () => {
+      const { wrapper } = await mountWithStatus(status({ isAdmin: true }))
 
       const link = wrapper.find('[data-test="hangfire-link"]')
       expect(link.attributes('target')).toBe('_blank')
       expect(link.attributes('rel')).toBe('noopener')
-      expect(link.text()).toContain('opens in a new tab')
+      expect(link.text()).toBe('Background jobs (Hangfire, opens in a new tab)')
       expect(link.classes()).toEqual(expect.arrayContaining(['inline-flex', 'min-h-11']))
+    })
+  })
+
+  describe('Hangfire link', () => {
+    // The dashboard has no login of its own (Program.cs), so only admins are pointed at it.
+    it('is hidden from a user who is not an admin', async () => {
+      const { wrapper } = await mountWithStatus(status({ isAdmin: false }))
+
+      expect(wrapper.find('[data-test="hangfire-link"]').exists()).toBe(false)
+    })
+
+    it('is hidden from an admin when the dashboard is turned off', async () => {
+      const { wrapper } = await mountWithStatus(
+        status({ isAdmin: true, hangfireDashboardEnabled: false }),
+      )
+
+      expect(wrapper.find('[data-test="hangfire-link"]').exists()).toBe(false)
     })
   })
 
@@ -488,7 +526,8 @@ describe('SettingsView', () => {
       const dialog = useConfirm()
       expect(dialog.isOpen.value).toBe(true)
       expect(dialog.options.value.confirmText).toBe('Log out')
-      expect(dialog.options.value.variant).toBe('danger')
+      // Log out loses nothing, so its button is the ordinary blue one, not red.
+      expect(dialog.options.value.variant).toBe('primary')
 
       dialog.handleCancel()
       await flushPromises()
