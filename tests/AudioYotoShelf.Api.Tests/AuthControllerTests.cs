@@ -1235,15 +1235,51 @@ public class AuthControllerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("settings", "/settings?yotoError=access%20denied")]
-    [InlineData(null, "/setup?yotoError=access%20denied")]
-    public async Task YotoCallback_Refused_ShowsTheErrorOnThePageItStartedFrom(string? returnCookie, string expected)
+    [InlineData("settings", "/settings?yotoError=access_denied&yotoErrorDetail=The%20user%20denied%20access")]
+    [InlineData("cards", "/cards?yotoError=access_denied&yotoErrorDetail=The%20user%20denied%20access")]
+    [InlineData(null, "/setup?yotoError=access_denied&yotoErrorDetail=The%20user%20denied%20access")]
+    public async Task YotoCallback_Refused_SendsTheCodeAndTheDetailSeparately(string? returnCookie, string expected)
     {
         var rig = CallbackRig(returnCookie);
 
-        var result = await rig.Controller.YotoCallback(null, "state", "access_denied", "access denied", CancellationToken.None);
+        var result = await rig.Controller.YotoCallback(
+            null, "state", "access_denied", "The user denied access", CancellationToken.None);
 
         result.Should().BeOfType<RedirectResult>().Which.Url.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task YotoCallback_RefusedWithoutADescription_SendsOnlyTheCode(string? description)
+    {
+        var rig = CallbackRig("settings");
+
+        var result = await rig.Controller.YotoCallback(null, "state", "server_error", description, CancellationToken.None);
+
+        result.Should().BeOfType<RedirectResult>().Which.Url.Should().Be("/settings?yotoError=server_error");
+    }
+
+    [Fact]
+    public async Task YotoCallback_NoCodeAndNoError_SendsMissingCode()
+    {
+        var rig = CallbackRig(null);
+
+        var result = await rig.Controller.YotoCallback(null, null, null, null, CancellationToken.None);
+
+        result.Should().BeOfType<RedirectResult>().Which.Url.Should().Be("/setup?yotoError=missing_code");
+    }
+
+    [Fact]
+    public async Task YotoCallback_Refused_EscapesTheCodeAndTheDetail()
+    {
+        var rig = CallbackRig(null);
+
+        var result = await rig.Controller.YotoCallback(
+            null, "state", "odd code&x=1", "a&b=c #d", CancellationToken.None);
+
+        result.Should().BeOfType<RedirectResult>().Which.Url
+            .Should().Be("/setup?yotoError=odd%20code%26x%3D1&yotoErrorDetail=a%26b%3Dc%20%23d");
     }
 
     [Fact]

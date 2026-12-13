@@ -6,6 +6,7 @@ import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { cardsApi } from '@/services/api'
 import { errorMessage, yotoRefusal } from '@/utils/errors'
+import { yotoSignInErrorFromQuery } from '@/utils/yotoSignInError'
 import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
@@ -34,10 +35,10 @@ let detailRequest = 0
 const headingRef = ref<HTMLHeadingElement | null>(null)
 
 onMounted(async () => {
-  const { yoto, yotoError: returned, ...rest } = route.query
-  if (yoto !== undefined || returned !== undefined) {
+  const { yoto, yotoError: returned, yotoErrorDetail: detail, ...rest } = route.query
+  if (yoto !== undefined || returned !== undefined || detail !== undefined) {
     if (yoto === 'connected') toast.success('Yoto connected')
-    if (typeof returned === 'string') yotoReturnError.value = `Yoto sign-in failed: ${returned}`
+    yotoReturnError.value = yotoSignInErrorFromQuery(route.query)
     // Drop the result from the address, so a reload does not say it again.
     router.replace({ query: rest })
   }

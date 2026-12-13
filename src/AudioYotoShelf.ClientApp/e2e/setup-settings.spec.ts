@@ -66,7 +66,7 @@ test('a refused Yoto sign-in reads as a sentence on Setup, and a reload does not
   page,
 }) => {
   await mockBackend(page, { signedIn: true })
-  await page.goto('/setup?yotoError=access_denied')
+  await page.goto('/setup?yotoError=access_denied&yotoErrorDetail=The%20user%20denied%20access')
 
   const error = page.getByRole('alert').filter({ hasText: 'Yoto' })
   await expect(error).toHaveText('You cancelled the Yoto sign-in, or Yoto refused it. Try again.')
@@ -79,7 +79,7 @@ test('a refused Yoto sign-in reads as a sentence on Setup, and a reload does not
 
 test('a refused Yoto sign-in reads as a sentence on Settings', async ({ page }) => {
   await mockBackend(page, { signedIn: true })
-  await page.goto('/settings?yotoError=access_denied')
+  await page.goto('/settings?yotoError=access_denied&yotoErrorDetail=The%20user%20denied%20access')
 
   await expect(page.getByRole('alert').filter({ hasText: 'Yoto' })).toHaveText(
     'You cancelled the Yoto sign-in, or Yoto refused it. Try again.',

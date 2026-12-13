@@ -466,14 +466,35 @@ describe('CardsView', () => {
       expect(replace).toHaveBeenCalledWith({ query: {} })
     })
 
-    it('shows the reason Yoto refused the sign-in after coming back', async () => {
-      route.query = { yotoError: 'access denied' }
+    it('says in plain words that Yoto refused the sign-in, and clears the address', async () => {
+      route.query = { yotoError: 'access_denied', yotoErrorDetail: 'The user denied access' }
       api.getCards.mockRejectedValue(expired())
       const wrapper = await mountView()
 
       const error = wrapper.find('[data-test="cards-yoto-error"]')
-      expect(error.text()).toBe('Yoto sign-in failed: access denied')
+      expect(error.text()).toBe('You cancelled the Yoto sign-in, or Yoto refused it. Try again.')
       expect(error.attributes('role')).toBe('alert')
+      expect(replace).toHaveBeenCalledWith({ query: {} })
+    })
+
+    it('shows the description Yoto sent for a code it does not know', async () => {
+      route.query = { yotoError: 'consent_required', yotoErrorDetail: 'Consent is required' }
+      api.getCards.mockRejectedValue(expired())
+      const wrapper = await mountView()
+
+      expect(wrapper.find('[data-test="cards-yoto-error"]').text()).toBe(
+        'Yoto sign-in failed: Consent is required',
+      )
+    })
+
+    it('still shows an error from an older redirect that sent only the description', async () => {
+      route.query = { yotoError: 'access denied' }
+      api.getCards.mockRejectedValue(expired())
+      const wrapper = await mountView()
+
+      expect(wrapper.find('[data-test="cards-yoto-error"]').text()).toBe(
+        'Yoto sign-in failed: access denied',
+      )
     })
   })
 })
