@@ -458,6 +458,55 @@ test.describe('card sets, actions and pagination on a 375px phone', () => {
     }
   })
 
+  // #215: third pass.
+  test('single books have their own heading below the card sets', async ({ page }) => {
+    await serveMany(page)
+    await page.goto('/transfers')
+
+    const headings = page.getByRole('heading', { level: 2 })
+    await expect(headings).toHaveText(['Series card sets', 'Single books'])
+    // The first book heading follows "Single books", so it does not read as part of a card set.
+    const order = await page.evaluate(() =>
+      [...document.querySelectorAll('h2, h3')].map((h) => h.textContent?.trim()),
+    )
+    expect(order.indexOf('Single books')).toBeLessThan(order.indexOf('The Active Book'))
+  })
+
+  test('View in library and the series link are 44px tall and show a focus outline', async ({
+    page,
+  }) => {
+    await serveMany(page)
+    await page.goto('/transfers')
+
+    const targets = [
+      page.getByRole('link', { name: 'View The Finished Book in library' }),
+      page.getByRole('link', { name: 'The Sample Series #1' }),
+    ]
+    for (const target of targets) {
+      const box = await target.boundingBox()
+      expect(box?.height).toBeGreaterThanOrEqual(44)
+      await target.focus()
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      await expect(target).toBeFocused()
+      await expect(target).toHaveCSS('outline-style', 'solid')
+    }
+  })
+
+  test('the tracks chevron points right and turns down, as the card set one does', async ({
+    page,
+  }) => {
+    await serveMany(page)
+    await page.goto('/transfers')
+
+    const toggle = page.locator('[data-test="tracks-toggle"]').first()
+    const chevron = toggle.locator('[data-test="tracks-chevron"]')
+    await expect(chevron).not.toHaveClass(/rotate-90/)
+    await toggle.click()
+    await expect(chevron).toHaveClass(/rotate-90/)
+    await expect(page.getByText('1 track', { exact: true }).first()).toBeVisible()
+  })
+
   test('pagination fits the phone, and Next shows and focuses the top of the list', async ({
     page,
   }) => {
