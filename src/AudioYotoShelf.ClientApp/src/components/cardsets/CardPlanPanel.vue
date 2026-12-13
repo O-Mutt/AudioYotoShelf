@@ -252,7 +252,7 @@ async function deleteSet() {
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4 shrink-0"
+                class="h-4 w-4 shrink-0 -ml-1"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke-width="2"
@@ -280,7 +280,7 @@ async function deleteSet() {
               One chapter later
               <svg
                 xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4 shrink-0"
+                class="h-4 w-4 shrink-0 -mr-1"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke-width="2"
@@ -309,7 +309,7 @@ async function deleteSet() {
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4 shrink-0"
+                class="h-4 w-4 shrink-0 -ml-1"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke-width="2"
@@ -337,7 +337,7 @@ async function deleteSet() {
               One book later
               <svg
                 xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4 shrink-0"
+                class="h-4 w-4 shrink-0 -mr-1"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke-width="2"
