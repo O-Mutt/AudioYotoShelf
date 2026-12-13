@@ -40,7 +40,7 @@ test('logging out returns to the setup screen', async ({ page }) => {
   await page.getByRole('button', { name: /Continue/ }).click()
   await expect(page).toHaveURL(/\/library/)
 
-  await page.getByRole('button', { name: 'Logout' }).click()
+  await page.getByRole('button', { name: 'Log out' }).click()
 
   await expect(page).toHaveURL(/\/setup/)
 })
@@ -55,12 +55,14 @@ test('logging out from Settings asks first', async ({ page }) => {
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.getByRole('button', { name: /Continue/ }).click()
   await page.goto('/settings')
+  // The nav has its own Log out, which does not ask.
+  const settingsLogout = page.getByRole('main').getByRole('button', { name: 'Log out' })
 
-  await page.getByRole('button', { name: 'Log out' }).click()
+  await settingsLogout.click()
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveURL(/\/settings/)
 
-  await page.getByRole('button', { name: 'Log out' }).first().click()
-  await page.getByRole('button', { name: 'Log out' }).last().click()
+  await settingsLogout.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Log out' }).click()
   await expect(page).toHaveURL(/\/setup/)
 })

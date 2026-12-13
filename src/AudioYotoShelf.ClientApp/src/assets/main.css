@@ -10,7 +10,6 @@
   --color-yoto-orange: #f5a623;
   --color-yoto-red: #d0021b;
   --color-yoto-red-dark: #a80216;
-  --color-yoto-purple: #9b59b6;
 }
 
 @layer base {
@@ -48,9 +47,11 @@
   .card {
     @apply bg-white rounded-xl shadow-sm border border-gray-100 p-6;
   }
+  /* outline-hidden, not outline-none: forced-colors mode drops the ring but draws the transparent
+     outline that outline-hidden keeps, so a focused field stays visible in Windows high contrast. */
   .input-field {
     @apply w-full min-h-11 px-3 py-2 border border-gray-300 rounded-lg
-           focus:outline-none focus:ring-2 focus:ring-yoto-blue focus:border-transparent
+           focus:outline-hidden focus:ring-2 focus:ring-yoto-blue focus:border-transparent
            disabled:bg-gray-100 disabled:text-gray-500;
   }
 }
