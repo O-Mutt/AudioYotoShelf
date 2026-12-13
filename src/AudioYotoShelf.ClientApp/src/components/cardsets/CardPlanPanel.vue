@@ -204,7 +204,11 @@ async function deleteSet() {
     <p v-if="store.error" class="text-sm text-yoto-red" role="alert" data-testid="card-plan-error">
       {{ store.error }}
     </p>
-    <ul v-if="store.messages.length" class="text-sm text-amber-700 list-disc pl-5">
+    <ul
+      v-if="store.messages.length"
+      class="text-sm text-yoto-orange-dark list-disc pl-5"
+      data-testid="plan-messages"
+    >
       <li v-for="message in store.messages" :key="message">{{ message }}</li>
     </ul>
 
@@ -213,7 +217,7 @@ async function deleteSet() {
       class="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 border border-amber-200 p-3"
       data-testid="new-books"
     >
-      <p class="text-sm text-amber-800">
+      <p class="text-sm text-yoto-orange-dark">
         {{ store.newBooks.length }} new {{ store.newBooks.length === 1 ? 'book' : 'books' }} since
         these cards were made:
         {{
@@ -517,7 +521,7 @@ async function deleteSet() {
           </label>
           <span
             v-if="book.sequence && duplicateSequences.has(book.sequence)"
-            class="text-xs text-amber-700"
+            class="text-xs text-yoto-orange-dark"
           >
             Same number as another book
           </span>
