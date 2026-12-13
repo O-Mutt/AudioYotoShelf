@@ -123,6 +123,9 @@ test('at phone width the users table scrolls sideways and every column is reacha
   await expect(page.getByRole('region', { name: 'Users' })).toHaveAttribute('data-test', 'users')
   const scroller = page.locator('[data-test="users-scroll"]')
   await expect(scroller).toBeVisible()
+  await expect(scroller.getByRole('row', { name: /a\.reader\.with\.a\.long\.name/ })).toContainText(
+    'Never',
+  )
   const { scrollWidth, clientWidth } = await scroller.evaluate((el) => ({
     scrollWidth: el.scrollWidth,
     clientWidth: el.clientWidth,

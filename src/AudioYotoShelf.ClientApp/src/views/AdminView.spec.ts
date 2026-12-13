@@ -95,7 +95,7 @@ describe('AdminView', () => {
       .map((tile) => [tile.find('dt').text(), tile.find('dd').text()])
     expect(pairs).toContainEqual(['Total users', '7'])
     expect(pairs).toContainEqual(['Transfer success', '80%'])
-    expect(wrapper.text()).toContain('No users yet')
+    expect(wrapper.text()).toContain('No users yet.')
   })
 
   it('keeps the users table when the usage request fails, and Try again reloads only usage', async () => {
@@ -193,7 +193,7 @@ describe('AdminView', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-test="usage-empty"]').text()).toBe(
-      'No logins or transfers in the last 14 days',
+      'No logins or transfers in the last 14 days.',
     )
     expect(wrapper.find('[data-test="usage-chart"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="usage-table"]').exists()).toBe(false)
@@ -219,6 +219,78 @@ describe('AdminView', () => {
     const rows = table.findAll('tbody tr')
     expect(rows).toHaveLength(3)
     expect(rows[1].findAll('td').map((c) => c.text())).toEqual(['21', '5'])
+  })
+
+  // yoto-green is about 2:1 on white; a chart bar needs 3:1 to stand out from the card.
+  it('draws the Transfers bars and legend swatch in yoto-green-dark', async () => {
+    mockApi({ g: days([[1, 2]]) })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const marks = [
+      wrapper.find('[data-test="transfers-bar"]'),
+      wrapper.find('[data-test="transfers-swatch"]'),
+    ]
+    for (const mark of marks) {
+      expect(mark.classes()).toContain('bg-yoto-green-dark')
+      expect(mark.classes()).not.toContain('bg-yoto-green')
+    }
+  })
+
+  it('names each bar tooltip with the long day, as the hidden table does', async () => {
+    mockApi({ g: days([[2, 1]]) })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const day = wrapper.find('[data-test="usage-table"] tbody th').text()
+    const title = wrapper.find('[data-test="usage-chart"] [title]').attributes('title')
+    expect(title).toBe(`${day}: 2 logins, 1 transfer`)
+    expect(title).not.toContain('2026-12-01')
+  })
+
+  it('uses the singular in a bar tooltip for one login or one transfer', async () => {
+    mockApi({
+      g: days([
+        [1, 1],
+        [0, 2],
+      ]),
+    })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const titles = wrapper
+      .findAll('[data-test="usage-chart"] [title]')
+      .map((bar) => bar.attributes('title')?.split(': ')[1])
+    expect(titles).toEqual(['1 login, 1 transfer', '0 logins, 2 transfers'])
+  })
+
+  it('says the overview periods in words, not (7d)', async () => {
+    mockApi()
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const terms = wrapper.findAll('dt').map((dt) => dt.text())
+    expect(terms).toContain('Active users, last 7 days')
+    expect(terms).toContain('Logins, last 7 days')
+    expect(wrapper.text()).not.toContain('(7d)')
+  })
+
+  it('shows Never for a user who never logged in', async () => {
+    mockApi({
+      u: [
+        user({ id: 'u1', username: 'alice', lastLoginAt: '2026-12-11T09:00:00Z' }),
+        user({ id: 'u2', username: 'bob', lastLoginAt: null }),
+      ],
+    })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const lastLogins = wrapper
+      .findAll('[data-test="users"] tbody tr')
+      .map((row) => row.findAll('td')[4].text())
+    expect(lastLogins[0]).toBe(new Date('2026-12-11T09:00:00Z').toLocaleDateString())
+    expect(lastLogins[1]).toBe('Never')
+    expect(wrapper.find('[data-test="users"]').text()).not.toContain('—')
   })
 
   it('uses the singular for one login or one transfer', async () => {
@@ -310,6 +382,7 @@ describe('AdminView', () => {
     expect(scroller.attributes('role')).toBe('region')
     expect(scroller.attributes('tabindex')).toBe('0')
     expect(scroller.attributes('aria-label')).toBeUndefined()
+    expect(scroller.attributes('aria-labelledby')).toBeUndefined()
   })
 
   it('keeps each heading on screen while its part loads or fails', async () => {
