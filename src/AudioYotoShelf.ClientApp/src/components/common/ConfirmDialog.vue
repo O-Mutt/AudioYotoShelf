@@ -75,7 +75,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           :aria-describedby="messageId"
           class="relative bg-white rounded-xl shadow-xl max-w-md w-full mx-4 p-6"
         >
-          <h3 :id="titleId" class="text-lg font-semibold text-gray-900">{{ options.title }}</h3>
+          <h2 :id="titleId" class="text-lg font-semibold text-gray-900">{{ options.title }}</h2>
           <p :id="messageId" class="mt-2 text-sm text-gray-600">{{ options.message }}</p>
 
           <div class="mt-6 flex justify-end gap-3">

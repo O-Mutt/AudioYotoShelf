@@ -300,7 +300,7 @@ function isAlternateLabel(index: number): boolean {
                       :key="service.name"
                       data-test="connection"
                       class="inline-flex items-center gap-1"
-                      :class="service.connected ? 'text-green-700' : 'text-gray-500'"
+                      :class="service.connected ? 'text-yoto-green-dark' : 'text-gray-500'"
                     >
                       <svg
                         v-if="service.connected"

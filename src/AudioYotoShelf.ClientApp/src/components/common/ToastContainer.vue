@@ -22,17 +22,11 @@ function variantClasses(variant: ToastVariant) {
   }
 }
 
-function variantIcon(variant: ToastVariant) {
-  switch (variant) {
-    case 'success':
-      return '✓'
-    case 'error':
-      return '✕'
-    case 'info':
-      return 'ℹ'
-    default:
-      return ''
-  }
+// SVG paths, not text: macOS and iOS draw ℹ as a colour emoji, and ✓ and ✕ change with the font.
+const variantIconPaths: Record<ToastVariant, string[]> = {
+  success: ['M5 13l4 4L19 7'],
+  error: ['M6 18L18 6M6 6l12 12'],
+  info: ['M12 16v-4m0-4h.01', 'M21 12a9 9 0 11-18 0 9 9 0 0118 0z'],
 }
 </script>
 
@@ -62,9 +56,23 @@ function variantIcon(variant: ToastVariant) {
           class="rounded-lg pl-4 pr-1 py-3 shadow-lg cursor-pointer flex items-center gap-2 sm:min-w-[280px]"
           :class="variantClasses(toast.variant)"
         >
-          <span class="font-bold text-lg leading-none" aria-hidden="true">
-            {{ variantIcon(toast.variant) }}
-          </span>
+          <svg
+            data-test="toast-icon"
+            aria-hidden="true"
+            class="h-5 w-5 shrink-0"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              v-for="d in variantIconPaths[toast.variant]"
+              :key="d"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              :d="d"
+            />
+          </svg>
           <span class="text-sm flex-1">{{ toast.message }}</span>
           <button
             type="button"

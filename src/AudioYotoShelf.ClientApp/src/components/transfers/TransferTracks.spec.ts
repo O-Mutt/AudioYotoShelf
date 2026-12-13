@@ -141,7 +141,7 @@ describe('TransferTracks', () => {
       'track-1': { phase: 'Uploading', percent: null },
     })
     await toggle(working).trigger('click')
-    expect(rows(working)[0].find('p.text-xs').classes()).toContain('text-green-700')
+    expect(rows(working)[0].find('p.text-xs').classes()).toContain('text-yoto-green-dark')
     expect(rows(working)[1].find('p.text-xs').classes()).toContain('text-yoto-blue-dark')
 
     const failed = mountTracks('Failed', [track(0, true), track(1)])

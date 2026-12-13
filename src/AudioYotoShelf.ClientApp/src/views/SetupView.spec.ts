@@ -485,7 +485,7 @@ describe('SetupView', () => {
 
       const badges = wrapper.findAll('span').filter((s) => s.text() === 'Connected')
       expect(badges).toHaveLength(2)
-      for (const badge of badges) expect(badge.classes()).toContain('text-green-700')
+      for (const badge of badges) expect(badge.classes()).toContain('text-yoto-green-dark')
     })
 
     it('shows a check icon with "Connected", so the state does not rest on colour', async () => {

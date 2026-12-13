@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from '@/stores/connectionStore'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 const connectionStore = useConnectionStore()
 const router = useRouter()
@@ -52,8 +52,13 @@ const statusText = computed(() => {
   if (connectionStore.yotoNeedsReconnect) return 'Reconnect Yoto'
   if (connectionStore.isFullyConnected) return 'Connected'
   if (connectionStore.isAbsConnected) return 'Yoto not connected'
-  return 'Not Connected'
+  return 'Not connected'
 })
+
+// Motion that never stops pulls the eye on every page, so the dot pings only when the person must act.
+const statusNeedsAction = computed(
+  () => connectionStore.yotoNeedsReconnect || !connectionStore.isAbsConnected,
+)
 </script>
 
 <template>
@@ -61,7 +66,10 @@ const statusText = computed(() => {
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div class="flex items-center justify-between h-16">
         <div class="flex items-center space-x-8">
-          <router-link to="/" class="text-xl font-bold text-yoto-blue">
+          <router-link
+            to="/"
+            class="text-xl font-bold text-yoto-blue rounded focus-visible:outline-2 focus-visible:outline-yoto-blue"
+          >
             AudioYotoShelf
           </router-link>
 
@@ -69,24 +77,45 @@ const statusText = computed(() => {
             v-for="link in links"
             :key="link.to"
             :to="link.to"
-            class="hidden md:inline-flex items-center h-16 border-y-2 border-transparent text-gray-600 hover:text-gray-900 font-medium aria-[current=page]:border-b-yoto-blue aria-[current=page]:text-yoto-blue"
+            class="hidden md:inline-flex items-center h-16 border-y-2 border-transparent text-gray-600 hover:text-gray-900 font-medium aria-[current=page]:border-b-yoto-blue aria-[current=page]:text-yoto-blue focus-visible:outline-2 focus-visible:outline-yoto-blue"
           >
             {{ link.label }}
           </router-link>
         </div>
 
         <div class="flex items-center space-x-4">
-          <div class="flex items-center space-x-2 text-sm text-gray-500">
+          <!-- Only a reconnect has a fix the person can go to; every other status is plain text.
+               On a phone only the dot shows, so the link keeps a 44px target and the sr-only
+               words as its name. -->
+          <component
+            :is="connectionStore.yotoNeedsReconnect ? RouterLink : 'div'"
+            v-bind="connectionStore.yotoNeedsReconnect ? { to: '/settings' } : {}"
+            data-test="nav-status"
+            class="flex items-center space-x-2 text-sm text-gray-500"
+            :class="
+              connectionStore.yotoNeedsReconnect &&
+              'min-h-11 min-w-11 justify-center rounded-lg hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-yoto-blue'
+            "
+          >
             <span class="relative flex h-2.5 w-2.5" aria-hidden="true">
               <span
+                v-if="statusNeedsAction"
+                data-test="status-ping"
                 class="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full opacity-75"
                 :class="statusDot"
               />
-              <span class="relative inline-flex rounded-full h-2.5 w-2.5" :class="statusDot" />
+              <span
+                data-test="status-dot"
+                class="relative inline-flex rounded-full h-2.5 w-2.5"
+                :class="statusDot"
+              />
             </span>
-            <!-- On a phone only the dot shows; screen readers still get the words. -->
-            <span class="sr-only sm:not-sr-only">{{ statusText }}</span>
-          </div>
+            <span
+              class="sr-only sm:not-sr-only"
+              :class="connectionStore.yotoNeedsReconnect && 'underline underline-offset-4'"
+              >{{ statusText }}</span
+            >
+          </component>
 
           <span v-if="connectionStore.username" class="hidden md:inline text-sm text-gray-600">
             {{ connectionStore.username }}
@@ -123,7 +152,7 @@ const statusText = computed(() => {
             v-if="connectionStore.isAbsConnected"
             type="button"
             @click="logout"
-            class="hidden md:inline text-sm text-gray-500 hover:text-yoto-red"
+            class="hidden md:inline-flex items-center min-h-11 px-2 rounded-lg text-sm text-gray-500 hover:text-yoto-red focus-visible:outline-2 focus-visible:outline-yoto-blue"
           >
             Logout
           </button>

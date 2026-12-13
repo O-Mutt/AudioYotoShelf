@@ -25,27 +25,32 @@
 
 @layer components {
   /* min-h-11 makes every shared button a 44px tap target. content-center keeps the label
-     centred when a screen overrides the display with block or inline-block. */
+     centred when a screen overrides the display with block or inline-block. The outline is set
+     here so keyboard focus looks the same in every browser; Chrome's own ring is faint on blue. */
   .btn-primary {
     @apply inline-flex min-h-11 items-center justify-center content-center
            bg-yoto-blue text-white px-4 py-2 rounded-lg font-medium
-           hover:bg-yoto-blue-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+           hover:bg-yoto-blue-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed
+           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue;
   }
   .btn-secondary {
     @apply inline-flex min-h-11 items-center justify-center content-center
            bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-medium
-           hover:bg-gray-300 transition-colors;
+           hover:bg-gray-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed
+           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue;
   }
   .btn-danger {
     @apply inline-flex min-h-11 items-center justify-center content-center
            bg-yoto-red text-white px-4 py-2 rounded-lg font-medium
-           hover:bg-yoto-red-dark transition-colors;
+           hover:bg-yoto-red-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed
+           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue;
   }
   .card {
     @apply bg-white rounded-xl shadow-sm border border-gray-100 p-6;
   }
   .input-field {
-    @apply w-full px-3 py-2 border border-gray-300 rounded-lg
-           focus:outline-none focus:ring-2 focus:ring-yoto-blue focus:border-transparent;
+    @apply w-full min-h-11 px-3 py-2 border border-gray-300 rounded-lg
+           focus:outline-none focus:ring-2 focus:ring-yoto-blue focus:border-transparent
+           disabled:bg-gray-100 disabled:text-gray-500;
   }
 }

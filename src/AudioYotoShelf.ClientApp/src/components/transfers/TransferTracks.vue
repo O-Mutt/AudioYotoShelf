@@ -43,7 +43,7 @@ const STATE_LABEL: Record<TrackRowState, string> = {
 
 // Text tints chosen to stay above 4.5:1 on the white card: the app's blue and red tokens.
 const TONE_TEXT: Record<Tone, string> = {
-  done: 'text-green-700',
+  done: 'text-yoto-green-dark',
   active: 'text-yoto-blue-dark',
   idle: 'text-gray-500',
   stopped: 'text-yoto-red',

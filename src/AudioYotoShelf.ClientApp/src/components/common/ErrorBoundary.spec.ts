@@ -48,6 +48,16 @@ describe('ErrorBoundary', () => {
     expect(details.text()).toContain('books is undefined')
   })
 
+  it('gives the error screen the page h1, which the app focuses after a navigation', async () => {
+    const { wrapper } = await mountBoundary()
+
+    const heading = wrapper.find('[role="alert"] h1')
+    expect(heading.text()).toBe('Something went wrong')
+    expect(heading.classes()).toContain('text-lg')
+    expect(wrapper.find('[role="alert"] h3').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"] button').text()).toBe('Try again')
+  })
+
   it('shows the next page after an error on this one', async () => {
     const { wrapper, router } = await mountBoundary()
     expect(wrapper.find('[role="alert"]').exists()).toBe(true)

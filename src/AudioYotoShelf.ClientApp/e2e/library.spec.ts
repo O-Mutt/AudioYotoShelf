@@ -184,3 +184,33 @@ test('Book detail loaded directly goes back to the Library', async ({ page }) =>
   await page.goto('/book/b1')
   await expect(page.locator('[data-test="back-to-library"]')).toHaveText('← Back to Library')
 })
+
+// #209: a disabled shared button looks disabled, and keyboard focus draws the same yoto-blue
+// outline on every .btn-* button.
+test('Previous on page 1 looks disabled, and a focused pager button shows the yoto-blue outline', async ({
+  page,
+}) => {
+  await manyBooks(page)
+  await page.goto('/library')
+  const row = page.getByTestId('pagination')
+  await expect(row).toContainText('Page 1 of 3')
+
+  const previous = row.getByRole('button', { name: 'Previous' })
+  await expect(previous).toBeDisabled()
+  const look = await previous.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return { opacity: style.opacity, cursor: style.cursor }
+  })
+  expect(look).toEqual({ opacity: '0.5', cursor: 'not-allowed' })
+
+  await tabTo(page, '[data-testid="pagination"] button:not([disabled])')
+  // transition-colors also animates outline-color, so wait for it to settle.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const style = getComputedStyle(document.activeElement!)
+        return { style: style.outlineStyle, color: style.outlineColor, offset: style.outlineOffset }
+      }),
+    )
+    .toEqual({ style: 'solid', color: 'rgb(47, 116, 192)', offset: '2px' })
+})

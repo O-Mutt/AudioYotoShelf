@@ -42,14 +42,21 @@ describe('ToastContainer', () => {
     expect(alerts[0]!.textContent).toContain('Upload failed')
   })
 
-  it('hides the icon glyph from screen readers', async () => {
+  it('draws each icon as a hidden SVG, not a text glyph that can render as an emoji', async () => {
     toast.success('Card sent')
+    toast.error('Upload failed')
+    toast.info('Scanning library')
     await flushPromises()
 
-    const glyph = Array.from(region().querySelectorAll('span')).find(
-      (s) => s.textContent?.trim() === '✓',
-    )
-    expect(glyph?.getAttribute('aria-hidden')).toBe('true')
+    const icons = region().querySelectorAll('[data-test="toast-icon"]')
+    expect(icons).toHaveLength(3)
+    for (const icon of icons) {
+      expect(icon.tagName.toLowerCase()).toBe('svg')
+      expect(icon.getAttribute('aria-hidden')).toBe('true')
+      expect(icon.getAttribute('stroke')).toBe('currentColor')
+      expect(icon.querySelector('path')).not.toBeNull()
+    }
+    expect(region().textContent).not.toMatch(/[✓✕ℹ]/)
   })
 
   it('can be dismissed with a keyboard-reachable Dismiss button', async () => {

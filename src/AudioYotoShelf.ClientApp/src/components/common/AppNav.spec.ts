@@ -48,7 +48,7 @@ describe('AppNav', () => {
   })
 
   it('stops the status ping when reduced motion is requested', async () => {
-    const { wrapper } = await mountNav()
+    const { wrapper } = await mountNav({ yotoNeedsReconnect: true })
 
     expect(wrapper.find('.animate-ping').classes()).toContain('motion-reduce:animate-none')
   })
@@ -116,9 +116,70 @@ describe('AppNav', () => {
   ])('shows the connection with theme tokens (%o)', async (status, dot, text) => {
     const nav = await mountNav(status)
 
-    expect(nav.wrapper.find('.animate-ping').classes()).toContain(dot)
+    expect(nav.wrapper.find('[data-test="status-dot"]').classes()).toContain(dot)
     expect(nav.wrapper.text()).toContain(text)
     expect(nav.wrapper.text()).not.toContain('ABS Only')
+  })
+
+  it.each([
+    [{ yotoConnected: true }, false],
+    [{ yotoConnected: false }, false],
+    [{ yotoConnected: true, yotoNeedsReconnect: true }, true],
+    [{ absConnected: false, yotoConnected: false }, true],
+  ])('pings the status dot only when the person must act (%o)', async (status, pings) => {
+    const nav = await mountNav(status)
+
+    expect(nav.wrapper.find('[data-test="status-ping"]').exists()).toBe(pings)
+    expect(nav.wrapper.find('[data-test="status-dot"]').exists()).toBe(true)
+  })
+
+  it('says "Not connected" in sentence case', async () => {
+    const nav = await mountNav({ absConnected: false, yotoConnected: false })
+
+    expect(nav.wrapper.text()).toContain('Not connected')
+  })
+
+  it('links the status to Settings when Yoto needs a reconnect', async () => {
+    const nav = await mountNav({ yotoConnected: true, yotoNeedsReconnect: true })
+
+    const status = nav.wrapper.find('[data-test="nav-status"]')
+    expect(status.element.tagName).toBe('A')
+    expect(status.attributes('href')).toBe('/settings')
+    // On a phone only the dot shows: the link needs a 44px target and keeps the words as its name.
+    expect(status.classes()).toEqual(expect.arrayContaining(['min-h-11', 'min-w-11']))
+    expect(status.text()).toBe('Reconnect Yoto')
+    expect(status.find('.sr-only').exists()).toBe(true)
+    // The words read as a link, not as the plain status text of the other states.
+    expect(status.find('.sr-only').classes()).toContain('underline')
+
+    await status.trigger('click')
+    await flushPromises()
+    expect(nav.router.currentRoute.value.path).toBe('/settings')
+  })
+
+  it.each([[{ yotoConnected: true }], [{ yotoConnected: false }]])(
+    'leaves every other status as plain text (%o)',
+    async (status) => {
+      const nav = await mountNav(status)
+
+      const el = nav.wrapper.find('[data-test="nav-status"]')
+      expect(el.element.tagName).toBe('DIV')
+      expect(el.attributes('href')).toBeUndefined()
+    },
+  )
+
+  it('gives the logo, the page links and the desktop Logout the same focus outline', async () => {
+    const nav = await mountNav()
+
+    const logo = nav.wrapper.find('a[href="/"]')
+    const desktopLinks = nav.wrapper.findAll('a.md\\:inline-flex')
+    const logout = nav.wrapper.findAll('button').find((b) => b.classes('md:inline-flex'))!
+    expect(desktopLinks.length).toBeGreaterThan(0)
+    for (const el of [logo, ...desktopLinks, logout]) {
+      expect(el.classes()).toContain('focus-visible:outline-yoto-blue')
+    }
+    expect(logout.text()).toBe('Logout')
+    expect(logout.classes()).toEqual(expect.arrayContaining(['min-h-11', 'px-2']))
   })
 
   it('keeps My Cards while Yoto needs a reconnect, so the page can offer it', async () => {

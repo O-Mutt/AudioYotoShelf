@@ -107,3 +107,15 @@ test('Skip to content is the first tab stop and moves focus to the main content'
 
   await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeFocused()
 })
+
+test('the browser tab uses the AudioYotoShelf icon and theme colour', async ({ page }) => {
+  await mockBackend(page)
+  await page.goto('/')
+
+  const href = await page.locator('link[rel="icon"]').getAttribute('href')
+  expect(href).toBe('/favicon.svg')
+  const icon = await page.request.get(href!)
+  expect(icon.ok()).toBe(true)
+  expect(await icon.text()).toContain('<svg')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#2f74c0')
+})

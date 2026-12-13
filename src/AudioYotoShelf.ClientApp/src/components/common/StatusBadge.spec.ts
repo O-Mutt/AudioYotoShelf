@@ -4,7 +4,7 @@ import StatusBadge, { toneFromColour } from '@/components/common/StatusBadge.vue
 
 describe('StatusBadge', () => {
   it.each([
-    ['success', 'bg-yoto-green/15', 'text-green-700'],
+    ['success', 'bg-yoto-green/15', 'text-yoto-green-dark'],
     ['info', 'bg-yoto-blue/10', 'text-yoto-blue-dark'],
     ['warning', 'bg-amber-100', 'text-amber-800'],
     ['danger', 'bg-yoto-red/10', 'text-yoto-red'],

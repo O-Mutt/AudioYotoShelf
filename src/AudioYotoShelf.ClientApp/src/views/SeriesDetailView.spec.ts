@@ -104,7 +104,7 @@ describe('SeriesDetailView', () => {
     const message = wrapper.get('[data-test="transfer-message"]')
     expect(message.text()).toBe(QUEUED)
     expect(message.attributes('role')).toBe('status')
-    expect(message.classes()).toContain('text-green-700')
+    expect(message.classes()).toContain('text-yoto-green-dark')
   })
 
   it('announces a failed "One card per book" as an alert', async () => {
