@@ -211,6 +211,13 @@ describe('SeriesDetailView', () => {
     const back = wrapper.get('[data-test="back-to-library"]')
     expect(back.attributes('href')).toBe('/library')
     expect(back.text()).toContain('Back to Library')
+    expect(back.classes()).toEqual(
+      expect.arrayContaining([
+        'focus-visible:outline-2',
+        'focus-visible:outline-yoto-blue',
+        'rounded',
+      ]),
+    )
   })
 
   it('shows the shared spinner with role="status" while loading', async () => {

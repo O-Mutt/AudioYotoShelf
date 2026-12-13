@@ -397,7 +397,7 @@ async function logout() {
               target="_blank"
               rel="noopener"
               data-test="hangfire-link"
-              class="inline-flex items-center min-h-11 text-yoto-blue hover:underline"
+              class="inline-flex items-center min-h-11 text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-yoto-blue rounded"
             >
               Background jobs (Hangfire, opens in a new tab)
             </a>

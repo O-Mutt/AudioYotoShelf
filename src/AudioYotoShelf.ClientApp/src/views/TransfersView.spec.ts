@@ -508,6 +508,14 @@ describe('TransfersView card sets', () => {
   it('makes View series and the older-sets toggle 44px tall, in readable text', async () => {
     const wrapper = await mountWith(null, [cardSet('Complete')], 2)
 
+    expect(wrapper.get('[data-test="card-set-series"]').classes()).toEqual(
+      expect.arrayContaining([
+        'focus-visible:outline-2',
+        'focus-visible:outline-yoto-blue',
+        'rounded',
+      ]),
+    )
+
     for (const target of ['[data-test="card-set-series"]', '[data-test="older-card-sets"]']) {
       const el = wrapper.find(target)
       expect(el.classes()).toEqual(expect.arrayContaining(['min-h-11', 'text-sm']))
@@ -788,6 +796,13 @@ describe('TransfersView filter, loading, empty and error states', () => {
     const link = empty.find('[data-test="browse-library"]')
     expect(link.text()).toBe('Browse your library')
     expect(JSON.parse(link.attributes('data-to')!)).toEqual({ name: 'library' })
+    expect(link.classes()).toEqual(
+      expect.arrayContaining([
+        'focus-visible:outline-2',
+        'focus-visible:outline-yoto-blue',
+        'rounded',
+      ]),
+    )
     expect(empty.find('[data-test="reset-filter"]').exists()).toBe(false)
   })
 
@@ -1262,7 +1277,7 @@ describe('TransfersView progress, step and quiet warning', () => {
     expect(wrapper.get('[data-test="last-progress"]').text()).toBe('Last progress 3m ago')
   })
 
-  it('warns in amber, without a live region, after 10 minutes with no progress', async () => {
+  it('warns in yoto-orange-dark, without a live region, after 10 minutes with no progress', async () => {
     const wrapper = await mountWith(running({ lastProgressAt: minutesAgo(9) }))
     expect(wrapper.find('[data-test="no-progress"]').exists()).toBe(false)
 
@@ -1270,7 +1285,7 @@ describe('TransfersView progress, step and quiet warning', () => {
 
     const warning = wrapper.get('[data-test="no-progress"]')
     expect(warning.text()).toBe('No progress for 12 minutes')
-    expect(warning.classes()).toContain('text-amber-800')
+    expect(warning.classes()).toContain('text-yoto-orange-dark')
     expect(warning.attributes('role')).toBeUndefined()
     expect(wrapper.find('[data-test="last-progress"]').exists()).toBe(false)
   })

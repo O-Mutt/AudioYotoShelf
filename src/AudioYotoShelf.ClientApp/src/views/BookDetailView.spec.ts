@@ -219,6 +219,13 @@ describe('BookDetailView', () => {
     const back = wrapper.get('[data-test="back-to-library"]')
     expect(back.attributes('href')).toBe('/library')
     expect(back.text()).toContain('Back to Library')
+    expect(back.classes()).toEqual(
+      expect.arrayContaining([
+        'focus-visible:outline-2',
+        'focus-visible:outline-yoto-blue',
+        'rounded',
+      ]),
+    )
     expect(wrapper.get('[data-test="series-chip-hp"]').attributes('href')).toBe(
       '/series/hp?libraryId=lib-1',
     )
@@ -308,7 +315,14 @@ describe('BookDetailView', () => {
     expect(min.attributes('aria-valuetext')).toBe('1 year')
 
     const reset = wrapper.get('[data-test="reset-age"]')
-    expect(reset.classes()).toContain('min-h-11')
+    expect(reset.classes()).toEqual(
+      expect.arrayContaining([
+        'min-h-11',
+        'focus-visible:outline-2',
+        'focus-visible:outline-yoto-blue',
+        'rounded',
+      ]),
+    )
     await reset.trigger('click')
     expect(min.attributes('aria-valuetext')).toBe('8 years')
   })
@@ -362,7 +376,6 @@ describe('BookDetailView', () => {
     const note = wrapper.get('[data-test="age-changed"]')
     expect(note.text()).toBe('You changed this from the suggested 8–12 years.')
     expect(note.classes()).toContain('text-gray-600')
-    expect(wrapper.html()).not.toContain('text-amber-700')
     expect(wrapper.html()).not.toContain('text-yoto-orange')
     expect(wrapper.text()).not.toContain('overridden')
   })

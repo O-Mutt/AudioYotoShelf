@@ -202,7 +202,7 @@ async function queueTransfer(allowOversized: boolean) {
     <RouterLink
       :to="backLink.to"
       data-test="back-to-library"
-      class="inline-flex items-center gap-1 min-h-11 mb-2 text-sm font-medium text-yoto-blue hover:underline"
+      class="inline-flex items-center gap-1 min-h-11 mb-2 text-sm font-medium text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-yoto-blue rounded"
     >
       <span aria-hidden="true">&larr;</span> {{ backLink.label }}
     </RouterLink>
@@ -353,7 +353,7 @@ async function queueTransfer(allowOversized: boolean) {
               type="button"
               data-test="reset-age"
               @click="resetAgeOverride"
-              class="inline-flex items-center min-h-11 text-sm text-yoto-blue hover:underline"
+              class="inline-flex items-center min-h-11 text-sm text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-yoto-blue rounded"
             >
               Reset to suggested
             </button>

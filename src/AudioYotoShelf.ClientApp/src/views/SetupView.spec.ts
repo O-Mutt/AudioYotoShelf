@@ -195,7 +195,9 @@ describe('SetupView', () => {
 
       const wrapper = await mountWithServerUrlLocked(true)
 
-      expect(wrapper.find('[data-test="sso-notice"]').text()).toContain('expired')
+      const notice = wrapper.get('[data-test="sso-notice"]')
+      expect(notice.text()).toContain('expired')
+      expect(notice.classes()).toContain('text-yoto-orange-dark')
       expect(wrapper.find('[data-test="sso-connect"]').exists()).toBe(true)
     })
 
