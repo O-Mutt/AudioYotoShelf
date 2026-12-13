@@ -67,6 +67,11 @@ docker exec "$PREFIX-app" sh -c 'curl -fsS "http://localhost:${ASPNETCORE_HTTP_P
   || fail "HEALTHCHECK command failed"
 pass "HEALTHCHECK command"
 
+# /metrics can answer 200 with an empty body: it did with the exporter at 1.15.3-beta.1 next to OpenTelemetry 1.20.1.
+metrics=$(curl -fsS --compressed "$BASE/metrics") || fail "/metrics request failed"
+grep -q '^target_info' <<<"$metrics" || fail "/metrics returned no metrics"
+pass "/metrics serves metrics"
+
 docker exec "$PREFIX-app" ffmpeg -version >/dev/null || fail "ffmpeg missing"
 pass "ffmpeg present"
 

@@ -74,12 +74,12 @@ sequenceDiagram
 | Layer | Technology |
 |-------|-----------|
 | Backend | .NET 10, C# 14, EF Core 10 |
-| Frontend | Vue 3.5, TypeScript, Vite 7, Pinia 3, Tailwind CSS |
+| Frontend | Vue 3.5, TypeScript 6, Vite 8, Pinia 4, Tailwind CSS 4 |
 | Database | PostgreSQL 17 |
 | Cache | Redis 7 |
 | Jobs | Hangfire |
 | Real-time | SignalR |
-| Icons | Gemini 3.1 Flash Image + SixLabors.ImageSharp |
+| Icons | Gemini 3.1 Flash Image + SkiaSharp |
 | Audio | FFmpeg (chapter extraction) |
 
 > Exact versions are pinned in source so they stay verifiable: .NET target and C# language in [`Directory.Build.props`](Directory.Build.props), backend packages in [`Directory.Packages.props`](Directory.Packages.props), the SDK band in [`global.json`](global.json), Node in [`.nvmrc`](.nvmrc), and frontend packages in [`src/AudioYotoShelf.ClientApp/package.json`](src/AudioYotoShelf.ClientApp/package.json).

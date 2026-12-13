@@ -19,7 +19,6 @@
     <PackageReference Include="Hangfire.PostgreSql" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
-    <PackageReference Include="Google.GenAI" />
     <PackageReference Include="Serilog.AspNetCore" />
   </ItemGroup>
 
