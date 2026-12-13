@@ -142,3 +142,35 @@ test('at phone width the users table scrolls sideways and every column is reacha
   await lastLogin.scrollIntoViewIfNeeded()
   await expect(lastLogin).toBeInViewport()
 })
+
+// #224: forced-colors mode removes box shadows, so the users table shows focus with an outline.
+for (const forcedColors of ['none', 'active'] as const) {
+  test(`a keyboard user sees the focused users table outlined (forced colors ${forcedColors})`, async ({
+    page,
+  }) => {
+    await mockBackend(page, { isAdmin: true, signedIn: true })
+    await mockAdmin(page)
+    await page.emulateMedia({ forcedColors })
+    await page.goto('/admin')
+
+    const scroller = page.locator('[data-test="users-scroll"]')
+    await expect(scroller.getByRole('row', { name: /adminuser/ })).toBeVisible()
+    for (
+      let i = 0;
+      i < 40 && !(await scroller.evaluate((el) => el === document.activeElement));
+      i++
+    )
+      await page.keyboard.press('Tab')
+    await expect(scroller).toBeFocused()
+
+    const outline = await scroller.evaluate((el) => {
+      const s = getComputedStyle(el)
+      return { style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset }
+    })
+    expect(outline).toEqual({ style: 'solid', width: '2px', offset: '2px' })
+    if (forcedColors === 'none')
+      expect(await scroller.evaluate((el) => getComputedStyle(el).outlineColor)).toBe(
+        'rgb(47, 116, 192)',
+      )
+  })
+}

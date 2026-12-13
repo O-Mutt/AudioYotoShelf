@@ -266,7 +266,7 @@ function isAlternateLabel(index: number): boolean {
         <!-- A scrolling region needs focus so keyboard users can scroll it. -->
         <div
           v-else
-          class="overflow-x-auto rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-yoto-blue"
+          class="overflow-x-auto rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
           role="region"
           tabindex="0"
           data-test="users-scroll"

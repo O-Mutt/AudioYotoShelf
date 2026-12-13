@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
+import { fakeHub } from './fakeHub'
 import { mockBackend } from './helpers'
 
 const json = (route: Route, status: number, body: unknown) =>
@@ -325,5 +326,74 @@ test.describe('Card plan', () => {
       await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2)
       await expect(checkbox).not.toBeChecked()
     })
+  })
+})
+
+test.describe('Saved card plan', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockBackend(page, { signedIn: true, withBooks: true })
+    await mockYoto(page, true)
+    await fakeHub(page)
+    await page.route(
+      (url) => url.pathname.startsWith('/api/cardsets'),
+      (route) => {
+        const path = new URL(route.request().url()).pathname
+        if (path === '/api/cardsets') return json(route, 200, [{ id: 'set-1' }])
+        if (path === '/api/cardsets/set-1')
+          return json(route, 200, {
+            id: 'set-1',
+            name: 'The Sample Series',
+            absSeriesId: 's1',
+            absLibraryId: 'lib-1',
+            packingMode: 'Balance',
+            excludedItemIds: [],
+            status: 'Draft',
+            books: PLAN_BOOKS,
+            cards: [planCard(0, 0, 1, true), planCard(1, 2, 2, true)].map((c) => ({
+              ...c,
+              playlistId: `p${c.index}`,
+            })),
+            withinLimits: true,
+            messages: [],
+            newBooks: null,
+          })
+        return json(route, 200, [])
+      },
+    )
+  })
+
+  for (const width of [1280, 375]) {
+    test(`at ${width}px a focused card title gets a 2px yoto-blue underline and the tile keeps its height`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/series/s1?libraryId=lib-1')
+
+      const title = page.getByRole('textbox', { name: 'Card 1 title' })
+      await expect(title).toBeVisible()
+      const tile = page.getByTestId('card-0')
+      const before = (await tile.boundingBox())!.height
+
+      await title.focus()
+      const underline = await title.evaluate((el) => {
+        const s = getComputedStyle(el.parentElement!)
+        return { width: s.borderBottomWidth, colour: s.borderBottomColor }
+      })
+      expect(underline).toEqual({ width: '2px', colour: 'rgb(47, 116, 192)' })
+      expect((await tile.boundingBox())!.height).toBe(before)
+    })
+  }
+
+  test('a focused card title keeps an outline with forced colors on', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' })
+    await page.goto('/series/s1?libraryId=lib-1')
+
+    const title = page.getByRole('textbox', { name: 'Card 1 title' })
+    await title.focus()
+    const outline = await title.evaluate((el) => {
+      const s = getComputedStyle(el)
+      return { style: s.outlineStyle, width: s.outlineWidth }
+    })
+    expect(outline).toEqual({ style: 'solid', width: '2px' })
   })
 })

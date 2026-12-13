@@ -373,11 +373,13 @@ async function deleteSet() {
               </p>
               <div
                 v-if="store.isSaved && !card.locked && card.playlistId"
-                class="flex items-center gap-2 border-b border-gray-300 hover:border-gray-400 focus-within:border-yoto-blue"
+                class="flex items-center gap-2 border-b border-gray-300 hover:border-gray-400 focus-within:-mb-px focus-within:border-b-2 focus-within:border-yoto-blue"
               >
+                <!-- outline-hidden, not outline-none: forced-colors mode draws the transparent outline, so the
+                     focused title stays visible in Windows high contrast. -->
                 <input
                   :value="card.title"
-                  class="min-h-11 min-w-0 flex-1 font-medium text-gray-900 bg-transparent focus:outline-none"
+                  class="min-h-11 min-w-0 flex-1 font-medium text-gray-900 bg-transparent focus:outline-hidden"
                   :aria-label="`Card ${index + 1} title`"
                   :data-testid="`card-${index}-title`"
                   @change="rename(card, $event)"

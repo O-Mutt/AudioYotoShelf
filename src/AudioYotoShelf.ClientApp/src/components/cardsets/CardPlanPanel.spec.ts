@@ -339,6 +339,26 @@ describe('CardPlanPanel', () => {
     )
   })
 
+  it('underlines the focused card title 2px yoto-blue and keeps an outline forced colors can draw', async () => {
+    api.list.mockReturnValue(ok([{ id: 'set-1' }]))
+    api.get.mockReturnValue(ok(saved([card(0, 0, 1), card(1, 2, 3)])))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const input = wrapper.find('[data-testid="card-0-title"]')
+    expect(input.classes()).toContain('focus:outline-hidden')
+    expect(input.classes()).not.toContain('focus:outline-none')
+    // -mb-px takes back the extra pixel of the 2px border, so the card tile keeps its height.
+    expect([...input.element.parentElement!.classList]).toEqual(
+      expect.arrayContaining([
+        'focus-within:border-b-2',
+        'focus-within:-mb-px',
+        'focus-within:border-yoto-blue',
+      ]),
+    )
+  })
+
   it('says in words when a card is over the limit', async () => {
     const over = card(1, 2, 3)
     over.capacity = {

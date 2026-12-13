@@ -385,6 +385,23 @@ describe('AdminView', () => {
     expect(scroller.attributes('aria-labelledby')).toBeUndefined()
   })
 
+  it('shows the focused users table with the yoto-blue outline, not a ring forced colors removes', async () => {
+    mockApi({ u: [user()] })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const classes = wrapper.find('[data-test="users-scroll"]').classes()
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        'focus-visible:outline-2',
+        'focus-visible:outline-offset-2',
+        'focus-visible:outline-yoto-blue',
+      ]),
+    )
+    expect(classes).not.toContain('focus:outline-none')
+    expect(classes.some((c) => c.includes('ring'))).toBe(false)
+  })
+
   it('keeps each heading on screen while its part loads or fails', async () => {
     vi.mocked(adminApi.getOverview).mockRejectedValue(new Error('boom'))
     vi.mocked(adminApi.getUsers).mockRejectedValue(new Error('boom'))
