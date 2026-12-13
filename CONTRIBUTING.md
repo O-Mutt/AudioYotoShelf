@@ -10,7 +10,7 @@ Versions are pinned in source so they stay verifiable — install what these fil
 | Tool | Required version | Source of truth |
 |------|------------------|-----------------|
 | .NET SDK | `net10.0` (SDK 10.0.x) | [`Directory.Build.props`](Directory.Build.props), [`global.json`](global.json) |
-| Node.js | see file (currently 24) | [`.nvmrc`](.nvmrc) |
+| Node.js | see file (currently 26, the active LTS) | [`.nvmrc`](.nvmrc) |
 | C# language | `14` | [`Directory.Build.props`](Directory.Build.props) |
 | Backend packages | central versions | [`Directory.Packages.props`](Directory.Packages.props) |
 | Frontend packages | see file | [`src/AudioYotoShelf.ClientApp/package.json`](src/AudioYotoShelf.ClientApp/package.json) |
