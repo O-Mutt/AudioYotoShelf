@@ -244,8 +244,24 @@ describe('AdminView', () => {
 
     const day = wrapper.find('[data-test="usage-table"] tbody th').text()
     const title = wrapper.find('[data-test="usage-chart"] [title]').attributes('title')
-    expect(title).toBe(`${day}: 2 logins, 1 transfers`)
+    expect(title).toBe(`${day}: 2 logins, 1 transfer`)
     expect(title).not.toContain('2026-12-01')
+  })
+
+  it('uses the singular in a bar tooltip for one login or one transfer', async () => {
+    mockApi({
+      g: days([
+        [1, 1],
+        [0, 2],
+      ]),
+    })
+    const wrapper = mount(AdminView)
+    await flushPromises()
+
+    const titles = wrapper
+      .findAll('[data-test="usage-chart"] [title]')
+      .map((bar) => bar.attributes('title')?.split(': ')[1])
+    expect(titles).toEqual(['1 login, 1 transfer', '0 logins, 2 transfers'])
   })
 
   it('says the overview periods in words, not (7d)', async () => {
@@ -365,9 +381,8 @@ describe('AdminView', () => {
     const scroller = wrapper.find('[data-test="users-scroll"]')
     expect(scroller.attributes('role')).toBe('region')
     expect(scroller.attributes('tabindex')).toBe('0')
-    expect(scroller.attributes('aria-labelledby')).toBe('users-heading')
-    expect(wrapper.find('#users-heading').text()).toBe('Users')
     expect(scroller.attributes('aria-label')).toBeUndefined()
+    expect(scroller.attributes('aria-labelledby')).toBeUndefined()
   })
 
   it('keeps each heading on screen while its part loads or fails', async () => {

@@ -205,7 +205,7 @@ function isAlternateLabel(index: number): boolean {
             >
               <div
                 class="w-full flex items-end justify-center gap-0.5 h-full"
-                :title="`${longDayLabel(p.date)}: ${p.logins} logins, ${p.transfers} transfers`"
+                :title="`${longDayLabel(p.date)}: ${plural(p.logins, 'login')}, ${plural(p.transfers, 'transfer')}`"
               >
                 <div
                   class="w-1/2 bg-yoto-blue rounded-t"
@@ -268,7 +268,6 @@ function isAlternateLabel(index: number): boolean {
           v-else
           class="overflow-x-auto rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-yoto-blue"
           role="region"
-          aria-labelledby="users-heading"
           tabindex="0"
           data-test="users-scroll"
         >

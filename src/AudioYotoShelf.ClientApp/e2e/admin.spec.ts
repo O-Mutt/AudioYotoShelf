@@ -118,11 +118,11 @@ test('at phone width the users table scrolls sideways and every column is reacha
 
   await page.goto('/admin')
 
-  // The scroller takes focus, so it needs a name: a screen reader would otherwise say only "region".
+  // The section is the landmark named by its heading; the scroller inside it carries no name of its
+  // own, so the region is not announced twice.
+  await expect(page.getByRole('region', { name: 'Users' })).toHaveAttribute('data-test', 'users')
   const scroller = page.locator('[data-test="users-scroll"]')
   await expect(scroller).toBeVisible()
-  await expect(scroller).toHaveRole('region')
-  await expect(scroller).toHaveAccessibleName('Users')
   await expect(scroller.getByRole('row', { name: /a\.reader\.with\.a\.long\.name/ })).toContainText(
     'Never',
   )
