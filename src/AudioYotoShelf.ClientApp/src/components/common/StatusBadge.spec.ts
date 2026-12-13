@@ -6,7 +6,7 @@ describe('StatusBadge', () => {
   it.each([
     ['success', 'bg-yoto-green/15', 'text-yoto-green-dark'],
     ['info', 'bg-yoto-blue/10', 'text-yoto-blue-dark'],
-    ['warning', 'bg-amber-100', 'text-amber-800'],
+    ['warning', 'bg-yoto-orange/15', 'text-yoto-orange-dark'],
     ['danger', 'bg-yoto-red/10', 'text-yoto-red'],
     ['neutral', 'bg-gray-100', 'text-gray-700'],
   ] as const)('draws the %s tone with %s and %s', (tone, bg, text) => {

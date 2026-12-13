@@ -8,6 +8,8 @@
   /* White text on yoto-green is about 2:1; this shade (green-700) is 5.0:1. */
   --color-yoto-green-dark: #15803d;
   --color-yoto-orange: #f5a623;
+  /* yoto-orange is about 2:1 as text; this shade is 7.1:1 on white and 6.4:1 on its /15 tint. */
+  --color-yoto-orange-dark: #92400e;
   --color-yoto-red: #d0021b;
   --color-yoto-red-dark: #a80216;
 }

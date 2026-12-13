@@ -675,7 +675,7 @@ function formatDate(iso: string): string {
               query: { libraryId: set.absLibraryId },
             }"
             data-test="card-set-series"
-            class="-mt-3 inline-flex min-h-11 items-center gap-1 text-sm text-yoto-blue hover:underline flex-shrink-0"
+            class="-mt-3 inline-flex min-h-11 items-center gap-1 text-sm text-yoto-blue hover:underline flex-shrink-0 focus-visible:outline-2 focus-visible:outline-yoto-blue rounded"
           >
             View series <span aria-hidden="true">→</span>
           </router-link>
@@ -692,7 +692,7 @@ function formatDate(iso: string): string {
           <p
             v-if="cardSetProgress[set.id]!.warning"
             data-test="no-progress"
-            class="font-medium text-amber-800"
+            class="font-medium text-yoto-orange-dark"
           >
             {{ cardSetProgress[set.id]!.warning }}
           </p>
@@ -793,7 +793,7 @@ function formatDate(iso: string): string {
           <router-link
             :to="{ name: 'library' }"
             data-test="browse-library"
-            class="font-medium text-yoto-blue hover:underline"
+            class="font-medium text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-yoto-blue rounded"
             >Browse your library</router-link
           >
           to start transferring books to Yoto cards.
@@ -927,7 +927,7 @@ function formatDate(iso: string): string {
               <p
                 v-if="transferProgress[transfer.id]?.warning"
                 data-test="no-progress"
-                class="font-medium text-amber-800"
+                class="font-medium text-yoto-orange-dark"
               >
                 {{ transferProgress[transfer.id]!.warning }}
               </p>

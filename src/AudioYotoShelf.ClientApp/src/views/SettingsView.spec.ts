@@ -505,7 +505,15 @@ describe('SettingsView', () => {
       expect(link.attributes('target')).toBe('_blank')
       expect(link.attributes('rel')).toBe('noopener')
       expect(link.text()).toBe('Background jobs (Hangfire, opens in a new tab)')
-      expect(link.classes()).toEqual(expect.arrayContaining(['inline-flex', 'min-h-11']))
+      expect(link.classes()).toEqual(
+        expect.arrayContaining([
+          'inline-flex',
+          'min-h-11',
+          'focus-visible:outline-2',
+          'focus-visible:outline-yoto-blue',
+          'rounded',
+        ]),
+      )
     })
   })
 

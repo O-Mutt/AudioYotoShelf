@@ -163,7 +163,12 @@ function goToLibrary() {
       </p>
 
       <div v-else-if="!connectionStore.isAbsConnected && isSsoOffered" class="space-y-3">
-        <p v-if="ssoNotice" data-test="sso-notice" role="status" class="text-sm text-amber-700">
+        <p
+          v-if="ssoNotice"
+          data-test="sso-notice"
+          role="status"
+          class="text-sm text-yoto-orange-dark"
+        >
           {{ ssoNotice }}
         </p>
         <a

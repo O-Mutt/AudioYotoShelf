@@ -205,6 +205,9 @@ describe('CardPlanPanel', () => {
 
     expect(wrapper.find('[data-testid="make-cards"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="unsplittable-b3"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="plan-messages"]').classes()).toContain(
+      'text-yoto-orange-dark',
+    )
   })
 
   it('offers to add books new to the series', async () => {
@@ -220,6 +223,7 @@ describe('CardPlanPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.find('[data-testid="new-books"]').text()).toContain('#5 Book 5')
+    expect(wrapper.get('[data-testid="new-books"] p').classes()).toContain('text-yoto-orange-dark')
 
     await wrapper.find('[data-testid="add-new-books"]').trigger('click')
     await flushPromises()

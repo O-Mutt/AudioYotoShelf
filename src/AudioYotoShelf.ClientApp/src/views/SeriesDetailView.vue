@@ -97,7 +97,7 @@ async function transferSeries() {
     <RouterLink
       :to="{ name: 'library' }"
       data-test="back-to-library"
-      class="inline-flex items-center gap-1 min-h-11 mb-2 text-sm font-medium text-yoto-blue hover:underline"
+      class="inline-flex items-center gap-1 min-h-11 mb-2 text-sm font-medium text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-yoto-blue rounded"
     >
       <span aria-hidden="true">&larr;</span> Back to Library
     </RouterLink>
