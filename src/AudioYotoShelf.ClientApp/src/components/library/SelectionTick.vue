@@ -7,7 +7,7 @@ defineProps<{ selected: boolean }>()
   <span
     aria-hidden="true"
     class="w-6 h-6 shrink-0 rounded-full border-2 flex items-center justify-center transition-colors"
-    :class="selected ? 'bg-yoto-blue border-yoto-blue' : 'bg-white/80 border-gray-300'"
+    :class="selected ? 'bg-yoto-blue border-yoto-blue' : 'bg-white/80 border-gray-500'"
   >
     <svg
       v-if="selected"

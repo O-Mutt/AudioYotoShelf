@@ -41,6 +41,15 @@ const SERIES = [
   { id: 's1', name: 'Harry Potter', books: [{ id: 'b1' }, { id: 'b2' }], totalDuration: 10800 },
 ] as unknown as AbsSeriesItem[]
 
+const TWO_LIBRARIES = {
+  data: [
+    { id: 'lib-1', name: 'My Books', mediaType: 'book' },
+    { id: 'lib-2', name: 'Kids', mediaType: 'book' },
+  ],
+}
+
+const FOCUS_OUTLINE = ['focus-visible:outline-2', 'focus-visible:outline-yoto-blue']
+
 const page = <T>(results: T[]) => ({
   data: { results, total: results.length, limit: 100, page: 0 },
 })
@@ -102,6 +111,61 @@ describe('LibraryView', () => {
       expect(router.currentRoute.value.fullPath).toBe('/book/b1')
     })
 
+    it('titles each book card with an h2 at the same size, and spells out chapters', async () => {
+      vi.mocked(libraryApi.getLibraryItems).mockResolvedValue(
+        page([
+          { ...BOOKS[0]!, media: { ...BOOKS[0]!.media!, numChapters: 1 } },
+          { ...BOOKS[1]!, media: { ...BOOKS[1]!.media!, numChapters: 12 } },
+        ]) as never,
+      )
+      const { wrapper } = await mountLibrary()
+
+      const card = wrapper.get('[data-testid="book-card-b1"]')
+      expect(card.get('h2').text()).toBe('Goblet of Fire')
+      expect(card.get('h2').classes()).toContain('text-sm')
+      expect(card.text()).toContain('1 chapter')
+      expect(card.text()).not.toContain('1 chapters')
+      expect(wrapper.get('[data-testid="book-card-b2"]').text()).toContain('12 chapters')
+      expect(wrapper.text()).not.toContain('ch.')
+      expect(wrapper.find('h3').exists()).toBe(false)
+    })
+
+    it('heads the empty books state with an h2', async () => {
+      vi.mocked(libraryApi.getLibraryItems).mockResolvedValue(page([]) as never)
+      const { wrapper } = await mountLibrary()
+
+      expect(wrapper.get('h2').text()).toBe('No books in this library')
+      expect(wrapper.find('h3').exists()).toBe(false)
+    })
+
+    it('gives the empty selection tick a gray-500 ring, at least 3:1 on white', async () => {
+      const { wrapper } = await mountLibrary()
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Select')!
+        .trigger('click')
+      const tick = wrapper.get('[data-testid="book-card-b1"] span[aria-hidden="true"]')
+      expect(tick.classes()).toEqual(expect.arrayContaining(['border-gray-500', 'bg-white/80']))
+      expect(tick.classes()).not.toContain('border-gray-300')
+    })
+
+    it('keeps a space before "to Yoto" in the batch Transfer button', async () => {
+      const { wrapper } = await mountLibrary()
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Select')!
+        .trigger('click')
+      await wrapper.get('[data-testid="book-card-b1"]').trigger('click')
+
+      const transfer = wrapper.get('button[aria-label="Transfer 1 to Yoto"]')
+      // The button is a flex box: a plain leading space inside the span would be trimmed.
+      // text() trims, and a non-breaking space counts as white space there.
+      expect(transfer.element.textContent!.trim()).toBe('Transfer 1\u00a0to Yoto')
+      expect(transfer.get('span').element.textContent).toBe('\u00a0to Yoto')
+    })
+
     it('turns the cards into toggle buttons in selection mode', async () => {
       const { wrapper } = await mountLibrary()
 
@@ -119,6 +183,7 @@ describe('LibraryView', () => {
     })
 
     it('names every control', async () => {
+      vi.mocked(libraryApi.getLibraries).mockResolvedValue(TWO_LIBRARIES as never)
       const { wrapper } = await mountLibrary()
 
       expect(wrapper.find('select[aria-label="Library"]').exists()).toBe(true)
@@ -169,6 +234,7 @@ describe('LibraryView', () => {
     })
 
     it('gives the view switch, Clear search and the selects 44px targets', async () => {
+      vi.mocked(libraryApi.getLibraries).mockResolvedValue(TWO_LIBRARIES as never)
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const { wrapper } = await mountLibrary()
 
@@ -183,6 +249,52 @@ describe('LibraryView', () => {
       const clear = wrapper.get('button[aria-label="Clear search"]')
       expect(clear.classes()).toEqual(expect.arrayContaining(['min-h-11', 'min-w-11', 'right-0']))
       expect(clear.get('svg').classes()).toEqual(expect.arrayContaining(['h-4', 'w-4']))
+    })
+
+    it('shows the library picker only when there is more than one library', async () => {
+      const { wrapper } = await mountLibrary()
+      expect(wrapper.find('select[aria-label="Library"]').exists()).toBe(false)
+
+      vi.mocked(libraryApi.getLibraries).mockResolvedValue(TWO_LIBRARIES as never)
+      setActivePinia(createPinia())
+      useConnectionStore().userConnectionId = 'c1'
+      const two = await mountLibrary()
+      const picker = two.wrapper.get('select[aria-label="Library"]')
+      expect(picker.findAll('option').map((o) => o.text())).toEqual(['My Books', 'Kids'])
+    })
+
+    it('groups the Books and Series buttons and gives them a focus outline', async () => {
+      const { wrapper } = await mountLibrary()
+
+      const group = wrapper.get('[role="group"][aria-label="Show"]')
+      const buttons = group.findAll('button')
+      expect(buttons.map((b) => b.text())).toEqual(['Books', 'Series'])
+      for (const button of buttons)
+        expect(button.classes()).toEqual(expect.arrayContaining(FOCUS_OUTLINE))
+    })
+
+    it('gives Clear search, the sort direction and the selection controls a focus outline', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { wrapper } = await mountLibrary()
+
+      await wrapper.get('input[aria-label="Search books"]').setValue('goblet')
+      expect(wrapper.get('button[aria-label="Clear search"]').classes()).toEqual(
+        expect.arrayContaining(FOCUS_OUTLINE),
+      )
+      expect(wrapper.get('[data-testid="sort-direction"]').classes()).toEqual(
+        expect.arrayContaining(FOCUS_OUTLINE),
+      )
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Select')!
+        .trigger('click')
+      await wrapper.get('[data-testid="book-card-b1"]').trigger('click')
+      const cancel = wrapper
+        .get('[data-testid="batch-bar"]')
+        .findAll('button')
+        .find((b) => b.text() === 'Cancel')!
+      expect(cancel.classes()).toEqual(expect.arrayContaining(FOCUS_OUTLINE))
     })
 
     it('says which view is active on the Books and Series buttons', async () => {
@@ -202,6 +314,7 @@ describe('LibraryView', () => {
     })
 
     it('shows a failed load inline, keeps the header usable, and loads again on "Try again"', async () => {
+      vi.mocked(libraryApi.getLibraries).mockResolvedValue(TWO_LIBRARIES as never)
       vi.mocked(libraryApi.getLibraryItems).mockRejectedValueOnce(new Error('Network Error'))
       const { wrapper } = await mountLibrary()
 
@@ -507,9 +620,29 @@ describe('LibraryView', () => {
       const { wrapper } = await mountLibrary()
 
       expect(wrapper.get('[data-testid="series-filter-all"]').classes()).toContain('min-h-11')
+      expect(wrapper.get('[data-testid="series-filter-all"]').classes()).toEqual(
+        expect.arrayContaining(FOCUS_OUTLINE),
+      )
       expect(wrapper.get('[data-testid="series-card-s1"]').classes()).toContain(
         'motion-reduce:transform-none',
       )
+    })
+
+    it('titles each series card with an h2, not an h3, at the same size', async () => {
+      const { wrapper } = await mountLibrary()
+
+      const title = wrapper.get('[data-testid="series-card-s1"] h2')
+      expect(title.text()).toBe('Harry Potter')
+      expect(title.classes()).toContain('text-sm')
+      expect(wrapper.find('h3').exists()).toBe(false)
+    })
+
+    it('heads the empty series state with an h2', async () => {
+      vi.mocked(libraryApi.getSeries).mockResolvedValue(page([]) as never)
+      const { wrapper } = await mountLibrary()
+
+      expect(wrapper.get('h2').text()).toBe('No series found')
+      expect(wrapper.find('h3').exists()).toBe(false)
     })
 
     it('names the series page-size select', async () => {

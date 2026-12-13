@@ -38,10 +38,12 @@ const emit = defineEmits<{
       @error="onCoverError"
     />
     <div class="p-3">
-      <h3 class="font-medium text-sm text-gray-900 line-clamp-2">{{ bookTitle(item) }}</h3>
+      <h2 class="font-medium text-sm text-gray-900 line-clamp-2">{{ bookTitle(item) }}</h2>
       <p class="text-xs text-gray-500 mt-1 line-clamp-1">{{ bookAuthors(item) }}</p>
       <p v-if="item.media" class="text-xs text-gray-500 mt-1">
-        {{ formatDuration(item.media.duration) }} · {{ item.media.numChapters }} ch.
+        {{ formatDuration(item.media.duration) }} · {{ item.media.numChapters }} chapter{{
+          item.media.numChapters === 1 ? '' : 's'
+        }}
       </p>
     </div>
   </BookLink>

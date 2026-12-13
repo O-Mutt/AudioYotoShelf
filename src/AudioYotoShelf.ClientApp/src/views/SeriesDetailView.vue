@@ -84,7 +84,7 @@ async function transferSeries() {
     })
     transferMessage.value = data?.message ?? 'Series transfer queued.'
   } catch (err: unknown) {
-    transferMessage.value = `Error: ${errorMessage(err)}`
+    transferMessage.value = `Could not queue the series: ${errorMessage(err)}`
     isTransferError.value = true
   } finally {
     isTransferring.value = false
@@ -142,7 +142,8 @@ async function transferSeries() {
             type="button"
             @click="transferSeries"
             :disabled="isTransferring || !connectionStore.isYotoConnected"
-            class="btn-secondary min-h-11"
+            :aria-describedby="connectionStore.isYotoConnected ? undefined : 'connect-yoto-hint'"
+            class="btn-secondary"
             title="Send each book to a card of its own"
           >
             {{ isTransferring ? 'Queueing…' : 'One card per book' }}
@@ -172,7 +173,7 @@ async function transferSeries() {
           <img
             :src="libraryStore.getCoverUrl(book.id)"
             alt=""
-            class="w-14 h-20 object-cover rounded-lg"
+            class="w-14 h-20 object-cover rounded-lg bg-gray-100"
             loading="lazy"
             @error="onCoverError"
           />
@@ -185,14 +186,16 @@ async function transferSeries() {
                 #{{ book.sequence }}
               </span>
               <h3 class="font-medium text-gray-900 truncate">
-                {{ book.media?.metadata?.title ?? 'Unknown' }}
+                {{ book.media?.metadata?.title ?? 'Unknown title' }}
               </h3>
             </div>
             <p class="text-sm text-gray-500 mt-1">
               {{ book.media?.metadata?.authors?.map((a) => a.name).join(', ') }}
             </p>
             <p v-if="book.media" class="text-xs text-gray-500 mt-1">
-              {{ formatDuration(book.media.duration) }} · {{ book.media.numChapters }} chapters
+              {{ formatDuration(book.media.duration) }} · {{ book.media.numChapters }} chapter{{
+                book.media.numChapters === 1 ? '' : 's'
+              }}
             </p>
           </div>
           <svg

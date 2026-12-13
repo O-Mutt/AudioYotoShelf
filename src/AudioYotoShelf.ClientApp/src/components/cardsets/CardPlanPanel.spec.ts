@@ -287,8 +287,9 @@ describe('CardPlanPanel', () => {
 
     expect(wrapper.find('[data-testid="make-cards"]').attributes('disabled')).toBeDefined()
     const hint = wrapper.find('[data-testid="connect-yoto-hint"]')
-    expect(hint.text()).toBe('Connect Yoto on the Setup page to make cards.')
-    expect(hint.find('[data-to="/setup"]').exists()).toBe(true)
+    expect(hint.text()).toBe('Connect Yoto in Settings to make cards or send books.')
+    expect(hint.find('[data-to="/settings"]').exists()).toBe(true)
+    expect(hint.attributes('id')).toBe('connect-yoto-hint')
   })
 
   it('hides the Yoto hint once Yoto is connected', async () => {
