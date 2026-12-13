@@ -88,6 +88,10 @@ const POLL_WHILE_DISCONNECTED_MS = 15_000
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let unmounted = false
 const liveUpdatesPaused = computed(() => hasLoaded.value && !isConnected.value)
+const showCardSets = computed(
+  () =>
+    hasLoaded.value && !loadError.value && (cardSets.value.length > 0 || olderSetCount.value > 0),
+)
 
 onMounted(async () => {
   // Connect up front so we receive list-changed broadcasts even with no active transfers.
@@ -593,7 +597,7 @@ function formatDate(iso: string): string {
       <p
         v-if="liveUpdatesPaused"
         data-test="live-updates-paused"
-        class="flex items-center gap-2 rounded border border-yoto-orange/50 bg-yoto-orange/10 px-3 py-2 text-sm text-gray-700"
+        class="flex items-center gap-2 rounded-lg border border-yoto-orange/50 bg-yoto-orange/10 px-3 py-2 text-sm text-gray-700"
       >
         <span
           class="inline-block h-2 w-2 flex-shrink-0 rounded-full bg-yoto-orange"
@@ -603,11 +607,7 @@ function formatDate(iso: string): string {
       </p>
     </div>
 
-    <section
-      v-if="hasLoaded && !loadError && (cardSets.length > 0 || olderSetCount > 0)"
-      data-test="card-sets"
-      class="space-y-3"
-    >
+    <section v-if="showCardSets" data-test="card-sets" class="space-y-3">
       <h2 class="text-lg font-semibold text-gray-900">Series card sets</h2>
       <div v-for="set in cardSets" :key="set.id" data-test="card-set" class="card p-4">
         <div class="flex items-start justify-between gap-4">
@@ -738,7 +738,7 @@ function formatDate(iso: string): string {
             <p
               v-if="card.status === 'Failed' && card.errorMessage"
               data-test="card-error"
-              class="mt-1 text-sm text-yoto-red bg-yoto-red/5 rounded p-2"
+              class="mt-1 text-sm text-yoto-red bg-yoto-red/5 rounded-lg p-2"
             >
               {{ card.errorMessage }}
             </p>
@@ -801,6 +801,14 @@ function formatDate(iso: string): string {
       </div>
 
       <div v-else class="space-y-3">
+        <!-- Without it, each book's h3 would read as part of "Series card sets" above. -->
+        <h2
+          v-if="showCardSets && transfers.length > 0"
+          data-test="single-books-heading"
+          class="text-lg font-semibold text-gray-900"
+        >
+          Single books
+        </h2>
         <div v-for="transfer in transfers" :key="transfer.id" data-test="transfer" class="card p-4">
           <div class="flex items-start justify-between gap-4">
             <div class="flex-1 min-w-0">
@@ -830,7 +838,9 @@ function formatDate(iso: string): string {
 
               <!-- Meta row -->
               <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-2">
-                <time :datetime="transfer.createdAt">{{ formatDate(transfer.createdAt) }}</time>
+                <time :datetime="transfer.createdAt" :title="formatDate(transfer.createdAt)">
+                  {{ timeAgo(transfer.createdAt, now) }}
+                </time>
                 <router-link
                   v-if="transfer.seriesName && transfer.absSeriesId && transfer.absLibraryId"
                   data-test="transfer-series"
@@ -839,8 +849,7 @@ function formatDate(iso: string): string {
                     params: { seriesId: transfer.absSeriesId },
                     query: { libraryId: transfer.absLibraryId },
                   }"
-                  class="text-yoto-blue hover:underline"
-                  @click.stop
+                  class="inline-flex min-h-11 items-center rounded text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
                 >
                   {{ transfer.seriesName
                   }}{{ transfer.seriesSequence ? ` #${transfer.seriesSequence}` : '' }}
@@ -855,15 +864,10 @@ function formatDate(iso: string): string {
                     transfer.ageRange.effectiveMax
                   }}</span
                 >
-                <span>{{ transfer.tracks.length }} tracks</span>
-                <!-- Link back to source book -->
-                <router-link
-                  :to="{ name: 'book-detail', params: { itemId: transfer.absLibraryItemId } }"
-                  class="text-yoto-blue hover:underline"
-                  @click.stop
-                >
-                  View in library <span aria-hidden="true">→</span>
-                </router-link>
+                <span data-test="transfer-track-count">
+                  {{ transfer.tracks.length }}
+                  {{ transfer.tracks.length === 1 ? 'track' : 'tracks' }}
+                </span>
               </div>
             </div>
 
@@ -949,7 +953,7 @@ function formatDate(iso: string): string {
           <p
             v-if="transfer.errorMessage"
             data-test="transfer-error"
-            class="mt-2 text-sm text-yoto-red bg-yoto-red/5 rounded p-2"
+            class="mt-2 text-sm text-yoto-red bg-yoto-red/5 rounded-lg p-2"
           >
             {{ transfer.errorMessage }}
           </p>
@@ -996,6 +1000,14 @@ function formatDate(iso: string): string {
             >
               Delete
             </button>
+            <router-link
+              :to="{ name: 'book-detail', params: { itemId: transfer.absLibraryItemId } }"
+              data-test="view-in-library"
+              :aria-label="`View in library: ${transfer.bookTitle}`"
+              class="inline-flex min-h-11 items-center gap-1 rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+            >
+              View in library <span aria-hidden="true">→</span>
+            </router-link>
           </div>
         </div>
       </div>

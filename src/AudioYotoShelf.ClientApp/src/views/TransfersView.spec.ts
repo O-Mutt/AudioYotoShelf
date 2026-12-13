@@ -850,6 +850,29 @@ describe('TransfersView details', () => {
     )
   })
 
+  it('shows its time as a card set does: how long ago, with the exact time on hover', async () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString()
+    const wrapper = await mountWith({ ...transfer('Completed'), createdAt: at }, [
+      cardSet('Complete', { lastActivityAt: at }),
+    ])
+
+    const transferTime = wrapper.get('[data-test="transfer"] time')
+    const setTime = wrapper.get('[data-test="card-set"] time')
+    expect(transferTime.text()).toBe('5m ago')
+    expect(transferTime.text()).toBe(setTime.text())
+    expect(transferTime.attributes('title')).toBe(setTime.attributes('title'))
+    expect(transferTime.attributes('title')).toBeTruthy()
+  })
+
+  it('says "1 track" for one track and "3 tracks" for more', async () => {
+    const one = await mountWith(transfer('Completed', 1, 1))
+    expect(one.get('[data-test="transfer-track-count"]').text()).toBe('1 track')
+    one.unmount()
+
+    const three = await mountWith(transfer('Completed', 1, 3))
+    expect(three.get('[data-test="transfer-track-count"]').text()).toBe('3 tracks')
+  })
+
   it('uses the colour tokens, not a hand-written red, blue or badge tint', async () => {
     const set = cardSet('NeedsAttention')
     set.cards[1] = { ...set.cards[1], status: 'Failed', errorMessage: 'Yoto said no' }
@@ -919,12 +942,84 @@ describe('TransfersView details', () => {
   it('links to the book by route name, with the arrow hidden from screen readers', async () => {
     const wrapper = await mountWith(transfer('Completed'))
 
-    const link = wrapper.findAll('a').find((a) => a.text().startsWith('View in library'))!
+    const link = wrapper.get('[data-test="view-in-library"]')
+    expect(link.text()).toMatch(/^View in library/)
     expect(JSON.parse(link.attributes('data-to')!)).toEqual({
       name: 'book-detail',
       params: { itemId: 'item-1' },
     })
     expect(link.find('[aria-hidden="true"]').text()).toBe('→')
+  })
+
+  it('puts View in library in the action row, 44px tall and named for its book', async () => {
+    const wrapper = await mountWith(transfer('Completed'))
+
+    const link = wrapper.get('[data-test="view-in-library"]')
+    const clear = wrapper.get('[data-test="clear-transfer"]')
+    expect(link.element.parentElement).toBe(clear.element.parentElement)
+    expect(link.attributes('aria-label')).toBe(`View in library: ${TITLE}`)
+    expect(link.classes()).toEqual(
+      expect.arrayContaining(['min-h-11', 'text-sm', 'focus-visible:outline-2']),
+    )
+    expect(link.classes()).not.toContain('text-xs')
+  })
+
+  it('makes the series link 44px tall with a focus outline', async () => {
+    const wrapper = await mountWith({
+      ...transfer('Completed'),
+      seriesName: 'Harry Potter',
+      absSeriesId: 'ser-hp',
+      absLibraryId: 'lib-2',
+    })
+
+    expect(wrapper.get('[data-test="transfer-series"]').classes()).toEqual(
+      expect.arrayContaining([
+        'inline-flex',
+        'min-h-11',
+        'items-center',
+        'focus-visible:outline-2',
+      ]),
+    )
+  })
+
+  it('gives the single books their own heading when card sets show above them', async () => {
+    const wrapper = await mountWith(transfer('Completed'), [cardSet('Complete')])
+
+    const heading = wrapper.get('[data-test="single-books-heading"]')
+    expect(heading.element.tagName).toBe('H2')
+    expect(heading.text()).toBe('Single books')
+    expect(heading.classes()).toEqual(wrapper.get('[data-test="card-sets"] h2').classes())
+    // The book's h3 comes after "Single books", not straight after "Series card sets".
+    const headings = wrapper.findAll('h2, h3').map((h) => h.text())
+    expect(headings.indexOf('Single books')).toBeLessThan(headings.indexOf(TITLE))
+    expect(headings.indexOf('Single books')).toBeGreaterThan(headings.indexOf('Series card sets'))
+  })
+
+  it('shows the single-books heading for older card sets alone too', async () => {
+    const wrapper = await mountWith(transfer('Completed'), [], 2)
+
+    expect(wrapper.find('[data-test="single-books-heading"]').exists()).toBe(true)
+  })
+
+  it('has no single-books heading without card sets, or without single books', async () => {
+    const noSets = await mountWith(transfer('Completed'))
+    expect(noSets.find('[data-test="single-books-heading"]').exists()).toBe(false)
+    noSets.unmount()
+
+    const noBooks = await mountWith(null, [cardSet('Complete')])
+    expect(noBooks.find('[data-test="single-books-heading"]').exists()).toBe(false)
+  })
+
+  it('rounds both error boxes like Book detail', async () => {
+    const set = cardSet('NeedsAttention')
+    set.cards[1] = { ...set.cards[1], status: 'Failed', errorMessage: 'Yoto said no' }
+    const wrapper = await mountWith({ ...transfer('Failed'), errorMessage: 'No' }, [set])
+    await wrapper.get('[data-test="card-set-toggle"]').trigger('click')
+
+    for (const target of ['[data-test="transfer-error"]', '[data-test="card-error"]']) {
+      expect(wrapper.get(target).classes()).toContain('rounded-lg')
+      expect(wrapper.get(target).classes()).not.toContain('rounded')
+    }
   })
 
   it('uses no text lighter than gray-500', async () => {
@@ -979,6 +1074,7 @@ describe('TransfersView while the hub is disconnected', () => {
     isConnected().value = false
     await flushPromises()
     expect(region.text()).toBe('Live updates paused. Reconnecting…')
+    expect(wrapper.get('[data-test="live-updates-paused"]').classes()).toContain('rounded-lg')
 
     await vi.advanceTimersByTimeAsync(14_999)
     expect(loads()).toEqual(before)

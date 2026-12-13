@@ -86,19 +86,21 @@ async function toggle() {
       <span>{{ summary }}</span>
       <span class="flex flex-shrink-0 items-center gap-1 text-gray-500">
         {{ isOpen ? 'Hide tracks' : 'Show tracks' }}
+        <!-- The same chevron as a card set's and My Yoto Cards': it points right and turns down. -->
         <svg
-          class="h-4 w-4 transition-transform duration-200 motion-reduce:transition-none"
-          :class="{ 'rotate-180': isOpen }"
           xmlns="http://www.w3.org/2000/svg"
+          data-test="tracks-chevron"
+          class="h-5 w-5 text-gray-500 transition-transform motion-reduce:transition-none flex-shrink-0"
+          :class="{ 'rotate-90': isOpen }"
           viewBox="0 0 20 20"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.75"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+          fill="currentColor"
           aria-hidden="true"
         >
-          <path d="M5 7.5l5 5 5-5" />
+          <path
+            fill-rule="evenodd"
+            d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+            clip-rule="evenodd"
+          />
         </svg>
       </span>
     </button>

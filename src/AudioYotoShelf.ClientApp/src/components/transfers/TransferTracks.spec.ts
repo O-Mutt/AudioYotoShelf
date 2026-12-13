@@ -40,6 +40,21 @@ describe('TransferTracks', () => {
     expect(toggle(wrapper).attributes('aria-expanded')).toBe('false')
   })
 
+  it('turns its chevron from right to down, as a card set does', async () => {
+    const wrapper = mountTracks('UploadingToYoto', [track(0, true), track(1)])
+    const chevron = wrapper.get('[data-test="tracks-chevron"]')
+    expect(chevron.attributes('aria-hidden')).toBe('true')
+    expect(chevron.classes()).toContain('motion-reduce:transition-none')
+    expect(chevron.classes()).not.toContain('rotate-90')
+
+    await toggle(wrapper).trigger('click')
+    expect(chevron.classes()).toContain('rotate-90')
+    expect(chevron.classes()).not.toContain('rotate-180')
+
+    await toggle(wrapper).trigger('click')
+    expect(chevron.classes()).not.toContain('rotate-90')
+  })
+
   it('opens and closes the list from the toggle', async () => {
     const wrapper = mountTracks('UploadingToYoto', [track(0, true), track(1)])
 
