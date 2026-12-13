@@ -150,6 +150,22 @@ describe('LibraryView', () => {
       expect(tick.classes()).not.toContain('border-gray-300')
     })
 
+    it('keeps a space before "to Yoto" in the batch Transfer button', async () => {
+      const { wrapper } = await mountLibrary()
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Select')!
+        .trigger('click')
+      await wrapper.get('[data-testid="book-card-b1"]').trigger('click')
+
+      const transfer = wrapper.get('button[aria-label="Transfer 1 to Yoto"]')
+      // The button is a flex box: a plain leading space inside the span would be trimmed.
+      // text() trims, and a non-breaking space counts as white space there.
+      expect(transfer.element.textContent!.trim()).toBe('Transfer 1\u00a0to Yoto')
+      expect(transfer.get('span').element.textContent).toBe('\u00a0to Yoto')
+    })
+
     it('turns the cards into toggle buttons in selection mode', async () => {
       const { wrapper } = await mountLibrary()
 

@@ -499,17 +499,19 @@ async function deleteSet() {
       </template>
       <slot name="secondary-actions" />
     </div>
+    <!-- Also explains the disabled buttons a page puts in the secondary-actions slot. -->
     <p
       v-if="!connectionStore.isYotoConnected"
+      id="connect-yoto-hint"
       class="-mt-2 text-sm text-gray-500"
       data-testid="connect-yoto-hint"
     >
       <router-link
-        to="/setup"
+        to="/settings"
         class="font-medium text-yoto-blue underline hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
-        >Connect Yoto</router-link
+        >Connect Yoto in Settings</router-link
       >
-      on the Setup page to make cards.
+      to make cards or send books.
     </p>
   </section>
 </template>

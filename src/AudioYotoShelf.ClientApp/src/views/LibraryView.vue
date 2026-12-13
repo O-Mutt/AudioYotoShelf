@@ -667,7 +667,8 @@ const CARD_FOCUS =
           >
             <template v-if="isBatchTransferring">Queuing…</template>
             <template v-else>
-              Transfer {{ selectionCount }}<span class="hidden sm:inline"> to Yoto</span>
+              <!-- btn-primary is a flex box, so the span is a flex item and a plain leading space in it is trimmed; &nbsp; is not. -->
+              Transfer {{ selectionCount }}<span class="hidden sm:inline">&nbsp;to Yoto</span>
             </template>
           </button>
           <button

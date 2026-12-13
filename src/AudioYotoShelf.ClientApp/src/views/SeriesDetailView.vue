@@ -142,25 +142,12 @@ async function transferSeries() {
             type="button"
             @click="transferSeries"
             :disabled="isTransferring || !connectionStore.isYotoConnected"
-            :aria-describedby="connectionStore.isYotoConnected ? undefined : 'series-yoto-hint'"
+            :aria-describedby="connectionStore.isYotoConnected ? undefined : 'connect-yoto-hint'"
             class="btn-secondary"
             title="Send each book to a card of its own"
           >
             {{ isTransferring ? 'Queueing…' : 'One card per book' }}
           </button>
-          <p
-            v-if="!connectionStore.isYotoConnected"
-            id="series-yoto-hint"
-            data-test="yoto-hint"
-            class="basis-full text-sm text-gray-600"
-          >
-            <RouterLink
-              to="/settings"
-              class="inline-flex items-center min-h-11 font-medium text-yoto-blue hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
-              >Connect Yoto in Settings</RouterLink
-            >
-            to send books.
-          </p>
         </template>
       </CardPlanPanel>
 

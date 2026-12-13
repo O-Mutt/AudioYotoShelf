@@ -105,14 +105,17 @@ test.describe('Book detail during a transfer', () => {
   })
 })
 
-test('Series detail says why "One card per book" is off, and links to Settings', async ({
+test('Series detail shows one Yoto hint, tied to "One card per book", linking to Settings', async ({
   page,
 }) => {
   await page.goto('/series/s1?libraryId=lib-1')
 
-  await expect(page.getByRole('button', { name: 'One card per book' })).toBeDisabled()
-  const hint = page.locator('[data-test="yoto-hint"]')
-  await expect(hint).toHaveText('Connect Yoto in Settings to send books.')
-  await hint.getByRole('link', { name: 'Connect Yoto in Settings' }).click()
+  const button = page.getByRole('button', { name: 'One card per book' })
+  await expect(button).toBeDisabled()
+  await expect(button).toHaveAccessibleDescription(
+    'Connect Yoto in Settings to make cards or send books.',
+  )
+  await expect(page.getByText(/Connect Yoto/)).toHaveCount(1)
+  await page.getByRole('link', { name: 'Connect Yoto in Settings' }).click()
   await expect(page).toHaveURL(/\/settings$/)
 })

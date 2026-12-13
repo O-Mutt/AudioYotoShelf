@@ -122,7 +122,7 @@ describe('SeriesDetailView', () => {
     expect(message.classes()).toContain('text-yoto-red')
   })
 
-  it('says why "One card per book" is off when Yoto is not connected, with a link to Settings', async () => {
+  it('points a disabled "One card per book" at the card plan\'s Yoto hint', async () => {
     useConnectionStore().status = { id: 'c1', yotoConnected: false, absConnected: true } as never
     vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
     const { wrapper } = await mountSeries()
@@ -130,21 +130,18 @@ describe('SeriesDetailView', () => {
     const button = wrapper.get('button.btn-secondary')
     expect(button.attributes('disabled')).toBeDefined()
     expect(button.classes()).not.toContain('min-h-11')
-    const hint = wrapper.get('[data-test="yoto-hint"]')
-    expect(hint.text()).toBe('Connect Yoto in Settings to send books.')
-    expect(button.attributes('aria-describedby')).toBe(hint.attributes('id'))
-    expect(hint.get('a').attributes('href')).toBe('/settings')
-    expect(hint.get('a').classes()).toContain('min-h-11')
+    // The card plan panel shows the one hint, with id connect-yoto-hint and a link to Settings.
+    expect(button.attributes('aria-describedby')).toBe('connect-yoto-hint')
+    expect(wrapper.find('[data-test="yoto-hint"]').exists()).toBe(false)
   })
 
-  it('shows no Yoto hint when Yoto is connected', async () => {
+  it('enables "One card per book" with no hint reference when Yoto is connected', async () => {
     vi.mocked(libraryApi.getSeriesDetail).mockResolvedValue({ data: HARRY_POTTER } as never)
     const { wrapper } = await mountSeries()
 
     const button = wrapper.get('button.btn-secondary')
     expect(button.attributes('disabled')).toBeUndefined()
     expect(button.attributes('aria-describedby')).toBeUndefined()
-    expect(wrapper.find('[data-test="yoto-hint"]').exists()).toBe(false)
   })
 
   it('writes "1 chapter" in the singular, "Unknown title" for a missing title, and a gray cover', async () => {

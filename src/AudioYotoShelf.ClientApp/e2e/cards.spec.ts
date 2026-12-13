@@ -263,7 +263,7 @@ test.describe('Card plan', () => {
     await expect(page.getByTestId('card-1-capacity')).toContainText('Over the card limit')
     await expect(page.getByTestId('card-0-capacity')).not.toContainText('Over the card limit')
     await expect(page.getByTestId('connect-yoto-hint')).toContainText(
-      'Connect Yoto on the Setup page to make cards.',
+      'Connect Yoto in Settings to make cards or send books.',
     )
     await expect(
       page.getByRole('button', {
