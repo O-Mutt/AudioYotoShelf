@@ -58,8 +58,8 @@ public class TransferTrackStateTests : IDisposable
     private void YotoReports(params int[] trackProgress) =>
         _yoto.Setup(y => y.UploadAndTranscodeAsync(
                 Token, It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Stream, long, string, IProgress<int>?, CancellationToken>((_, _, _, _, progress, _) =>
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Stream, long, string, IProgress<int>?, YotoTranscodeWait, CancellationToken>((_, _, _, _, progress, _, _) =>
             {
                 foreach (var p in trackProgress) progress?.Report(p);
             })
@@ -154,7 +154,7 @@ public class TransferTrackStateTests : IDisposable
         ReportedFor(tracks[0]).Should().Equal((TrackPhase.Reused, null));
         _yoto.Verify(y => y.UploadAndTranscodeAsync(
             It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -164,7 +164,7 @@ public class TransferTrackStateTests : IDisposable
         var calls = 0;
         _yoto.Setup(y => y.UploadAndTranscodeAsync(
                 Token, It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ++calls == 2 ? throw new HttpRequestException("403") : new YotoTranscodeResult("sha", null, null, null));
 
         var act = () => UploadAsync(transfer, tracks);

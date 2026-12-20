@@ -1,6 +1,7 @@
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.CardSet;
 using AudioYotoShelf.Core.DTOs.Transfer;
+using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Infrastructure.Data;
@@ -70,10 +71,23 @@ public class TransferWatchdog(
 
         if (transfers.Count == 0 && cards.Count == 0) return 0;
 
+        // One save per transfer: the status is the row's concurrency token, and a run that moved on
+        // after the query read its row is not stalled; only that row's save is refused.
+        var failedTransfers = new List<CardTransfer>();
         foreach (var transfer in transfers)
         {
             transfer.Status = TransferStatus.Failed;
             transfer.ErrorMessage = reason;
+            transfer.CanAutoRetry = false;
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                failedTransfers.Add(transfer);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                await db.Entry(transfer).ReloadAsync(ct);
+            }
         }
         foreach (var card in cards)
         {
@@ -83,7 +97,7 @@ public class TransferWatchdog(
         await db.SaveChangesAsync(ct);
 
         // After the save: an interrupted run must find its row already Failed with the reason.
-        foreach (var transfer in transfers)
+        foreach (var transfer in failedTransfers)
         {
             logger.LogWarning("Watchdog: transfer {TransferId} ({Title}) failed: {Reason}", transfer.Id, transfer.BookTitle, reason);
             runs.Fail(transfer.Id, reason);
@@ -101,7 +115,7 @@ public class TransferWatchdog(
         if (cards.Count > 0)
             await NotifyAsync(() => cardSetNotifier.SendsChangedAsync(CancellationToken.None));
 
-        return transfers.Count + cards.Count;
+        return failedTransfers.Count + cards.Count;
     }
 
     /// <summary>Best effort: a page that misses the message still reads the Failed row on its next load.</summary>

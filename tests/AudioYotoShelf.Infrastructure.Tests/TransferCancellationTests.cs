@@ -91,7 +91,7 @@ public class TransferCancellationTests : IDisposable
         var (transfer, tracks) = await SeedTransferAsync(3);
         _yoto.Setup(y => y.UploadAndTranscodeAsync(
                 Token, It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
                 await CancelAsync(transfer); // the person presses Cancel while track 1 is with Yoto
@@ -124,7 +124,7 @@ public class TransferCancellationTests : IDisposable
         var (transfer, tracks) = await SeedTransferAsync(3);
         _yoto.Setup(y => y.UploadAndTranscodeAsync(
                 Token, It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new YotoTranscodeResult("sha", null, null, null));
 
         await _sut.UploadTracksAsync(Token, tracks, [], transfer, CancellationToken.None);
@@ -141,7 +141,7 @@ public class TransferCancellationTests : IDisposable
         await _dbFixture.DbContext.SaveChangesAsync();
         _yoto.Setup(y => y.UploadAndTranscodeAsync(
                 Token, It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new YotoTranscodeResult("sha", null, null, null));
 
         await _sut.UploadTracksAsync(Token, tracks, [], transfer, CancellationToken.None);

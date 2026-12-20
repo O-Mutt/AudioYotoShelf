@@ -92,7 +92,7 @@ public partial class TransferOrchestratorTests : IDisposable
 
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             // Format/Duration/FileSize null by default: most tests don't care, and CreateYotoCardAsync's
             // "aac" fallback then applies, same as before this was tracked. Tests that do care override this.
             .ReturnsAsync(new YotoTranscodeResult("sha256_test_hash", null, null, null));
@@ -186,6 +186,7 @@ public partial class TransferOrchestratorTests : IDisposable
             BookTitle = "Previously failed",
             AgeSuggestionReason = "n/a",
             Status = TransferStatus.Failed,
+            CanAutoRetry = true,
             ProgressPercent = 85,
             ErrorMessage = "Response status code does not indicate success: 400 (Bad Request)."
         });
@@ -389,7 +390,7 @@ public partial class TransferOrchestratorTests : IDisposable
 
         _yotoService.Verify(s => s.UploadAndTranscodeAsync(
             It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+            It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
     }
 
     [Fact]
@@ -510,23 +511,26 @@ public partial class TransferOrchestratorTests : IDisposable
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(TestData.CreateAbsLibraryItem());
 
+        (await _sut.PrepareRetryAsync(transfer.Id)).Should().BeTrue();
         var result = await _sut.RetryTransferAsync(transfer.Id);
 
         result.Status.Should().Be(TransferStatus.Completed);
     }
 
     [Fact]
-    public async Task RetryTransferAsync_NonFailedTransfer_Throws()
+    public async Task PrepareRetryAsync_CompletedTransfer_IsRefusedAndTheRetryJobLeavesItAlone()
     {
         var user = await SeedUserAsync();
         var transfer = TestData.CreateCardTransfer(userConnectionId: user.Id, status: TransferStatus.Completed);
         _db.CardTransfers.Add(transfer);
         await _db.SaveChangesAsync();
 
-        var act = () => _sut.RetryTransferAsync(transfer.Id);
+        (await _sut.PrepareRetryAsync(transfer.Id)).Should().BeFalse();
+        var result = await _sut.RetryTransferAsync(transfer.Id);
 
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*retry failed*");
+        result.Status.Should().Be(TransferStatus.Completed);
+        _absService.Verify(s => s.GetLibraryItemAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // =========================================================================
@@ -636,7 +640,7 @@ public partial class TransferOrchestratorTests : IDisposable
     private void VerifyTrackUploads(Times times) =>
         _yotoService.Verify(s => s.UploadAndTranscodeAsync(
             It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), times);
+            It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()), times);
 
     private void VerifyIconGenerations(string chapterTitle, Times times) =>
         _iconService.Verify(s => s.GenerateChapterIconAsync(

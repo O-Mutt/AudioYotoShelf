@@ -18,7 +18,7 @@ namespace AudioYotoShelf.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -111,6 +111,9 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasMaxLength(1024)
                         .HasColumnType("character varying(1024)");
 
+                    b.Property<bool>("CanAutoRetry")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -155,6 +158,7 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasColumnType("real");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -444,8 +448,14 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                     b.Property<Guid?>("GeneratedIconId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("Skipped")
+                        .HasColumnType("boolean");
+
                     b.Property<double>("StartTime")
                         .HasColumnType("double precision");
+
+                    b.Property<bool>("TranscodeFailed")
+                        .HasColumnType("boolean");
 
                     b.Property<double?>("TranscodedDuration")
                         .HasColumnType("double precision");

@@ -38,6 +38,8 @@ public static class EnvironmentAliases
         ["TRANSFER_DOWNLOAD_IDLE_TIMEOUT"] = "Transfer:DownloadIdleTimeout",
         ["TRANSFER_FFMPEG_TIMEOUT_FLOOR"] = "Transfer:FfmpegTimeoutFloor",
         ["TRANSFER_STALLED_AFTER"] = "Transfer:StalledAfter",
+        ["TRANSFER_TRANSCODE_TIMEOUT_FLOOR"] = "Transfer:TranscodeTimeoutFloor",
+        ["TRANSFER_TRANSCODE_TIMEOUT_CEILING"] = "Transfer:TranscodeTimeoutCeiling",
         ["HANGFIRE_DASHBOARD_ENABLED"] = "Hangfire:DashboardEnabled",
     };
 

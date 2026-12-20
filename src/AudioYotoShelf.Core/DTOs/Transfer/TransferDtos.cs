@@ -72,8 +72,23 @@ public record TransferResponse(
     string? AbsSeriesId = null,
     string? AbsLibraryId = null,
     string? CurrentStep = null,
-    DateTimeOffset? LastProgressAt = null
+    DateTimeOffset? LastProgressAt = null,
+    FailedTrackResponse? FailedTrack = null
 );
+
+/// <summary>The track that failed a transfer, and what the person can do about it.</summary>
+/// <param name="TrackNumber">1-based, as the error message counts it.</param>
+/// <param name="Actions">The actions offered for this track; an action not listed is refused.</param>
+public record FailedTrackResponse(
+    Guid TrackId,
+    int TrackNumber,
+    string Title,
+    double Duration,
+    long SizeBytes,
+    FailedTrackAction[] Actions
+);
+
+public record ResolveFailedTrackRequest(FailedTrackAction Action);
 
 public record AgeRangeResponse(
     int SuggestedMin,
@@ -92,7 +107,9 @@ public record TrackMappingResponse(
     int ChapterIndex,
     double Duration,
     bool IsUploaded,
-    string? IconUrl
+    string? IconUrl,
+    bool Skipped = false,
+    bool TranscodeFailed = false
 );
 
 /// <summary>Why a book can't go to Yoto as one card: the message to show, and the projected usage behind it.</summary>

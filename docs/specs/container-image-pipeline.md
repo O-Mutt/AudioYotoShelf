@@ -314,6 +314,8 @@ containing `;` or `=` is escaped correctly (the current Compose string interpola
 | `TRANSFER_DOWNLOAD_IDLE_TIMEOUT` | `Transfer__DownloadIdleTimeout` | `00:02:00` | See [transfer-hang-guards.md](transfer-hang-guards.md) |
 | `TRANSFER_FFMPEG_TIMEOUT_FLOOR` | `Transfer__FfmpegTimeoutFloor` | `00:05:00` | See [transfer-hang-guards.md](transfer-hang-guards.md) |
 | `TRANSFER_STALLED_AFTER` | `Transfer__StalledAfter` | `00:30:00` | See [transfer-hang-guards.md](transfer-hang-guards.md) |
+| `TRANSFER_TRANSCODE_TIMEOUT_FLOOR` | `Transfer__TranscodeTimeoutFloor` | `00:30:00` | See [transcode-stall-recovery.md](transcode-stall-recovery.md) |
+| `TRANSFER_TRANSCODE_TIMEOUT_CEILING` | `Transfer__TranscodeTimeoutCeiling` | `02:00:00` | See [transcode-stall-recovery.md](transcode-stall-recovery.md) |
 
 **Advanced (native keys only, documented but no alias)**
 

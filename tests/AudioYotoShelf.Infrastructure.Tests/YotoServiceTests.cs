@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Infrastructure.Services.Yoto;
 using FluentAssertions;
@@ -803,17 +804,62 @@ public class YotoServiceTests
     }
 
     [Fact]
-    public async Task PollTranscodeStatusAsync_GivesUpAfter360PollsWithATimeout()
+    public async Task PollTranscodeStatusAsync_WithoutAWait_GivesUpAfter360PollsWithATimeout()
     {
         _handler.RespondAlways(HttpStatusCode.OK, """{"transcode":{"status":"processing"}}""");
         var sut = CreateSut();
 
         var act = () => sut.PollTranscodeStatusAsync(Token, "up-1");
 
-        await act.Should().ThrowAsync<TimeoutException>()
-            .WithMessage("Transcode polling timed out for upload up-1 after 360 attempts (~30 min)");
+        var thrown = await act.Should().ThrowAsync<YotoTranscodeTimeoutException>()
+            .WithMessage("Yoto did not finish transcoding upload up-1 within 30 min");
+        thrown.Which.Waited.Should().Be(TimeSpan.FromMinutes(30));
         _handler.Requests.Should().HaveCount(360);
         sut.PollDelays.Should().Be(360);
+    }
+
+    [Fact]
+    public async Task PollTranscodeStatusAsync_PollsForAsLongAsTheWaitAllows()
+    {
+        _handler.RespondAlways(HttpStatusCode.OK, PollProcessingJson);
+        var sut = CreateSut();
+
+        var act = () => sut.PollTranscodeStatusAsync(Token, "up-1", wait: new YotoTranscodeWait(TimeSpan.FromMinutes(45)));
+
+        (await act.Should().ThrowAsync<YotoTranscodeTimeoutException>()).Which.Waited.Should().Be(TimeSpan.FromMinutes(45));
+        _handler.Requests.Should().HaveCount(540);
+    }
+
+    [Fact]
+    public async Task PollTranscodeStatusAsync_TellsTheWaitAboutEveryPoll_EvenWithoutAPercentage()
+    {
+        // Production: Yoto gave no phase and no percent on any poll, even for tracks that finished (#233).
+        _handler.Enqueue(HttpStatusCode.OK, PollProcessingJson);
+        _handler.Enqueue(HttpStatusCode.OK, PollProcessingJson);
+        _handler.Enqueue(HttpStatusCode.OK, """{"transcode":{"transcodedSha256":"abc"}}""");
+        var polls = new List<YotoTranscodePoll>();
+        var percents = new RecordingProgress();
+
+        await CreateSut().PollTranscodeStatusAsync(Token, "up-1", percents, wait: new YotoTranscodeWait(
+            TimeSpan.FromMinutes(45), new InlineProgress<YotoTranscodePoll>(polls.Add)));
+
+        polls.Should().Equal(
+            new YotoTranscodePoll(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(45), null, null),
+            new YotoTranscodePoll(TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(45), null, null));
+        percents.Reports.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PollTranscodeStatusAsync_AFailedPoll_IsNotReportedAsProgress()
+    {
+        _handler.Enqueue(HttpStatusCode.ServiceUnavailable, "{}");
+        _handler.Enqueue(HttpStatusCode.OK, """{"transcode":{"transcodedSha256":"abc"}}""");
+        var polls = new List<YotoTranscodePoll>();
+
+        await CreateSut().PollTranscodeStatusAsync(Token, "up-1", wait: new YotoTranscodeWait(
+            TimeSpan.FromMinutes(30), new InlineProgress<YotoTranscodePoll>(polls.Add)));
+
+        polls.Should().BeEmpty();
     }
 
     [Fact]

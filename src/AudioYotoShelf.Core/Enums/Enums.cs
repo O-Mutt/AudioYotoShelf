@@ -21,7 +21,18 @@ public enum TrackPhase
     Transcoding,
     Uploaded,
     /// <summary>Yoto already held this audio from an earlier transfer, so nothing was sent.</summary>
-    Reused
+    Reused,
+    /// <summary>The person chose to finish the card without this track.</summary>
+    Skipped
+}
+
+/// <summary>What the person can do about a track Yoto would not transcode, besides Retry and Cancel.</summary>
+public enum FailedTrackAction
+{
+    /// <summary>Finish the card without the track.</summary>
+    Skip,
+    /// <summary>Cut the track into parts Yoto can take, and send the parts instead.</summary>
+    Split
 }
 
 public enum YotoCategory

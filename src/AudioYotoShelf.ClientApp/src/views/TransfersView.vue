@@ -31,6 +31,7 @@ import {
 import type {
   CardSetSend,
   CardSetStatus,
+  FailedTrackAction,
   PlaylistStatus,
   TransferResponse,
   TransferStatus,
@@ -371,25 +372,56 @@ function cardStatusColor(status: PlaylistStatus): string {
   return map[status]
 }
 
+// The server reopened the transfer as Pending and queued its job; the list shows that now and
+// subscribes for the live updates the job will push.
+async function showRequeued(transferId: string) {
+  const t = transfers.value.find((x) => x.id === transferId)
+  if (t) {
+    t.status = 'Pending'
+    t.progressPercent = 0
+    t.errorMessage = null
+    t.currentStep = null
+    t.lastProgressAt = null
+    t.failedTrack = null
+    delete liveStep.value[transferId]
+    delete lastUpdateTime.value[transferId]
+  }
+  await watchTransfer(transferId)
+}
+
 async function handleRetry(transferId: string, title: string) {
   try {
     await transferApi.retryTransfer(transferId)
     toast.success(`Retry queued for "${title}"`)
-    // The retry only queues a job (status is still Failed/Cancelled in the DB right now), so
-    // optimistically reactivate the card and subscribe for the live updates the job will push.
-    const t = transfers.value.find((x) => x.id === transferId)
-    if (t) {
-      t.status = 'Pending'
-      t.progressPercent = 0
-      t.errorMessage = null
-      t.currentStep = null
-      t.lastProgressAt = null
-      delete liveStep.value[transferId]
-      delete lastUpdateTime.value[transferId]
-    }
-    await watchTransfer(transferId)
+    await showRequeued(transferId)
   } catch {
     toast.error('Failed to queue retry')
+  }
+}
+
+const FAILED_TRACK_ACTION_LABEL: Record<FailedTrackAction, string> = {
+  Skip: 'Skip this track',
+  Split: 'Split and retry',
+}
+
+const FAILED_TRACK_ACTION_DONE: Record<FailedTrackAction, string> = {
+  Skip: 'Finishing the card without',
+  Split: 'Splitting and sending again',
+}
+
+async function handleFailedTrack(transfer: TransferResponse, action: FailedTrackAction) {
+  const track = transfer.failedTrack
+  if (!track) return
+  try {
+    await transferApi.resolveFailedTrack(transfer.id, action)
+    toast.success(
+      `${FAILED_TRACK_ACTION_DONE[action]} track ${track.trackNumber} of "${transfer.bookTitle}"`,
+    )
+    await showRequeued(transfer.id)
+  } catch (err) {
+    toast.error(
+      `Could not ${FAILED_TRACK_ACTION_LABEL[action].toLowerCase()}: ${errorMessage(err)}`,
+    )
   }
 }
 
@@ -960,6 +992,19 @@ function formatDate(iso: string): string {
 
           <!-- Action buttons: 44px tall, and each names its book for a screen reader. -->
           <div class="mt-1 -ml-2 flex flex-wrap gap-1">
+            <template v-if="transfer.status === 'Failed' && transfer.failedTrack">
+              <button
+                v-for="action in transfer.failedTrack.actions"
+                :key="action"
+                type="button"
+                :data-test="`failed-track-${action.toLowerCase()}`"
+                :aria-label="`${FAILED_TRACK_ACTION_LABEL[action]}: track ${transfer.failedTrack.trackNumber} of ${transfer.bookTitle}`"
+                @click="handleFailedTrack(transfer, action)"
+                class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
+              >
+                {{ FAILED_TRACK_ACTION_LABEL[action] }}
+              </button>
+            </template>
             <button
               v-if="canRetry(transfer.status)"
               type="button"

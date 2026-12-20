@@ -34,6 +34,7 @@ and when it completes.
 | Download with no announced size | stays at 5% | "Downloading audio from Audiobookshelf… 120 MB" (in tens of MB) |
 | Chapter cut | 12% to 20% by chapter | "Cutting chapter 12 of 39" |
 | Upload | 20% to 70% by track | unchanged: "Transcoding track 3/39 on Yoto… 45%" |
+| Transcode with no percentage from Yoto | unchanged | "Waiting for Yoto to transcode track 3/39 (12 min)", see [transcode-stall-recovery.md](transcode-stall-recovery.md) |
 
 A live message goes out only when the words change, so a download sends at most about 100.
 

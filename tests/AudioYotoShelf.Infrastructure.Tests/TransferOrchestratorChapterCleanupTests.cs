@@ -1,3 +1,4 @@
+using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
@@ -83,7 +84,7 @@ public partial class TransferOrchestratorTests
             ExtractorWritesFilesIn(tempDirectory);
             _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                     It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                    It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("Yoto refused the upload"));
 
             var act = () => sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest());
@@ -108,7 +109,7 @@ public partial class TransferOrchestratorTests
             ExtractorWritesFilesIn(tempDirectory);
             _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                     It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                    It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new OperationCanceledException());
 
             var act = () => sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest());

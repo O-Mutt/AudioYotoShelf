@@ -30,6 +30,22 @@ public class TransferTimeouts
     /// </summary>
     public TimeSpan ProgressWriteInterval { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>The least time Yoto gets to transcode one track, however short it is (#233).</summary>
+    public TimeSpan TranscodeTimeoutFloor { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Time Yoto gets per hour of a track's audio, when that is more than the floor. A 22-minute track
+    /// took about a minute in production (under 3 minutes per audio hour), so this allows several
+    /// times that before a transcode counts as never finishing.
+    /// </summary>
+    public TimeSpan TranscodeTimeoutPerAudioHour { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// The most time Yoto gets for one track, so a track of tens of hours fails within hours, not a
+    /// day. Such a track is far over Yoto's own limits and seldom transcodes at all.
+    /// </summary>
+    public TimeSpan TranscodeTimeoutCeiling { get; set; } = TimeSpan.FromHours(2);
+
     /// <summary>The time ffmpeg gets for <paramref name="audioSeconds"/> of audio: the per-hour allowance, at least the floor.</summary>
     public TimeSpan FfmpegTimeoutFor(double audioSeconds)
     {
@@ -37,6 +53,20 @@ public class TransferTimeouts
             ? FfmpegTimeoutPerAudioHour * (audioSeconds / 3600)
             : TimeSpan.Zero;
         return scaled > FfmpegTimeoutFloor ? scaled : FfmpegTimeoutFloor;
+    }
+
+    /// <summary>
+    /// The time Yoto gets to transcode a track of <paramref name="audioSeconds"/>: the per-hour
+    /// allowance, at least the floor and at most the ceiling. An unknown length (0, as Audiobookshelf
+    /// reports for a file it has not scanned) gets the floor.
+    /// </summary>
+    public TimeSpan TranscodeTimeoutFor(double audioSeconds)
+    {
+        var scaled = double.IsFinite(audioSeconds) && audioSeconds > 0
+            ? TranscodeTimeoutPerAudioHour * (audioSeconds / 3600)
+            : TimeSpan.Zero;
+        if (scaled < TranscodeTimeoutFloor) return TranscodeTimeoutFloor;
+        return scaled > TranscodeTimeoutCeiling ? TranscodeTimeoutCeiling : scaled;
     }
 
     /// <summary>
@@ -57,6 +87,12 @@ public class TransferTimeouts
         Positive(nameof(FfmpegTimeoutPerAudioHour), FfmpegTimeoutPerAudioHour);
         Positive(nameof(StalledAfter), StalledAfter);
         Positive(nameof(ProgressWriteInterval), ProgressWriteInterval);
+        Positive(nameof(TranscodeTimeoutFloor), TranscodeTimeoutFloor);
+        Positive(nameof(TranscodeTimeoutPerAudioHour), TranscodeTimeoutPerAudioHour);
+        Positive(nameof(TranscodeTimeoutCeiling), TranscodeTimeoutCeiling);
+        if (TranscodeTimeoutCeiling < TranscodeTimeoutFloor)
+            problems.Add($"Transfer:{nameof(TranscodeTimeoutCeiling)} ({TranscodeTimeoutCeiling}) must not be shorter than " +
+                         $"Transfer:{nameof(TranscodeTimeoutFloor)} ({TranscodeTimeoutFloor}).");
         if (StalledAfter <= ProgressWriteInterval)
             problems.Add($"Transfer:{nameof(StalledAfter)} ({StalledAfter}) must be longer than " +
                          $"Transfer:{nameof(ProgressWriteInterval)} ({ProgressWriteInterval}).");

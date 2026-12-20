@@ -16,6 +16,7 @@ import type {
   CardSetStatus,
   CardSetSummary,
   ConnectionStatus,
+  FailedTrackAction,
   PackingMode,
   SeriesCardStatus,
   TransferResponse,
@@ -186,6 +187,11 @@ export const transferApi = {
   // Phase 6 (wired now): Retry + Cancel
   retryTransfer(transferId: string) {
     return api.post(`/transfers/retry/${transferId}`)
+  },
+
+  /** Applies the person's choice for the track Yoto would not transcode, and queues the retry. */
+  resolveFailedTrack(transferId: string, action: FailedTrackAction) {
+    return api.post(`/transfers/failed-track/${transferId}`, { action })
   },
 
   cancelTransfer(transferId: string) {

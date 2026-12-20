@@ -78,6 +78,13 @@ public class TransferJobService(
             logger.LogWarning("Hangfire: Book transfer for item {ItemId} refused: {Reason}",
                     request.AbsLibraryItemId, ex.Message);
         }
+        catch (TrackTranscodeFailedException ex)
+        {
+            // The row names the track and waits for the person to skip it or cancel. A retry would
+            // upload the same track and wait as long again.
+            logger.LogWarning("Hangfire: Book transfer for item {ItemId} stopped on a track: {Reason}",
+                    request.AbsLibraryItemId, ex.Message);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Hangfire: Book transfer failed for item {ItemId}",
@@ -157,6 +164,10 @@ public class TransferJobService(
         catch (CardCapacityExceededException ex)
         {
             logger.LogWarning("Hangfire: Retry of transfer {TransferId} refused: {Reason}", transferId, ex.Message);
+        }
+        catch (TrackTranscodeFailedException ex)
+        {
+            logger.LogWarning("Hangfire: Retry of transfer {TransferId} stopped on a track: {Reason}", transferId, ex.Message);
         }
         catch (Exception ex)
         {

@@ -32,5 +32,14 @@ public class TrackMapping : BaseEntity
     public Guid? GeneratedIconId { get; set; }
     public GeneratedIcon? GeneratedIcon { get; set; }
 
+    /// <summary>Yoto did not finish transcoding this track, which is what failed the transfer.</summary>
+    public bool TranscodeFailed { get; set; }
+
+    /// <summary>
+    /// The person chose to finish the card without this track. A retry keeps the row, so the track is
+    /// neither downloaded nor uploaded again, and leaves it off the card.
+    /// </summary>
+    public bool Skipped { get; set; }
+
     public bool IsUploaded => !string.IsNullOrEmpty(YotoTranscodedSha256);
 }
