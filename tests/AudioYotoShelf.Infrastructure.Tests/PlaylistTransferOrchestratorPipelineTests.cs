@@ -247,7 +247,7 @@ public partial class PlaylistTransferOrchestratorTests
     public async Task TransferPlaylist_SingleTrackGroupingOfAPartlyScannedBook_SplitsTheMergeByItsProbedLength()
     {
         var card = CaptureCard();
-        double? requestedSegmentSeconds = null;
+        IReadOnlyList<double>? requestedSplitPoints = null;
         string? probedPath = null;
         _chapterExtractor.Setup(c => c.ConcatenateAsync(
                 It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -258,11 +258,11 @@ public partial class PlaylistTransferOrchestratorTests
                 probedPath = path;
                 return 7200;
             });
-        _chapterExtractor.Setup(c => c.SplitAsync(
-                It.IsAny<string>(), It.IsAny<double>(), "m4a", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, double seconds, string _, CancellationToken _) =>
+        _chapterExtractor.Setup(c => c.SplitAtAsync(
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
             {
-                requestedSegmentSeconds = seconds;
+                requestedSplitPoints = points;
                 return (IReadOnlyList<string>)[MakeTempFile("part1.m4a", 60), MakeTempFile("part2.m4a", 60)];
             });
         var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.Chapters,
@@ -275,7 +275,7 @@ public partial class PlaylistTransferOrchestratorTests
         await _sut.TransferPlaylistAsync(playlistId);
 
         probedPath.Should().Be(Path.Combine(_tempDir, "merged.m4a"));
-        requestedSegmentSeconds.Should().Be(3600);
+        requestedSplitPoints.Should().Equal(3600.0);
         card.Content!.Chapters.Single().Tracks.Select(t => t.Duration).Should().Equal(3600.0, 3600.0);
         TempDirShouldBeEmpty();
     }
@@ -348,12 +348,12 @@ public partial class PlaylistTransferOrchestratorTests
     public async Task TransferPlaylist_TrackOverTheOneHourLimit_IsSplitIntoNumberedParts()
     {
         var card = CaptureCard();
-        double? requestedSegmentSeconds = null;
-        _chapterExtractor.Setup(c => c.SplitAsync(
-                It.IsAny<string>(), It.IsAny<double>(), "m4a", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, double seconds, string _, CancellationToken _) =>
+        IReadOnlyList<double>? requestedSplitPoints = null;
+        _chapterExtractor.Setup(c => c.SplitAtAsync(
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
             {
-                requestedSegmentSeconds = seconds;
+                requestedSplitPoints = points;
                 return (IReadOnlyList<string>)[MakeTempFile("part1.m4a", 60), MakeTempFile("part2.m4a", 60)];
             });
         var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.Chapters,
@@ -362,16 +362,16 @@ public partial class PlaylistTransferOrchestratorTests
 
         await _sut.TransferPlaylistAsync(playlistId);
 
-        requestedSegmentSeconds.Should().Be(3600);   // 7200 s over 2 parts
+        requestedSplitPoints.Should().Equal(3600.0);   // 7200 s cut into 2 parts
         card.Content!.Chapters.Single().Tracks.Select(t => (t.Key, t.Title, t.Duration, t.FileSize)).Should().Equal(
-            ("0101", "Long Book (Part 1)", 3600.0, 60L),
-            ("0102", "Long Book (Part 2)", 3600.0, 60L));
+            ("0101", "Long Book - Part 1 of 2", 3600.0, 60L),
+            ("0102", "Long Book - Part 2 of 2", 3600.0, 60L));
         TempDirShouldBeEmpty();
     }
 
     // An unscanned file (Audiobookshelf reports duration 0) over the per-track cap, at 1/100 scale:
     // 1.1 MB on disk against a 1 MB cap, with a 1 kbps estimate so its stored size stays under it.
-    private double? _requestedSegmentSeconds;
+    private IReadOnlyList<double>? _requestedSplitPoints;
 
     private PlaylistTransferOrchestrator UnscannedOversizedBook(double? probedSeconds)
     {
@@ -381,11 +381,11 @@ public partial class PlaylistTransferOrchestratorTests
             .ReturnsAsync(() => new MemoryStream(new byte[1_100_000]));
         _chapterExtractor.Setup(c => c.ProbeDurationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(probedSeconds);
-        _chapterExtractor.Setup(c => c.SplitAsync(
-                It.IsAny<string>(), It.IsAny<double>(), "m4a", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, double seconds, string _, CancellationToken _) =>
+        _chapterExtractor.Setup(c => c.SplitAtAsync(
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
             {
-                _requestedSegmentSeconds = seconds;
+                _requestedSplitPoints = points;
                 return (IReadOnlyList<string>)[MakeTempFile("part1.m4a", 60), MakeTempFile("part2.m4a", 60)];
             });
         SetupBook("book-1", TestData.CreateAbsMedia(audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", 0)], chapters: []));
@@ -402,7 +402,7 @@ public partial class PlaylistTransferOrchestratorTests
 
         await sut.TransferPlaylistAsync(playlistId);
 
-        _requestedSegmentSeconds.Should().Be(3600);   // 7200 s probed, over the 1 h limit: 2 parts
+        _requestedSplitPoints.Should().Equal(3600.0);   // 7200 s probed, over the 1 h limit: 2 parts
         card.Content!.Chapters.Single().Tracks.Select(t => t.Duration).Should().Equal(3600.0, 3600.0);
         TempDirShouldBeEmpty();
     }
@@ -417,8 +417,8 @@ public partial class PlaylistTransferOrchestratorTests
 
         await sut.TransferPlaylistAsync(playlistId);
 
-        _chapterExtractor.Verify(c => c.SplitAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _chapterExtractor.Verify(c => c.SplitAtAsync(
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         uploads.Should().ContainSingle().Which.Length.Should().Be(1_100_000);
         TempDirShouldBeEmpty();
     }
@@ -444,8 +444,8 @@ public partial class PlaylistTransferOrchestratorTests
 
         await _sut.TransferPlaylistAsync(playlistId);
 
-        _chapterExtractor.Verify(c => c.SplitAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _chapterExtractor.Verify(c => c.SplitAtAsync(
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         TempDirShouldBeEmpty();
     }
 
@@ -466,8 +466,8 @@ public partial class PlaylistTransferOrchestratorTests
 
         await sut.TransferPlaylistAsync(playlistId);
 
-        _chapterExtractor.Verify(c => c.SplitAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _chapterExtractor.Verify(c => c.SplitAtAsync(
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         uploads.Should().ContainSingle().Which.Length.Should().Be(2_600_000);
         card.Content!.Chapters.Single().Tracks.Should().ContainSingle();
         TempDirShouldBeEmpty();

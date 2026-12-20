@@ -21,17 +21,27 @@ public static class BookCapacity
         if (item.Media is not { } media) return null;
 
         // Chapters grouping is the track list TransferOrchestrator builds: one track per file, per
-        // chapter of a single file, or the whole file. It uploads them without splitting, so the
-        // projection must not count split pieces either.
+        // chapter of a single file, or the whole file. It splits any of them over the per-track
+        // limits, so the projection counts the pieces.
         var title = media.Metadata.Title ?? "Unknown";
         var plan = new BookTrackPlan(item.Id, title, planner.Plan(media, TrackGrouping.Chapters));
-        var result = calculator.Calculate([plan], splitTracks: false);
+        var result = calculator.Calculate([plan]);
         if (result.WithinLimits) return null;
 
         return new CapacityRefusal(
             RefusalMessage(title, media.Metadata.Series?.FirstOrDefault()?.Name, result),
             PlaylistCapacity.ToSummary(result));
     }
+
+    /// <summary>
+    /// The tracks a single-book transfer will split, numbered as the book's tracks before splitting, so the
+    /// book page can say so before anything is sent.
+    /// </summary>
+    public static IReadOnlyList<TrackSplitNotice> Splits(AbsBookMedia media, ITrackPlanner planner, ITrackSplitter splitter) =>
+        planner.Plan(media, TrackGrouping.Chapters)
+            .Select((track, i) => new TrackSplitNotice(i + 1, track.DurationSeconds, splitter.Plan(0, track.DurationSeconds).Count))
+            .Where(notice => notice.Parts > 1)
+            .ToList();
 
     private static string RefusalMessage(string title, string? seriesName, CapacityResult result)
     {

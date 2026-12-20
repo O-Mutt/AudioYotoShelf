@@ -38,7 +38,7 @@ public class TransferTrackStateTests : IDisposable
             .Build();
         _sut = new TransferOrchestrator(
             _dbFixture.DbContext, _abs.Object, _yoto.Object, Mock.Of<IIconGenerationService>(),
-            Mock.Of<IAgeSuggestionService>(), Mock.Of<IChapterExtractor>(),
+            Mock.Of<IAgeSuggestionService>(), Mock.Of<IChapterExtractor>(), Mock.Of<ITrackSplitter>(),
             new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()), _notifier, configuration,
             new TransferMetrics(), new TransferRuns(), Mock.Of<IProgressHeartbeat>(), new TransferTimeouts(),
             TimeProvider.System, Mock.Of<ILogger<TransferOrchestrator>>());

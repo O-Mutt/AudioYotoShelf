@@ -146,3 +146,6 @@ public record AgeSuggestionDetail(
     string Value,
     int Weight
 );
+
+/// <summary>A track of a book that a single-book transfer will cut into <paramref name="Parts"/> pieces for the per-track limits.</summary>
+public record TrackSplitNotice(int TrackNumber, double DurationSeconds, int Parts);

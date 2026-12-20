@@ -19,11 +19,10 @@ public interface IChapterExtractor
     Task<string> ConcatenateAsync(IReadOnlyList<string> inputFilePaths, string outputFormat = "m4a", CancellationToken ct = default);
 
     /// <summary>
-    /// Split an audio file into segments of at most <paramref name="segmentSeconds"/> each.
-    /// Used to break oversized tracks down to the per-track card limit. Returns the segment
-    /// paths in order (a single-element list when no split is needed).
+    /// Split an audio file at the given times (seconds, ascending), so N points give N + 1 segments.
+    /// Returns the segment paths in order. A file shorter than the last point gives fewer segments.
     /// </summary>
-    Task<IReadOnlyList<string>> SplitAsync(string inputFilePath, double segmentSeconds, string outputFormat = "m4a", CancellationToken ct = default);
+    Task<IReadOnlyList<string>> SplitAtAsync(string inputFilePath, IReadOnlyList<double> splitPoints, string outputFormat = "m4a", CancellationToken ct = default);
 
     /// <summary>
     /// Reads an audio file's length in seconds with ffprobe, or null when it can't be read. Used for

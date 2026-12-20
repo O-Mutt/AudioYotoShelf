@@ -23,7 +23,7 @@ public static class FailedTracks
 
         var failed = tracks[index];
         return new FailedTrackResponse(
-            failed.Id, index + 1, failed.ChapterTitle, failed.EndTime - failed.StartTime, failed.FileSizeBytes,
+            failed.Id, index + 1, failed.DisplayTitle, failed.EndTime - failed.StartTime, failed.FileSizeBytes,
             ActionsFor(failed, tracks));
     }
 
@@ -50,7 +50,7 @@ public static class FailedTracks
     public static string TranscodeTimeoutMessage(int trackNumber, TrackMapping track, TimeSpan waited, bool canSkip)
     {
         var length = DurationText.Short(TimeSpan.FromSeconds(Math.Max(0, track.EndTime - track.StartTime)));
-        var what = $"Yoto did not transcode track {trackNumber} '{track.ChapterTitle}' " +
+        var what = $"Yoto did not transcode track {trackNumber} '{track.DisplayTitle}' " +
                    $"({length}, {SizeText(track.FileSizeBytes)}) within {DurationText.Short(waited)}.";
         var next = canSkip
             ? " Skip this track to finish the card without it, or split the file into shorter parts in " +

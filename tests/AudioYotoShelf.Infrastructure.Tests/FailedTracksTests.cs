@@ -54,6 +54,24 @@ public class FailedTracksTests
     }
 
     [Fact]
+    public void Describe_APieceOfASplitTrack_IsNamedByItsPartAndNumberedAmongThePieces()
+    {
+        var transfer = TestData.CreateCardTransfer(status: TransferStatus.Failed);
+        transfer.TrackMappings.Add(TestData.CreateTrackMapping(transfer.Id, "ino-1", "Long", index: 0));
+        var secondPiece = TestData.CreateTrackMapping(transfer.Id, "ino-1", "Long", index: 0);
+        (secondPiece.PartNumber, secondPiece.PartCount) = (2, 3);
+        (secondPiece.StartTime, secondPiece.EndTime) = (3600, 7200);
+        secondPiece.TranscodeFailed = true;
+        transfer.TrackMappings.Add(secondPiece);
+
+        var failed = FailedTracks.Describe(transfer);
+
+        (failed!.TrackNumber, failed.Title).Should().Be((2, "Long - Part 2 of 3"));
+        FailedTracks.TranscodeTimeoutMessage(2, secondPiece, TimeSpan.FromMinutes(30), canSkip: true)
+            .Should().StartWith("Yoto did not transcode track 2 'Long - Part 2 of 3'");
+    }
+
+    [Fact]
     public void Describe_WhenEveryOtherTrackIsSkipped_OffersNothing()
     {
         var transfer = TestData.CreateCardTransfer(status: TransferStatus.Failed);

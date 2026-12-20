@@ -13,8 +13,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace AudioYotoShelf.Infrastructure.Migrations
 {
     [DbContext(typeof(AudioYotoShelfDbContext))]
-    [Migration("20261220151946_AddTranscodeStallRecovery")]
-    partial class AddTranscodeStallRecovery
+    [Migration("20261220151524_AddTrackMappingParts")]
+    partial class AddTrackMappingParts
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -114,9 +114,6 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasMaxLength(1024)
                         .HasColumnType("character varying(1024)");
 
-                    b.Property<bool>("CanAutoRetry")
-                        .HasColumnType("boolean");
-
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -161,7 +158,6 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasColumnType("real");
 
                     b.Property<string>("Status")
-                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -451,14 +447,14 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                     b.Property<Guid?>("GeneratedIconId")
                         .HasColumnType("uuid");
 
-                    b.Property<bool>("Skipped")
-                        .HasColumnType("boolean");
+                    b.Property<int?>("PartCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PartNumber")
+                        .HasColumnType("integer");
 
                     b.Property<double>("StartTime")
                         .HasColumnType("double precision");
-
-                    b.Property<bool>("TranscodeFailed")
-                        .HasColumnType("boolean");
 
                     b.Property<double?>("TranscodedDuration")
                         .HasColumnType("double precision");

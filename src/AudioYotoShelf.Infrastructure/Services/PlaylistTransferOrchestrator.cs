@@ -2,7 +2,6 @@ using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.CardSet;
-using AudioYotoShelf.Core.DTOs.Playlist;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
@@ -26,6 +25,7 @@ public class PlaylistTransferOrchestrator(
     IYotoService yotoService,
     IIconGenerationService iconService,
     IChapterExtractor chapterExtractor,
+    ITrackSplitter splitter,
     ITrackPlanner planner,
     ICardCapacityCalculator calculator,
     IConfiguration configuration,
@@ -373,36 +373,14 @@ public class PlaylistTransferOrchestrator(
 
     private async Task<List<LocalTrack>> SplitIfNeededAsync(LocalTrack track, List<string> temp, CancellationToken ct)
     {
-        // Audiobookshelf reports 0 for a file it hasn't scanned, and a split needs a length to divide:
-        // cutting by 0 / parts asks ffmpeg for zero-length segments and fails the book. The file is on
-        // disk now, so read its real length; if that fails, upload it whole rather than guess.
-        if (track.DurationSeconds <= 0)
+        var pieces = await splitter.SplitIfNeededAsync(
+            track.Path, track.DurationSeconds, track.Title, () => ReportStep("splitting a long track"), ct);
+        if (pieces.Count > 1)
         {
-            var probed = await chapterExtractor.ProbeDurationAsync(track.Path, ct);
-            if (probed is null)
-            {
-                logger.LogWarning("Uploading '{Title}' unsplit: its length is unknown", track.Title);
-                return [track];
-            }
-            track = track with { DurationSeconds = probed.Value };
+            temp.AddRange(pieces.Select(p => p.Path));
+            DeleteConsumed([track.Path], pieces.Select(p => p.Path));
         }
-
-        // The calculator decides the parts so the split matches the capacity projection. It weighs a
-        // track with a duration by Yoto's stored size; the size on disk counts only when the duration
-        // is unknown.
-        var sizeBytes = new FileInfo(track.Path).Length;
-        var parts = calculator.ProjectedTrackCount(new SourceTrack(track.Title, track.DurationSeconds, sizeBytes));
-        if (parts <= 1) return [track];
-
-        ReportStep("splitting a long track");
-        var segments = await chapterExtractor.SplitAsync(track.Path, track.DurationSeconds / parts, "m4a", ct);
-        foreach (var segment in segments) temp.Add(segment);
-        DeleteConsumed([track.Path], segments);
-
-        var segmentDuration = track.DurationSeconds / segments.Count;
-        return segments
-            .Select((path, i) => new LocalTrack(path, segmentDuration, $"{track.Title} (Part {i + 1})"))
-            .ToList();
+        return pieces.Select(p => new LocalTrack(p.Path, p.DurationSeconds, p.Title)).ToList();
     }
 
     /// <summary>Uploads a book's Audiobookshelf cover to Yoto, returning the cover URL (best-effort, null on failure).</summary>

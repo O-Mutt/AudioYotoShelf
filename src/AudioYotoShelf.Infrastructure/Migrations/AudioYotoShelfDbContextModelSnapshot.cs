@@ -448,6 +448,12 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                     b.Property<Guid?>("GeneratedIconId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("PartCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PartNumber")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("Skipped")
                         .HasColumnType("boolean");
 

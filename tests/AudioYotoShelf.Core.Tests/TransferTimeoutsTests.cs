@@ -31,6 +31,19 @@ public class TransferTimeoutsTests
         new TransferTimeouts().FfmpegTimeoutFor(20 * 3600).Should().Be(TimeSpan.FromMinutes(20));
     }
 
+    [Fact]
+    public void FfmpegTimeoutFor_Reencoding_GetsTenMinutesPerHourOfAudio()
+    {
+        // A 26-hour E-AC-3 book re-encoded in one run (#234).
+        new TransferTimeouts().FfmpegTimeoutFor(26 * 3600, reencode: true).Should().Be(TimeSpan.FromHours(26 * 10 / 60.0));
+    }
+
+    [Fact]
+    public void FfmpegTimeoutFor_ShortReencode_StillGetsTheFloor()
+    {
+        new TransferTimeouts().FfmpegTimeoutFor(60, reencode: true).Should().Be(TimeSpan.FromMinutes(5));
+    }
+
     [Theory]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
@@ -53,6 +66,7 @@ public class TransferTimeoutsTests
         { t => t.DownloadIdleTimeout = TimeSpan.Zero, "DownloadIdleTimeout" },
         { t => t.FfmpegTimeoutFloor = TimeSpan.Zero, "FfmpegTimeoutFloor" },
         { t => t.FfmpegTimeoutPerAudioHour = TimeSpan.FromSeconds(-1), "FfmpegTimeoutPerAudioHour" },
+        { t => t.FfmpegReencodeTimeoutPerAudioHour = TimeSpan.Zero, "FfmpegReencodeTimeoutPerAudioHour" },
         { t => t.StalledAfter = TimeSpan.Zero, "StalledAfter" },
         { t => t.ProgressWriteInterval = TimeSpan.Zero, "ProgressWriteInterval" },
         { t => t.TranscodeTimeoutFloor = TimeSpan.Zero, "TranscodeTimeoutFloor" },

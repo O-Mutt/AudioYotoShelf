@@ -1,6 +1,6 @@
 # Spec: transfer retry resilience
 
-**Status:** Implemented (issues #115, #116)
+**Status:** Implemented (issues #115, #116, #232)
 **Scope:** how a book transfer survives a failed transcode status poll, and what a retried transfer
 reuses from its earlier attempt.
 
@@ -51,6 +51,13 @@ transfer before `RetryTransferAsync` runs) keeps the transfer's track mappings. 
 - For a single-file book cut into chapters, the source file is downloaded only when a chapter still
   has to be cut. A retry whose chapters are all on Yoto downloads nothing.
 - A reused track advances the progress bar the same as an uploaded one.
+- A track over the per-track limits is one mapping per piece, each with its own span of the source
+  ([yoto-card-limits.md](yoto-card-limits.md), "Split tracks"). A piece is reused by the same rule as
+  a whole track, so a retry that stopped partway through a split track sends only the pieces Yoto
+  has not transcoded. The source is downloaded and split again for those, and not at all when every
+  piece is on Yoto.
+- Reusing an upload from another transfer of the same user (`AbsFileIno` match) also needs the same
+  start and end time, because every piece of a split file shares the file's inode.
 
 ## 4. Known gaps
 

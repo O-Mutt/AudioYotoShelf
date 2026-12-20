@@ -18,21 +18,23 @@ namespace AudioYotoShelf.Infrastructure.Tests;
 // forward, and a Hangfire re-run undid the watchdog's Failed (#233).
 public partial class TransferOrchestratorTests
 {
-    private const double TwentyNineHours = 29 * 3600;
+    // Just under the per-track limit, so the book transfer uploads it whole. A longer track is split
+    // into pieces before upload (#232) and never reaches Yoto as one file.
+    private const double FiftyFiveMinutes = 55 * 60;
 
-    /// <summary>A three-file book whose second file is 29 hours and 1.69 GB, like the one in #233.</summary>
-    private static AbsLibraryItem BookWithAHugeSecondTrack() => TestData.CreateAbsLibraryItem(media: TestData.CreateAbsMedia(
+    /// <summary>A three-file book whose second file is 55 minutes and 1.69 GB: the slow track of #233, within the limit.</summary>
+    private static AbsLibraryItem BookWithASlowSecondTrack() => TestData.CreateAbsLibraryItem(media: TestData.CreateAbsMedia(
         audioFiles:
         [
             TestData.CreateAbsAudioFile(1, "ino-1", duration: 1320, size: 20_000_000),
-            TestData.CreateAbsAudioFile(2, "ino-2", duration: TwentyNineHours, size: 1_690_000_000),
+            TestData.CreateAbsAudioFile(2, "ino-2", duration: FiftyFiveMinutes, size: 1_690_000_000),
             TestData.CreateAbsAudioFile(3, "ino-3", duration: 1200, size: 18_000_000),
         ],
         chapters:
         [
             TestData.CreateAbsChapter(0, "Pt(1)", 0, 1320),
-            TestData.CreateAbsChapter(1, "Pt(2)", 1320, 1320 + TwentyNineHours),
-            TestData.CreateAbsChapter(2, "Pt(3)", 1320 + TwentyNineHours, 2520 + TwentyNineHours),
+            TestData.CreateAbsChapter(1, "Pt(2)", 1320, 1320 + FiftyFiveMinutes),
+            TestData.CreateAbsChapter(2, "Pt(3)", 1320 + FiftyFiveMinutes, 2520 + FiftyFiveMinutes),
         ]));
 
     private static CreateTransferRequest OversizedRequest() => TestData.CreateTransferRequest() with { AllowOversized = true };
@@ -71,18 +73,20 @@ public partial class TransferOrchestratorTests
     // --- The poll budget follows the track's length
 
     [Fact]
-    public async Task TransferBookAsync_GivesEachTrackATranscodeWaitBasedOnItsLength()
+    public async Task TransferBookAsync_GivesEachTrackATranscodeWaitFromItsLength()
     {
         var user = await SeedUserAsync();
-        ServeItemWith(BookWithAHugeSecondTrack());
+        ServeItemWith(BookWithASlowSecondTrack());
         var waits = YotoNeverTranscodesUpload(failingUpload: 0);
 
         await _sut.TransferBookAsync(user.Id, OversizedRequest());
 
         var timeouts = new TransferTimeouts();
         waits.Select(w => w.Timeout).Should().Equal(
-            timeouts.TranscodeTimeoutFor(1320), timeouts.TranscodeTimeoutFor(TwentyNineHours), timeouts.TranscodeTimeoutFor(1200));
-        waits[1].Timeout.Should().Be(TimeSpan.FromHours(2), "29 hours at 10 minutes an hour is over the ceiling");
+            timeouts.TranscodeTimeoutFor(1320), timeouts.TranscodeTimeoutFor(FiftyFiveMinutes), timeouts.TranscodeTimeoutFor(1200));
+        // Splitting keeps every uploaded track within an hour, so at the defaults the per-hour
+        // allowance never rises above the floor here; the scaling is covered by TransferTimeoutsTests.
+        waits.Should().OnlyContain(w => w.Timeout == timeouts.TranscodeTimeoutFloor);
     }
 
     // --- Every answered poll is a heartbeat
@@ -132,7 +136,7 @@ public partial class TransferOrchestratorTests
     public async Task TransferBookAsync_ATrackYotoNeverTranscodes_FailsNamingTheTrackAndOffersToSkipIt()
     {
         var user = await SeedUserAsync();
-        ServeItemWith(BookWithAHugeSecondTrack());
+        ServeItemWith(BookWithASlowSecondTrack());
         YotoNeverTranscodesUpload(failingUpload: 2);
         var transferId = Guid.NewGuid();
 
@@ -143,7 +147,7 @@ public partial class TransferOrchestratorTests
         stored.Status.Should().Be(TransferStatus.Failed);
         stored.CanAutoRetry.Should().BeFalse();
         stored.ErrorMessage.Should().Be(
-            "Yoto did not transcode track 2 'Pt(2)' (29 h, 1.69 GB) within 2 h. Skip this track to finish the card " +
+            "Yoto did not transcode track 2 'Pt(2)' (55 min, 1.69 GB) within 30 min. Skip this track to finish the card " +
             "without it, or split the file into shorter parts in Audiobookshelf and send the book again. " +
             "Tracks already on Yoto are kept.");
         stored.TrackMappings.Single(tm => tm.TranscodeFailed).AbsFileIno.Should().Be("ino-2");
@@ -157,7 +161,7 @@ public partial class TransferOrchestratorTests
     public async Task ResolveFailedTrackAsync_Skip_FinishesTheCardWithoutTheTrackAndKeepsTheOnesOnYoto()
     {
         var user = await SeedUserAsync();
-        ServeItemWith(BookWithAHugeSecondTrack());
+        ServeItemWith(BookWithASlowSecondTrack());
         YotoNeverTranscodesUpload(failingUpload: 2);
         var transferId = Guid.NewGuid();
         await FluentActions.Awaiting(() => _sut.TransferBookAsync(user.Id, OversizedRequest(), transferId))
@@ -180,7 +184,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         ServeItemWith(TestData.CreateAbsLibraryItem(media: TestData.CreateAbsMedia(
-            audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", duration: TwentyNineHours)], chapters: [])));
+            audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", duration: FiftyFiveMinutes)], chapters: [])));
         YotoNeverTranscodesUpload(failingUpload: 1);
         var transferId = Guid.NewGuid();
         await FluentActions.Awaiting(() => _sut.TransferBookAsync(user.Id, OversizedRequest(), transferId))
@@ -191,14 +195,14 @@ public partial class TransferOrchestratorTests
         outcome.Should().Be(FailedTrackOutcome.NotOffered);
         var stored = await ReadTransferAsync(transferId);
         stored.Status.Should().Be(TransferStatus.Failed);
-        stored.ErrorMessage.Should().EndWith("within 2 h. Split the file into shorter parts in Audiobookshelf and send the book again.");
+        stored.ErrorMessage.Should().EndWith("within 30 min. Split the file into shorter parts in Audiobookshelf and send the book again.");
     }
 
     [Fact]
     public async Task ResolveFailedTrackAsync_Split_IsNotOfferedYet()
     {
         var user = await SeedUserAsync();
-        ServeItemWith(BookWithAHugeSecondTrack());
+        ServeItemWith(BookWithASlowSecondTrack());
         YotoNeverTranscodesUpload(failingUpload: 2);
         var transferId = Guid.NewGuid();
         await FluentActions.Awaiting(() => _sut.TransferBookAsync(user.Id, OversizedRequest(), transferId))
