@@ -285,8 +285,76 @@ public class TransfersControllerTests : IDisposable
         _db.CardTransfers.Add(transfer);
         await _db.SaveChangesAsync();
 
+        _orchestrator.Setup(o => o.PrepareRetryAsync(transfer.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
         var result = await _sut.AsUser(user.Id).RetryTransfer(transfer.Id, CancellationToken.None);
         result.Should().BeOfType<AcceptedResult>();
+    }
+
+    [Fact]
+    public async Task RetryTransfer_NotReopened_Returns409AndQueuesNothing()
+    {
+        var user = TestData.CreateUserConnection();
+        _db.UserConnections.Add(user);
+        var transfer = TestData.CreateCardTransfer(user.Id, "Test Book");
+        _db.CardTransfers.Add(transfer);
+        await _db.SaveChangesAsync();
+        _orchestrator.Setup(o => o.PrepareRetryAsync(transfer.Id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var result = await _sut.AsUser(user.Id).RetryTransfer(transfer.Id, CancellationToken.None);
+
+        result.Should().BeOfType<ConflictObjectResult>();
+        _backgroundJobs.VerifyNothingEnqueued();
+    }
+
+    [Fact]
+    public async Task ResolveFailedTrack_Reopened_QueuesTheRetryJob()
+    {
+        var user = TestData.CreateUserConnection();
+        _db.UserConnections.Add(user);
+        var transfer = TestData.CreateCardTransfer(user.Id, "Test Book");
+        _db.CardTransfers.Add(transfer);
+        await _db.SaveChangesAsync();
+        _orchestrator.Setup(o => o.ResolveFailedTrackAsync(transfer.Id, FailedTrackAction.Skip, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FailedTrackOutcome.Reopened);
+
+        var result = await _sut.AsUser(user.Id).ResolveFailedTrack(
+            transfer.Id, new ResolveFailedTrackRequest(FailedTrackAction.Skip), CancellationToken.None);
+
+        result.Should().BeOfType<AcceptedResult>();
+        _backgroundJobs.VerifyEnqueued<ITransferJobService>(
+            "ExecuteRetryTransferAsync", args => (Guid)args[0] == transfer.Id);
+    }
+
+    [Theory]
+    [InlineData(FailedTrackOutcome.NoFailedTrack)]
+    [InlineData(FailedTrackOutcome.NotOffered)]
+    public async Task ResolveFailedTrack_NotReopened_Returns409AndQueuesNothing(FailedTrackOutcome outcome)
+    {
+        var user = TestData.CreateUserConnection();
+        _db.UserConnections.Add(user);
+        var transfer = TestData.CreateCardTransfer(user.Id, "Test Book");
+        _db.CardTransfers.Add(transfer);
+        await _db.SaveChangesAsync();
+        _orchestrator.Setup(o => o.ResolveFailedTrackAsync(transfer.Id, It.IsAny<FailedTrackAction>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(outcome);
+
+        var result = await _sut.AsUser(user.Id).ResolveFailedTrack(
+            transfer.Id, new ResolveFailedTrackRequest(FailedTrackAction.Split), CancellationToken.None);
+
+        result.Should().BeOfType<ConflictObjectResult>();
+        _backgroundJobs.VerifyNothingEnqueued();
+    }
+
+    [Fact]
+    public async Task ResolveFailedTrack_NotOwned_Returns404()
+    {
+        var result = await _sut.AsUser(Guid.NewGuid()).ResolveFailedTrack(
+            Guid.NewGuid(), new ResolveFailedTrackRequest(FailedTrackAction.Skip), CancellationToken.None);
+
+        result.Should().BeOfType<NotFoundResult>();
+        _orchestrator.Verify(o => o.ResolveFailedTrackAsync(
+            It.IsAny<Guid>(), It.IsAny<FailedTrackAction>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -564,6 +632,7 @@ public class TransfersControllerTests : IDisposable
     {
         var user = await AddUserAsync("alice");
         var transfer = await AddTransferAsync(user.Id);
+        _orchestrator.Setup(o => o.PrepareRetryAsync(transfer.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         await _sut.AsUser(user.Id).RetryTransfer(transfer.Id, CancellationToken.None);
 

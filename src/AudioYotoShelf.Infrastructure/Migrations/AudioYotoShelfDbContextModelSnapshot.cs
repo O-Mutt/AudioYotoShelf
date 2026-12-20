@@ -111,6 +111,9 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasMaxLength(1024)
                         .HasColumnType("character varying(1024)");
 
+                    b.Property<bool>("CanAutoRetry")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -155,6 +158,7 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                         .HasColumnType("real");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -450,8 +454,14 @@ namespace AudioYotoShelf.Infrastructure.Migrations
                     b.Property<int?>("PartNumber")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("Skipped")
+                        .HasColumnType("boolean");
+
                     b.Property<double>("StartTime")
                         .HasColumnType("double precision");
+
+                    b.Property<bool>("TranscodeFailed")
+                        .HasColumnType("boolean");
 
                     b.Property<double?>("TranscodedDuration")
                         .HasColumnType("double precision");

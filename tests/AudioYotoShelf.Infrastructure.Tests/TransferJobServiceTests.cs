@@ -417,6 +417,30 @@ public class TransferJobServiceTests
     }
 
     [Fact]
+    public async Task ExecuteBookTransferAsync_ATrackYotoWouldNotTranscode_EndsWithoutErrorSoItIsNotRetried()
+    {
+        // A Hangfire retry uploads the same track and waits as long again (#233); the person chooses instead.
+        _orchestrator.Setup(o => o.TransferBookAsync(
+                It.IsAny<Guid>(), It.IsAny<CreateTransferRequest>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TrackTranscodeFailedException("Yoto did not transcode track 2", new TimeoutException()));
+
+        var act = () => _sut.ExecuteBookTransferAsync(Guid.NewGuid(), TestData.CreateTransferRequest(), null, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task ExecuteRetryTransferAsync_ATrackYotoWouldNotTranscode_EndsWithoutErrorSoItIsNotRetried()
+    {
+        _orchestrator.Setup(o => o.RetryTransferAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TrackTranscodeFailedException("Yoto did not transcode track 2", new TimeoutException()));
+
+        var act = () => _sut.ExecuteRetryTransferAsync(Guid.NewGuid(), CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
     public async Task ExecutePlaylistTransferAsync_StoppedByTheWatchdog_EndsWithoutErrorSoItIsNotRetried()
     {
         var orchestrator = new Mock<IPlaylistTransferOrchestrator>();

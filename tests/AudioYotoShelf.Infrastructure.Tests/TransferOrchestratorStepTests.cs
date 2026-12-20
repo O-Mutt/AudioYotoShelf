@@ -124,6 +124,7 @@ public partial class TransferOrchestratorTests
         var user = await SeedUserAsync();
         ServeItemWith(TestData.CreateAbsLibraryItem());
         var old = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        old.CanAutoRetry = true;
         old.CurrentStep = "Cutting chapter 12 of 39";
         _db.CardTransfers.Add(old);
         await _db.SaveChangesAsync();

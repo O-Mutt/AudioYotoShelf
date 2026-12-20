@@ -208,6 +208,22 @@ export interface TransferResponse {
   /** When a running transfer last made progress, stored at most every 30 seconds. */
   lastProgressAt: string | null
   tracks: TrackMappingResponse[]
+  /** The track Yoto would not transcode, on a transfer that failed on it; null otherwise. */
+  failedTrack?: FailedTrackResponse | null
+}
+
+/** What can be done about a track Yoto would not transcode, besides Retry. */
+export type FailedTrackAction = 'Skip' | 'Split'
+
+export interface FailedTrackResponse {
+  trackId: string
+  /** 1-based, as the error message counts it. */
+  trackNumber: number
+  title: string
+  duration: number
+  sizeBytes: number
+  /** Only these are accepted by the server; show a button for each. */
+  actions: FailedTrackAction[]
 }
 
 export interface AgeRangeResponse {
@@ -228,10 +244,15 @@ export interface TrackMappingResponse {
   duration: number
   isUploaded: boolean
   iconUrl: string | null
+  /** The person chose to finish the card without this track. */
+  skipped?: boolean
+  /** Yoto did not finish transcoding this track, which failed the transfer. */
+  transcodeFailed?: boolean
 }
 
 /** Where one track is on its way to Yoto, as the server reports it while a transfer runs. */
-export type TrackPhase = 'Downloading' | 'Uploading' | 'Transcoding' | 'Uploaded' | 'Reused'
+export type TrackPhase =
+  'Downloading' | 'Uploading' | 'Transcoding' | 'Uploaded' | 'Reused' | 'Skipped'
 
 /** The latest thing the server said about one track. `percent` is Yoto's own, while it transcodes. */
 export interface TrackLiveState {

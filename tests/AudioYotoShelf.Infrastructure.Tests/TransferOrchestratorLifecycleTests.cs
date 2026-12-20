@@ -393,7 +393,7 @@ public partial class TransferOrchestratorTests
             });
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
                 await Snapshot("upload");
@@ -446,6 +446,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         var other = TestData.CreateCardTransfer(user.Id, "other-item");
         _db.CardTransfers.AddRange(failed, other);
         _db.TrackMappings.AddRange(
@@ -484,6 +485,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         var done = EarlierTrack(failed.Id, "ino-1:ch0", 0, 0, 300, "sha-done");
         _db.TrackMappings.AddRange(done, EarlierTrack(failed.Id, "ino-1:ch1", 1, 300, 600, sha: null));
@@ -507,6 +509,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         _db.TrackMappings.AddRange(
             EarlierTrack(failed.Id, "ino-1:ch0", 0, 0, 300, "sha-0"),
@@ -528,6 +531,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         var beforeFormats = EarlierTrack(failed.Id, "ino-a", 0, 0, 300, "sha-a");
         beforeFormats.TranscodedFormat = null;
@@ -551,6 +555,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         _db.TrackMappings.Add(EarlierTrack(failed.Id, "ino-1:ch0", 0, 0, 250, "sha-old-cut"));
         await _db.SaveChangesAsync();
@@ -568,6 +573,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         _db.TrackMappings.Add(EarlierTrack(failed.Id, "ino-a", 0, 0, 300, "sha-a"));
         await _db.SaveChangesAsync();
@@ -601,6 +607,7 @@ public partial class TransferOrchestratorTests
             TestData.CreateTrackMapping(other.Id, "other-ino"));
         await _db.SaveChangesAsync();
 
+        (await _sut.PrepareRetryAsync(failed.Id)).Should().BeTrue();
         var act = () => _sut.RetryTransferAsync(failed.Id);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Yoto*");

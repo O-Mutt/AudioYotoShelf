@@ -33,6 +33,9 @@ on a zero or negative value, and when `StalledAfter` is not longer than `Progres
 | `Transfer:StalledAfter` | `TRANSFER_STALLED_AFTER` | `00:30:00` | Time with no progress before the watchdog fails a job |
 | `Transfer:ProgressWriteInterval` | — | `00:00:30` | Least time between two writes of `LastProgressAt` |
 
+How long a book transfer waits for Yoto to transcode one track is set by the `Transfer:Transcode*`
+keys in the same section; see [transcode-stall-recovery.md](transcode-stall-recovery.md).
+
 ## 3. Download idle timeout
 
 Both orchestrators copy the download body through `IdleTimeoutCopy`. Each read must return bytes
@@ -70,7 +73,12 @@ The job ends a run as follows:
 | Cancel | Cancelled | not retried |
 | Watchdog | Failed, with the watchdog's reason | not retried (`TransferStalledException`) |
 | Server shutdown (job token) | left as it was | the job is requeued and resumes |
-| Any other exception, including an HttpClient timeout | Failed | retried as set on the job |
+| A track Yoto would not transcode | Failed, naming the track | not retried (`TrackTranscodeFailedException`); the person chooses, see [transcode-stall-recovery.md](transcode-stall-recovery.md) |
+| Any other exception, including an HttpClient timeout | Failed, with `CanAutoRetry` | retried as set on the job |
+
+Cancel and the watchdog write the status with the row's concurrency token, and the run writes its
+end the same way: a status someone else wrote first stands (see
+[transcode-stall-recovery.md](transcode-stall-recovery.md), section 6).
 
 ## 6. Watchdog
 
@@ -78,7 +86,8 @@ The job ends a run as follows:
 run sets it when it starts. `ProgressHeartbeat` then writes it, at most once per
 `ProgressWriteInterval`, through a database context of its own, because progress also arrives from
 upload callbacks that are not awaited. A transfer writes it on every live message, each chapter cut,
-each icon and each downloaded chunk. A card send writes it on each downloaded chunk, chapter cut,
+each icon, each downloaded chunk and each transcode status poll Yoto answers, with or without a
+percentage. A card send writes it on each downloaded chunk, chapter cut,
 upload progress report and finished book. The same write stores the run's current step for the
 Transfers page (see [transfer-progress.md](transfer-progress.md)).
 
@@ -111,7 +120,9 @@ A card send stopped by a shutdown stays Transferring, which the card set job sen
 Hangfire re-runs it.
 
 A transfer whose last progress is older than `StalledAfter` when the server starts is failed by the
-startup check. If Hangfire still runs its job, the run resets it and carries on.
+startup check. When Hangfire then runs its job, the run leaves it Failed: a run starts on a Failed
+row only after the person presses Retry, or when the last run failed on an error Hangfire retries
+by itself (see [transcode-stall-recovery.md](transcode-stall-recovery.md), section 6).
 
 ## 8. Known gaps
 

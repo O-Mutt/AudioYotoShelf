@@ -2,6 +2,7 @@ using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.Enums;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Infrastructure.Data;
+using AudioYotoShelf.Infrastructure.Services;
 using AudioYotoShelf.Infrastructure.Services.BackgroundJobs;
 using Hangfire;
 using Microsoft.AspNetCore.Mvc;
@@ -160,9 +161,41 @@ public class TransfersController(
     {
         if (!await OwnsTransferAsync(transferId, ct)) return NotFound();
 
+        // Reopened here, not in the job: Hangfire also re-runs the retry job after a restart, and
+        // that run must not undo a Failed the watchdog wrote in between.
+        if (!await orchestrator.PrepareRetryAsync(transferId, ct))
+            return Conflict(new { Message = "Can only retry failed or cancelled transfers" });
+
         var jobId = backgroundJobs.Enqueue<ITransferJobService>(
             svc => svc.ExecuteRetryTransferAsync(transferId, CancellationToken.None));
 
+        await notifier.NotifyListChangedAsync(ct);
+        return Accepted(new { JobId = jobId, Message = "Retry queued" });
+    }
+
+    /// <summary>
+    /// The person's choice for the track Yoto would not transcode: the transfer runs again with it
+    /// applied, keeping the tracks already on Yoto. Only the actions the transfer's
+    /// <c>failedTrack.actions</c> lists are accepted.
+    /// </summary>
+    [HttpPost("failed-track/{transferId:guid}")]
+    public async Task<IActionResult> ResolveFailedTrack(
+        Guid transferId, [FromBody] ResolveFailedTrackRequest request, CancellationToken ct)
+    {
+        if (!await OwnsTransferAsync(transferId, ct)) return NotFound();
+
+        switch (await orchestrator.ResolveFailedTrackAsync(transferId, request.Action, ct))
+        {
+            case FailedTrackOutcome.NoFailedTrack:
+                return Conflict(new { Message = "This transfer is not waiting on a failed track" });
+            case FailedTrackOutcome.NotOffered:
+                return Conflict(new { Message = $"{request.Action} is not available for this track" });
+        }
+
+        var jobId = backgroundJobs.Enqueue<ITransferJobService>(
+            svc => svc.ExecuteRetryTransferAsync(transferId, CancellationToken.None));
+
+        await notifier.NotifyListChangedAsync(ct);
         return Accepted(new { JobId = jobId, Message = "Retry queued" });
     }
 
@@ -192,7 +225,15 @@ public class TransfersController(
 
         db.TrackMappings.RemoveRange(transfer.TrackMappings);
         db.CardTransfers.Remove(transfer);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The status is the row's concurrency token: a Retry started it again after the read.
+            return Conflict(new { Message = "The transfer changed; reload and try again" });
+        }
 
         logger.LogInformation("Deleted transfer {TransferId} ({BookTitle})", transferId, transfer.BookTitle);
         return Ok(new { Message = "Transfer deleted" });
@@ -254,31 +295,5 @@ public class TransfersController(
         return owner is not null && owner == CurrentUserConnectionId;
     }
 
-    private static TransferResponse MapToResponse(Core.Entities.CardTransfer t) => new(
-        t.Id,
-        t.AbsLibraryItemId,
-        t.BookTitle,
-        t.BookAuthor,
-        t.SeriesName,
-        t.SeriesSequence,
-        t.Status,
-        t.ProgressPercent,
-        t.ErrorMessage,
-        new AgeRangeResponse(
-            t.SuggestedMinAge, t.SuggestedMaxAge,
-            t.AgeSuggestionReason, t.AgeSuggestionSource,
-            t.OverrideMinAge, t.OverrideMaxAge,
-            t.EffectiveMinAge, t.EffectiveMaxAge),
-        t.YotoCardId,
-        t.CreatedAt,
-        t.CompletedAt,
-        t.TrackMappings.Select(tm => new TrackMappingResponse(
-            tm.Id, tm.ChapterTitle, tm.ChapterIndex,
-            tm.EndTime - tm.StartTime, tm.IsUploaded,
-            tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
-        t.AbsSeriesId,
-        t.AbsLibraryId,
-        t.CurrentStep,
-        t.LastProgressAt
-    );
+    private static TransferResponse MapToResponse(Core.Entities.CardTransfer t) => TransferResponses.From(t);
 }

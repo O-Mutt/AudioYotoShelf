@@ -3,6 +3,7 @@ import type { TrackLiveState, TrackMappingResponse, TransferStatus } from '@/typ
 export type TrackRowState =
   | 'done'
   | 'reused'
+  | 'skipped'
   | 'downloading'
   | 'uploading'
   | 'transcoding'
@@ -31,10 +32,16 @@ const LIVE_PHASE_TO_STATE = {
   Transcoding: 'transcoding',
   Uploaded: 'done',
   Reused: 'reused',
+  Skipped: 'skipped',
 } as const
 
 function isOnYoto(state: TrackRowState): boolean {
   return state === 'done' || state === 'reused'
+}
+
+/** Done with, as far as the run goes: on Yoto, or left off the card at the person's choice. */
+function isSettled(state: TrackRowState): boolean {
+  return isOnYoto(state) || state === 'skipped'
 }
 
 /**
@@ -55,7 +62,7 @@ export function deriveTrackRows(
   return ordered.map((track, index) => {
     const liveState = live[track.id]
     const state = stateOf(track, liveState, { isFinished, hasStopped, hasFoundFirstUnfinished })
-    const isFirstUnfinished = !isOnYoto(state) && !hasFoundFirstUnfinished
+    const isFirstUnfinished = !isSettled(state) && !hasFoundFirstUnfinished
     if (isFirstUnfinished) hasFoundFirstUnfinished = true
 
     return {
@@ -76,6 +83,7 @@ function stateOf(
 ): TrackRowState {
   // The server's stored fact wins over anything live, which can only be older.
   if (track.isUploaded) return liveState?.phase === 'Reused' ? 'reused' : 'done'
+  if (track.skipped) return 'skipped'
   if (position.hasStopped) return position.hasFoundFirstUnfinished ? 'notStarted' : 'stopped'
   if (position.isFinished) return 'notStarted'
   if (liveState) return LIVE_PHASE_TO_STATE[liveState.phase]
@@ -84,5 +92,7 @@ function stateOf(
 
 export function summariseTrackRows(rows: TrackRow[]): string {
   const onYoto = rows.filter((row) => isOnYoto(row.state)).length
-  return `${onYoto} of ${rows.length} ${rows.length === 1 ? 'track' : 'tracks'} on Yoto`
+  const skipped = rows.filter((row) => row.state === 'skipped').length
+  const summary = `${onYoto} of ${rows.length} ${rows.length === 1 ? 'track' : 'tracks'} on Yoto`
+  return skipped > 0 ? `${summary}, ${skipped} skipped` : summary
 }

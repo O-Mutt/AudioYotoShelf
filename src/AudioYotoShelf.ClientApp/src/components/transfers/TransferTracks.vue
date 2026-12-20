@@ -20,6 +20,7 @@ type Tone = 'done' | 'active' | 'idle' | 'stopped'
 const STATE_TONE: Record<TrackRowState, Tone> = {
   done: 'done',
   reused: 'done',
+  skipped: 'idle',
   downloading: 'active',
   uploading: 'active',
   transcoding: 'active',
@@ -32,6 +33,7 @@ const STATE_TONE: Record<TrackRowState, Tone> = {
 const STATE_LABEL: Record<TrackRowState, string> = {
   done: 'On Yoto',
   reused: 'Already on Yoto',
+  skipped: 'Skipped, not on the card',
   downloading: 'Fetching from Audiobookshelf',
   uploading: 'Sending to Yoto',
   transcoding: 'Yoto is processing',

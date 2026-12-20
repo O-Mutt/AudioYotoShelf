@@ -69,6 +69,9 @@ public class TransferTimeoutsTests
         { t => t.FfmpegReencodeTimeoutPerAudioHour = TimeSpan.Zero, "FfmpegReencodeTimeoutPerAudioHour" },
         { t => t.StalledAfter = TimeSpan.Zero, "StalledAfter" },
         { t => t.ProgressWriteInterval = TimeSpan.Zero, "ProgressWriteInterval" },
+        { t => t.TranscodeTimeoutFloor = TimeSpan.Zero, "TranscodeTimeoutFloor" },
+        { t => t.TranscodeTimeoutPerAudioHour = TimeSpan.FromSeconds(-1), "TranscodeTimeoutPerAudioHour" },
+        { t => t.TranscodeTimeoutCeiling = TimeSpan.Zero, "TranscodeTimeoutCeiling" },
     };
 
     [Theory]
@@ -94,5 +97,50 @@ public class TransferTimeoutsTests
         }.Validate();
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*StalledAfter*ProgressWriteInterval*");
+    }
+
+    [Fact]
+    public void TranscodeDefaults_KeepThirtyMinutesAsTheLeastAnyTrackGets()
+    {
+        var timeouts = new TransferTimeouts();
+
+        (timeouts.TranscodeTimeoutFloor, timeouts.TranscodeTimeoutPerAudioHour, timeouts.TranscodeTimeoutCeiling)
+            .Should().Be((TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(10), TimeSpan.FromHours(2)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(22 * 60)] // the 22-minute track from #233, which Yoto transcoded in about a minute
+    [InlineData(3 * 3600)] // 30 minutes at 10 a hour: exactly the floor
+    [InlineData(double.NaN)]
+    [InlineData(-10)]
+    public void TranscodeTimeoutFor_ShortOrUnknownLength_GetsTheFloor(double seconds)
+    {
+        new TransferTimeouts().TranscodeTimeoutFor(seconds).Should().Be(TimeSpan.FromMinutes(30));
+    }
+
+    [Fact]
+    public void TranscodeTimeoutFor_ALongTrack_ScalesWithItsLength()
+    {
+        new TransferTimeouts().TranscodeTimeoutFor(5 * 3600).Should().Be(TimeSpan.FromMinutes(50));
+    }
+
+    [Fact]
+    public void TranscodeTimeoutFor_AVeryLongTrack_StopsAtTheCeiling()
+    {
+        // The 29-hour track from #233.
+        new TransferTimeouts().TranscodeTimeoutFor(29 * 3600).Should().Be(TimeSpan.FromHours(2));
+    }
+
+    [Fact]
+    public void Validate_ATranscodeCeilingBelowTheFloor_Fails()
+    {
+        var act = () => new TransferTimeouts
+        {
+            TranscodeTimeoutFloor = TimeSpan.FromHours(1),
+            TranscodeTimeoutCeiling = TimeSpan.FromMinutes(45),
+        }.Validate();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*TranscodeTimeoutCeiling*TranscodeTimeoutFloor*");
     }
 }

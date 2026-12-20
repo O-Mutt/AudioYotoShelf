@@ -78,19 +78,12 @@ public class TransferOrchestrator(
 
         if (transfer is not null)
         {
-            // If cancelled (e.g. user cancelled during a previous Hangfire attempt), don't re-run
-            if (transfer.Status == TransferStatus.Cancelled)
+            if (!await ClaimForRunAsync(transfer, request, ct))
+            {
+                logger.LogInformation("Transfer {TransferId} is {Status}; this run leaves it as it is",
+                    transfer.Id, transfer.Status);
                 return MapToResponse(transfer);
-
-            // Reset the existing transfer for retry. Its track mappings stay: the ones already on
-            // Yoto are picked up again by CreateTrackMappingsAsync, the rest are replaced there.
-            transfer.Status = TransferStatus.Pending;
-            transfer.ErrorMessage = null;
-            transfer.ProgressPercent = 0;
-            transfer.CompletedAt = null;
-            transfer.AllowOversized = request.AllowOversized;
-            transfer.LastProgressAt = clock.GetUtcNow();
-            transfer.CurrentStep = null;
+            }
         }
         else
         {
@@ -111,9 +104,9 @@ public class TransferOrchestrator(
                 LastProgressAt = clock.GetUtcNow()
             };
             db.CardTransfers.Add(transfer);
+            await db.SaveChangesAsync(ct);
         }
 
-        await db.SaveChangesAsync(ct);
         _lastStep = null;
 
         // From here every step uses the run's token, which Cancel and the watchdog can fire while a
@@ -160,11 +153,15 @@ public class TransferOrchestrator(
             var yotoAccessToken = await EnsureYotoTokenAsync(user, ct);
             await UploadTracksAsync(yotoAccessToken, trackMappings, chapterPaths, transfer, ct);
 
+            var cardTracks = trackMappings.Where(tm => !tm.Skipped).ToList();
+            if (cardTracks.Count == 0)
+                throw new InvalidOperationException("Every track of this book is skipped, so there is nothing to put on the card");
+
             await UpdateStatus(transfer, TransferStatus.GeneratingIcons, 70, ct);
             // Again before each Yoto step: the upload can outlast the token, and a disconnect
             // during it has to stop the run here rather than create the card.
             yotoAccessToken = await EnsureYotoTokenAsync(user, ct);
-            var chapterIcons = await GenerateIconsAsync(yotoAccessToken, user, media, trackMappings, ct);
+            var chapterIcons = await GenerateIconsAsync(yotoAccessToken, user, media, cardTracks, ct);
 
             string? coverUrl = null;
             try
@@ -186,7 +183,7 @@ public class TransferOrchestrator(
             await UpdateStatus(transfer, TransferStatus.CreatingCard, 85, ct);
             yotoAccessToken = await EnsureYotoTokenAsync(user, ct);
             var cardId = await CreateYotoCardAsync(
-                yotoAccessToken, transfer, metadata, trackMappings, chapterIcons, coverUrl, ct);
+                yotoAccessToken, transfer, metadata, cardTracks, chapterIcons, coverUrl, ct);
 
             transfer.YotoCardId = cardId;
             transfer.Status = TransferStatus.Completed;
@@ -206,9 +203,8 @@ public class TransferOrchestrator(
             // A refusal is the check doing its job, not a broken transfer: kept out of the failure
             // metric and logged without a stack trace.
             logger.LogWarning("Transfer {TransferId} refused: {Reason}", transfer.Id, ex.Message);
-            transfer.Status = TransferStatus.Failed;
-            transfer.ErrorMessage = ex.Message[..Math.Min(ex.Message.Length, MaxStoredErrorLength)];
-            await db.SaveChangesAsync(CancellationToken.None);
+            if (!await EndRunAsync(transfer, TransferStatus.Failed, ex.Message))
+                throw await EndedElsewhereAsync(transfer);
             await NotifyAsync(transfer, StepLabel(TransferStatus.Failed), CancellationToken.None);
             throw new CardCapacityExceededException(ex.Refusal, MapToResponse(transfer));
         }
@@ -223,28 +219,35 @@ public class TransferOrchestrator(
         {
             logger.LogWarning("Transfer {TransferId} stopped by the watchdog: {Reason}", transfer.Id, reason);
             metrics.RecordFailed();
-            transfer.Status = TransferStatus.Failed;
-            transfer.ErrorMessage = reason[..Math.Min(reason.Length, MaxStoredErrorLength)];
-            await db.SaveChangesAsync(CancellationToken.None);
-            await NotifyAsync(transfer, StepLabel(TransferStatus.Failed), CancellationToken.None);
+            // The watchdog's own Failed may already be saved, and then stands; the outcome is the same.
+            await EndRunAsync(transfer, TransferStatus.Failed, reason);
+            await NotifyAsync(transfer, StepLabel(transfer.Status), CancellationToken.None);
             throw new TransferStalledException(reason);
         }
         catch (OperationCanceledException ex) when (ex is TransferCancelledException || run.Cancelled)
         {
-            transfer.Status = TransferStatus.Cancelled;
-            await db.SaveChangesAsync(CancellationToken.None);
-            await NotifyAsync(transfer, StepLabel(TransferStatus.Cancelled), CancellationToken.None);
+            await EndRunAsync(transfer, TransferStatus.Cancelled, null);
+            await NotifyAsync(transfer, StepLabel(transfer.Status), CancellationToken.None);
+            throw;
+        }
+        catch (TrackTranscodeFailedException ex)
+        {
+            if (!await EndRunAsync(transfer, TransferStatus.Failed, ex.Message))
+                throw await EndedElsewhereAsync(transfer);
+            logger.LogWarning(ex.InnerException, "Transfer {TransferId} stopped on a track: {Reason}", transfer.Id, ex.Message);
+            metrics.RecordFailed();
+            await NotifyAsync(transfer, StepLabel(TransferStatus.Failed), CancellationToken.None);
             throw;
         }
         catch (Exception ex)
         {
             // Also an OperationCanceledException nobody asked for, such as an HttpClient timeout:
-            // marked Cancelled, it would never be retried.
+            // marked Cancelled, it would never be retried. A DbUpdateConcurrencyException lands here
+            // too: Cancel or the watchdog wrote the row mid-run, and EndRunAsync keeps what they wrote.
+            if (!await EndRunAsync(transfer, TransferStatus.Failed, ex.Message, canAutoRetry: true))
+                throw await EndedElsewhereAsync(transfer);
             logger.LogError(ex, "Transfer failed: {TransferId}", transfer.Id);
             metrics.RecordFailed();
-            transfer.Status = TransferStatus.Failed;
-            transfer.ErrorMessage = ex.Message[..Math.Min(ex.Message.Length, MaxStoredErrorLength)];
-            await db.SaveChangesAsync(CancellationToken.None);
             await NotifyAsync(transfer, StepLabel(TransferStatus.Failed), CancellationToken.None);
             throw;
         }
@@ -335,16 +338,8 @@ public class TransferOrchestrator(
             .FirstOrDefaultAsync(t => t.Id == transferId, ct)
             ?? throw new InvalidOperationException("Transfer not found");
 
-        if (transfer.Status is not (TransferStatus.Failed or TransferStatus.Cancelled))
-            throw new InvalidOperationException("Can only retry failed or cancelled transfers");
-
-        // Pre-reset so the Cancelled early-return in TransferBookAsync doesn't block us
-        transfer.Status = TransferStatus.Pending;
-        transfer.ErrorMessage = null;
-        transfer.ProgressPercent = 0;
-        transfer.CompletedAt = null;
-        await db.SaveChangesAsync(ct);
-
+        // Not reopened here: this job also runs again after a restart, and then a Failed row is the
+        // watchdog's verdict, not the person's Retry. PrepareRetryAsync reopens it when they ask.
         var request = new CreateTransferRequest(
             AbsLibraryItemId: transfer.AbsLibraryItemId,
             Category: transfer.Category,
@@ -357,13 +352,91 @@ public class TransferOrchestrator(
         return await TransferBookAsync(transfer.UserConnectionId, request, transfer.Id, ct);
     }
 
+    public async Task<bool> PrepareRetryAsync(Guid transferId, CancellationToken ct = default)
+    {
+        var transfer = await db.CardTransfers.FindAsync([transferId], ct)
+            ?? throw new InvalidOperationException("Transfer not found");
+        if (transfer.Status is not (TransferStatus.Failed or TransferStatus.Cancelled)) return false;
+
+        Reopen(transfer);
+        return await SaveIfStatusUnchangedAsync(ct);
+    }
+
+    public async Task<FailedTrackOutcome> ResolveFailedTrackAsync(
+        Guid transferId, FailedTrackAction action, CancellationToken ct = default)
+    {
+        var transfer = await db.CardTransfers
+            .Include(t => t.TrackMappings)
+            .FirstOrDefaultAsync(t => t.Id == transferId, ct)
+            ?? throw new InvalidOperationException("Transfer not found");
+
+        var failed = FailedTracks.Describe(transfer);
+        if (failed is null) return FailedTrackOutcome.NoFailedTrack;
+        if (!failed.Actions.Contains(action)) return FailedTrackOutcome.NotOffered;
+
+        var track = transfer.TrackMappings.Single(tm => tm.Id == failed.TrackId);
+        switch (action)
+        {
+            case FailedTrackAction.Skip:
+                track.Skipped = true;
+                track.TranscodeFailed = false;
+                break;
+            default:
+                return FailedTrackOutcome.NotOffered;
+        }
+
+        Reopen(transfer);
+        return await SaveIfStatusUnchangedAsync(ct) ? FailedTrackOutcome.Reopened : FailedTrackOutcome.NoFailedTrack;
+    }
+
+    /// <summary>Back to Pending for a run the person asked for.</summary>
+    private void Reopen(CardTransfer transfer)
+    {
+        transfer.Status = TransferStatus.Pending;
+        transfer.ErrorMessage = null;
+        transfer.ProgressPercent = 0;
+        transfer.CompletedAt = null;
+        transfer.CanAutoRetry = false;
+        transfer.CurrentStep = null;
+        transfer.LastProgressAt = clock.GetUtcNow();
+    }
+
+    /// <summary>False, with nothing saved, when someone else changed the status since it was read.</summary>
+    private async Task<bool> SaveIfStatusUnchangedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
     public async Task CancelTransferAsync(Guid transferId, CancellationToken ct = default)
     {
         var transfer = await db.CardTransfers.FindAsync([transferId], ct)
             ?? throw new InvalidOperationException("Transfer not found");
 
-        transfer.Status = TransferStatus.Cancelled;
-        await db.SaveChangesAsync(ct);
+        while (true)
+        {
+            transfer.Status = TransferStatus.Cancelled;
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The run moved to its next step after the read; Cancel still wins.
+                var entry = db.Entry(transfer);
+                await entry.ReloadAsync(ct);
+                if (entry.State == EntityState.Detached) throw new InvalidOperationException("Transfer not found");
+            }
+        }
 
         // The status alone is read only between steps. Firing the run's token also stops a download
         // or ffmpeg in progress, so the job ends now and frees its Hangfire worker.
@@ -435,15 +508,17 @@ public class TransferOrchestrator(
 
         // A retried transfer still has the mappings of its earlier attempt. A track that already
         // reached Yoto keeps its row (and its SHA), so the retry neither re-extracts nor re-uploads
-        // it; everything else from the earlier attempt is dropped below. A row without a format
-        // counts as unfinished: rows saved before formats were recorded have none, and the card
-        // would then declare "aac" for what may be opus, which breaks playback.
+        // it, and so does a track the person chose to skip; everything else from the earlier attempt
+        // is dropped below. A row without a format counts as unfinished: rows saved before formats
+        // were recorded have none, and the card would then declare "aac" for what may be opus,
+        // which breaks playback.
         var earlierAttempt = await db.TrackMappings
             .Where(tm => tm.CardTransferId == transfer.Id)
             .ToListAsync(ct);
-        static bool ReachedYoto(TrackMapping tm) => tm.YotoTranscodedSha256 is not null && tm.TranscodedFormat is not null;
-        db.TrackMappings.RemoveRange(earlierAttempt.Where(tm => !ReachedYoto(tm)));
-        var previous = earlierAttempt.Where(ReachedYoto).ToList();
+        static bool Settled(TrackMapping tm) =>
+            tm.Skipped || (tm.YotoTranscodedSha256 is not null && tm.TranscodedFormat is not null);
+        db.TrackMappings.RemoveRange(earlierAttempt.Where(tm => !Settled(tm)));
+        var previous = earlierAttempt.Where(Settled).ToList();
         var kept = new HashSet<Guid>();
 
         TrackMapping? FinishedEarlier(string fileIno, double start, double end)
@@ -668,6 +743,14 @@ public class TransferOrchestrator(
             await ThrowIfCancelledAsync(transfer, ct);
             mapping = mappings[i];
 
+            if (mapping.Skipped)
+            {
+                logger.LogInformation("Track {Track}/{Total} is skipped at the person's request", i + 1, mappings.Count);
+                transfer.ProgressPercent = UploadPhaseProgress(i + 1, mappings.Count);
+                ReportTrack(TrackPhase.Skipped, null, $"Track {i + 1}/{mappings.Count} is skipped");
+                continue;
+            }
+
             if (mapping.YotoTranscodedSha256 is not null)
             {
                 logger.LogInformation("Track {Track}/{Total} reached Yoto in an earlier attempt; not uploading it again",
@@ -738,17 +821,32 @@ public class TransferOrchestrator(
             {
                 // Each track takes minutes at Yoto, so a disconnect is noticed before the next one.
                 await YotoTokens.ThrowIfDisconnectedAsync(db, transfer.UserConnectionId, ct);
-                var result = await yotoService.UploadAndTranscodeAsync(
-                    yotoAccessToken, audioStream, contentLength, contentType,
-                    new InlineProgress<int>(p =>
-                    {
-                        var overallProgress = 20 + (int)((i + p / 100.0) / mappings.Count * 50);
-                        transfer.ProgressPercent = Math.Min(overallProgress, 70);
-                        var (phase, percent) = DescribeTrackProgress(p);
-                        // Best-effort live update; no DB write from the progress callback.
-                        ReportTrack(phase, percent, DescribeUploadStep(p, i + 1, mappings.Count));
-                    }),
-                    ct);
+                var wait = new YotoTranscodeWait(
+                    timeouts.TranscodeTimeoutFor(mapping.EndTime - mapping.StartTime),
+                    new InlineProgress<YotoTranscodePoll>(poll =>
+                        ReportTranscodeWait(transfer, DescribeTranscodeWait(poll, i + 1, mappings.Count), lastReported)));
+                YotoTranscodeResult result;
+                try
+                {
+                    result = await yotoService.UploadAndTranscodeAsync(
+                        yotoAccessToken, audioStream, contentLength, contentType,
+                        new InlineProgress<int>(p =>
+                        {
+                            var overallProgress = 20 + (int)((i + p / 100.0) / mappings.Count * 50);
+                            transfer.ProgressPercent = Math.Min(overallProgress, 70);
+                            var (phase, percent) = DescribeTrackProgress(p);
+                            // Best-effort live update; no DB write from the progress callback.
+                            ReportTrack(phase, percent, DescribeUploadStep(p, i + 1, mappings.Count));
+                        }),
+                        wait, ct);
+                }
+                catch (YotoTranscodeTimeoutException ex)
+                {
+                    mapping.TranscodeFailed = true;
+                    var canSkip = mappings.Any(tm => tm != mapping && !tm.Skipped);
+                    throw new TrackTranscodeFailedException(
+                        FailedTracks.TranscodeTimeoutMessage(i + 1, mapping, ex.Waited, canSkip), ex);
+                }
 
                 mapping.YotoTranscodedSha256 = result.Sha256;
                 mapping.YotoTrackUrl = $"yoto:#{result.Sha256}";
@@ -763,6 +861,34 @@ public class TransferOrchestrator(
                 await audioStream.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Every poll Yoto answers is progress for the watchdog, even when it carries no percentage: a
+    /// slow transcode that is still being polled must not be failed as stalled (#233). A live message
+    /// goes out only when the words change, about once a minute.
+    /// </summary>
+    private void ReportTranscodeWait(CardTransfer transfer, string step, TrackUpdate? track)
+    {
+        if (step == _lastStep)
+        {
+            _ = heartbeat.TransferProgressedAsync(transfer.Id, step);
+            return;
+        }
+        _ = NotifyAsync(transfer, step, CancellationToken.None, track);
+    }
+
+    /// <summary>
+    /// The words while Yoto transcodes. With a percentage they are the same as the progress line's,
+    /// so the two never take turns on the page; without one they say how long it has been.
+    /// </summary>
+    internal static string DescribeTranscodeWait(YotoTranscodePoll poll, int trackNumber, int trackCount)
+    {
+        if (poll.Percent is { } percent)
+            return DescribeUploadStep(YotoUploadProgress.FromTranscodePercent(percent), trackNumber, trackCount);
+        if (poll.Waited < TimeSpan.FromMinutes(1))
+            return DescribeUploadStep(YotoUploadProgress.TranscodeStart, trackNumber, trackCount);
+        return $"Waiting for Yoto to transcode track {trackNumber}/{trackCount} ({DurationText.Short(poll.Waited)})";
     }
 
     private static int UploadPhaseProgress(int tracksDone, int trackCount) => UploadPhaseStart + tracksDone * 50 / trackCount;
@@ -1042,6 +1168,91 @@ public class TransferOrchestrator(
             throw new TransferStalledException(transfer.ErrorMessage ?? "The transfer was stopped");
     }
 
+    /// <summary>
+    /// Resets an existing transfer for this run, unless it ended in a way only the person may undo:
+    /// Completed, Cancelled, or Failed by the watchdog, a refusal or a track (#233). Hangfire runs a
+    /// job again after a restart, and the watchdog may have failed the row in between. The status is
+    /// the row's concurrency token, so the reset saves only if nobody wrote another status since the
+    /// read; when someone did, the decision is made again on what they wrote.
+    /// </summary>
+    private async Task<bool> ClaimForRunAsync(CardTransfer transfer, CreateTransferRequest request, CancellationToken ct)
+    {
+        while (true)
+        {
+            if (!MayRun(transfer)) return false;
+
+            // The track mappings stay: the ones already on Yoto are picked up again by
+            // CreateTrackMappingsAsync, the rest are replaced there.
+            transfer.Status = TransferStatus.Pending;
+            transfer.ErrorMessage = null;
+            transfer.ProgressPercent = 0;
+            transfer.CompletedAt = null;
+            transfer.CanAutoRetry = false;
+            transfer.AllowOversized = request.AllowOversized;
+            transfer.LastProgressAt = clock.GetUtcNow();
+            transfer.CurrentStep = null;
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return true;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                var entry = db.Entry(transfer);
+                await entry.ReloadAsync(ct);
+                if (entry.State == EntityState.Detached) return false;
+            }
+        }
+    }
+
+    /// <summary>Whether a run of the job may start on the transfer as it stands.</summary>
+    internal static bool MayRun(CardTransfer transfer) => transfer.Status switch
+    {
+        TransferStatus.Completed or TransferStatus.Cancelled => false,
+        TransferStatus.Failed => transfer.CanAutoRetry,
+        _ => true
+    };
+
+    /// <summary>
+    /// Saves how this run ended, unless Cancel or the watchdog ended it first: their status stands,
+    /// the row is reloaded with it, and this returns false.
+    /// </summary>
+    private async Task<bool> EndRunAsync(CardTransfer transfer, TransferStatus status, string? error, bool canAutoRetry = false)
+    {
+        while (true)
+        {
+            transfer.Status = status;
+            if (error is not null) transfer.ErrorMessage = error[..Math.Min(error.Length, MaxStoredErrorLength)];
+            transfer.CanAutoRetry = canAutoRetry;
+            try
+            {
+                await db.SaveChangesAsync(CancellationToken.None);
+                return true;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                var entry = db.Entry(transfer);
+                await entry.ReloadAsync(CancellationToken.None);
+                if (entry.State == EntityState.Detached
+                    || transfer.Status is TransferStatus.Failed or TransferStatus.Cancelled or TransferStatus.Completed)
+                    return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tells the page the status someone else ended the run with (Cancel writes it without a live
+    /// message), and returns what the job is told: their Cancel or their Failed.
+    /// </summary>
+    private async Task<Exception> EndedElsewhereAsync(CardTransfer transfer)
+    {
+        logger.LogInformation("Transfer {TransferId} was ended elsewhere as {Status}", transfer.Id, transfer.Status);
+        await NotifyAsync(transfer, StepLabel(transfer.Status), CancellationToken.None);
+        return transfer.Status == TransferStatus.Cancelled
+            ? new TransferCancelledException()
+            : new TransferStalledException(transfer.ErrorMessage ?? "The transfer was stopped");
+    }
+
     /// <summary>The watchdog's reason when it stopped this run, or null when something else ended it.</summary>
     private static string? StalledReason(TransferRuns.Run run, Exception ex) => ex switch
     {
@@ -1184,31 +1395,5 @@ public class TransferOrchestrator(
             System.Globalization.CultureInfo.InvariantCulture, out var result) ? result : null;
     }
 
-    private static TransferResponse MapToResponse(CardTransfer t) => new(
-        t.Id,
-        t.AbsLibraryItemId,
-        t.BookTitle,
-        t.BookAuthor,
-        t.SeriesName,
-        t.SeriesSequence,
-        t.Status,
-        t.ProgressPercent,
-        t.ErrorMessage,
-        new AgeRangeResponse(
-            t.SuggestedMinAge, t.SuggestedMaxAge,
-            t.AgeSuggestionReason, t.AgeSuggestionSource,
-            t.OverrideMinAge, t.OverrideMaxAge,
-            t.EffectiveMinAge, t.EffectiveMaxAge),
-        t.YotoCardId,
-        t.CreatedAt,
-        t.CompletedAt,
-        t.TrackMappings.OrderBy(tm => tm.ChapterIndex).ThenBy(tm => tm.StartTime).Select(tm => new TrackMappingResponse(
-            tm.Id, tm.DisplayTitle, tm.ChapterIndex,
-            tm.EndTime - tm.StartTime, tm.IsUploaded,
-            tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
-        t.AbsSeriesId,
-        t.AbsLibraryId,
-        t.CurrentStep,
-        t.LastProgressAt
-    );
+    private static TransferResponse MapToResponse(CardTransfer t) => TransferResponses.From(t);
 }

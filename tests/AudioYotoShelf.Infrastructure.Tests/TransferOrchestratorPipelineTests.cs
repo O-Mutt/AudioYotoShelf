@@ -178,8 +178,8 @@ public partial class TransferOrchestratorTests
         var reports = new Queue<int>([30, 60, 50, 100]);   // track 1 at 30% then 60%; track 2 at 50% then 100%
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Stream _, long _, string _, IProgress<int>? progress, CancellationToken _) =>
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Stream _, long _, string _, IProgress<int>? progress, YotoTranscodeWait _, CancellationToken _) =>
             {
                 for (var n = 0; n < 2; n++)
                 {
@@ -218,8 +218,8 @@ public partial class TransferOrchestratorTests
         var seen = -1;
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Stream _, long _, string _, IProgress<int>? progress, CancellationToken _) =>
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Stream _, long _, string _, IProgress<int>? progress, YotoTranscodeWait _, CancellationToken _) =>
             {
                 progress!.Report(250);   // a runaway value: the cap must hold
                 seen = transfer.ProgressPercent;
@@ -260,7 +260,7 @@ public partial class TransferOrchestratorTests
             .WithMessage("Yoto is not connected. Connect Yoto in Settings, then try again.");
         _yotoService.Verify(s => s.UploadAndTranscodeAsync(
             It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -273,8 +273,8 @@ public partial class TransferOrchestratorTests
         (long Length, string Type, Stream Stream)? sent = null;
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Stream stream, long length, string type, IProgress<int>? _, CancellationToken _) =>
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Stream stream, long length, string type, IProgress<int>? _, YotoTranscodeWait _, CancellationToken _) =>
             {
                 sent = (length, type, stream);
                 return new YotoTranscodeResult("sha-chapter", null, null, null);
@@ -303,8 +303,8 @@ public partial class TransferOrchestratorTests
         (long Length, string Type)? sent = null;
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Stream _, long length, string type, IProgress<int>? _, CancellationToken _) =>
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Stream _, long length, string type, IProgress<int>? _, YotoTranscodeWait _, CancellationToken _) =>
             {
                 sent = (length, type);
                 return new YotoTranscodeResult("sha-whole", null, null, null);
@@ -335,7 +335,7 @@ public partial class TransferOrchestratorTests
         await _db.SaveChangesAsync();
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new YotoTranscodeResult("sha-fresh", "opus", 1970.4, 16_898_819));
 
         try
@@ -382,7 +382,7 @@ public partial class TransferOrchestratorTests
             .Should().Be(("sha-shared", "opus", 1970.4, 16_898_819L));
         _yotoService.Verify(s => s.UploadAndTranscodeAsync(
             It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // --- GenerateIconsAsync

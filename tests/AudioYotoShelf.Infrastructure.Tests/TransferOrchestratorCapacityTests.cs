@@ -53,7 +53,7 @@ public partial class TransferOrchestratorTests
         VerifyNothingDownloadedOrUploaded("item-123");
         _yotoService.Verify(s => s.UploadAndTranscodeAsync(
             It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-            It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -145,6 +145,7 @@ public partial class TransferOrchestratorTests
         _db.CardTransfers.Add(transfer);
         await _db.SaveChangesAsync();
 
+        await _sut.PrepareRetryAsync(transfer.Id);
         var result = await _sut.RetryTransferAsync(transfer.Id);
 
         result.Status.Should().Be(TransferStatus.Completed);
@@ -159,6 +160,7 @@ public partial class TransferOrchestratorTests
         _db.CardTransfers.Add(transfer);
         await _db.SaveChangesAsync();
 
+        await _sut.PrepareRetryAsync(transfer.Id);
         var act = () => _sut.RetryTransferAsync(transfer.Id);
 
         await act.Should().ThrowAsync<CardCapacityExceededException>();

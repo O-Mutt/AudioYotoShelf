@@ -219,4 +219,35 @@ public sealed class TransferWatchdogTests : IDisposable
         await act.Should().NotThrowAsync();
         (await ReadTransferAsync(transfer.Id)).Status.Should().Be(TransferStatus.Failed);
     }
+
+    [Fact]
+    public async Task ATransferThatMovedOnAfterTheQueryReadIt_IsNotFailed()
+    {
+        // The watchdog's context still holds the row as it was seeded; the run then moved it on.
+        var transfer = await SeedTransferAsync(TransferStatus.UploadingToYoto, MinutesAgo(45));
+        await using (var run = _dbFixture.NewContext())
+        {
+            (await run.CardTransfers.SingleAsync(t => t.Id == transfer.Id)).Status = TransferStatus.GeneratingIcons;
+            await run.SaveChangesAsync();
+        }
+
+        var failed = await _sut.FailStalledAsync(CancellationToken.None);
+
+        failed.Should().Be(0);
+        var stored = await ReadTransferAsync(transfer.Id);
+        (stored.Status, stored.ErrorMessage).Should().Be((TransferStatus.GeneratingIcons, null));
+        _transferNotifier.Verify(n => n.SendProgressAsync(It.IsAny<TransferProgressUpdate>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AFailedTransfer_IsMarkedSoAHangfireRerunLeavesItAlone()
+    {
+        var transfer = await SeedTransferAsync(TransferStatus.UploadingToYoto, MinutesAgo(45));
+        transfer.CanAutoRetry = true;
+        await _dbFixture.DbContext.SaveChangesAsync();
+
+        await _sut.FailStalledAsync(CancellationToken.None);
+
+        (await ReadTransferAsync(transfer.Id)).CanAutoRetry.Should().BeFalse();
+    }
 }

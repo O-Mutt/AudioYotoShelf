@@ -7,6 +7,7 @@ import { useConnectionStore } from '@/stores/connectionStore'
 import type {
   CardSetProgressUpdate,
   CardSetSend,
+  FailedTrackAction,
   TransferProgressUpdate,
   TransferResponse,
   TransferStatus,
@@ -58,7 +59,12 @@ vi.mock('@/composables/useSignalR', async () => {
 })
 
 vi.mock('@/services/api', () => ({
-  transferApi: { getTransfers: vi.fn(), clearCompleted: vi.fn(), retryTransfer: vi.fn() },
+  transferApi: {
+    getTransfers: vi.fn(),
+    clearCompleted: vi.fn(),
+    retryTransfer: vi.fn(),
+    resolveFailedTrack: vi.fn(),
+  },
   cardSetApi: { sends: vi.fn() },
   authApi: { getConnectionStatus: vi.fn(), logout: vi.fn() },
 }))
@@ -1148,6 +1154,76 @@ describe('TransfersView while the hub is disconnected', () => {
 
     expect(loads()).toEqual(before)
     expect(signalR.stopReconnecting).toHaveBeenCalled()
+  })
+})
+
+describe('TransfersView failed track', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    useConnectionStore().userConnectionId = 'c1'
+  })
+
+  function failedOnTrack(actions: FailedTrackAction[]): TransferResponse {
+    return {
+      ...transfer('Failed'),
+      errorMessage: "Yoto did not transcode track 2 'Chapter 2' (29 h, 1.69 GB) within 2 h.",
+      failedTrack: {
+        trackId: 'track-1',
+        trackNumber: 2,
+        title: 'Chapter 2',
+        duration: 104400,
+        sizeBytes: 1_690_000_000,
+        actions,
+      },
+    }
+  }
+
+  it('offers each action the server lists for the track, naming the track and the book', async () => {
+    const wrapper = await mountWith(failedOnTrack(['Skip']))
+
+    const skip = wrapper.find('[data-test="failed-track-skip"]')
+    expect(skip.text()).toBe('Skip this track')
+    expect(skip.attributes('aria-label')).toBe(`Skip this track: track 2 of ${TITLE}`)
+    expect(skip.classes()).toContain('min-h-11')
+    expect(wrapper.find('[data-test="failed-track-split"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="retry-transfer"]').exists()).toBe(true)
+  })
+
+  it('shows Split and retry once the server offers it', async () => {
+    const wrapper = await mountWith(failedOnTrack(['Skip', 'Split']))
+
+    expect(wrapper.find('[data-test="failed-track-split"]').text()).toBe('Split and retry')
+  })
+
+  it('shows no track actions on a transfer that failed for another reason', async () => {
+    const wrapper = await mountWith({ ...transfer('Failed'), failedTrack: null })
+
+    expect(wrapper.find('[data-test="failed-track-skip"]').exists()).toBe(false)
+  })
+
+  it('sends the choice and shows the transfer queued again', async () => {
+    vi.mocked(transferApi.resolveFailedTrack).mockResolvedValue({ data: {} } as never)
+    const wrapper = await mountWith(failedOnTrack(['Skip']))
+
+    await wrapper.find('[data-test="failed-track-skip"]').trigger('click')
+    await flushPromises()
+
+    expect(transferApi.resolveFailedTrack).toHaveBeenCalledWith(TRANSFER_ID, 'Skip')
+    expect(wrapper.find('[data-test="failed-track-skip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="transfer-error"]').exists()).toBe(false)
+    expect(signalR.joinTransfer).toHaveBeenCalledWith(TRANSFER_ID)
+  })
+
+  it('keeps the transfer as it was when the server refuses the choice', async () => {
+    vi.mocked(transferApi.resolveFailedTrack).mockRejectedValue(new Error('409'))
+    const wrapper = await mountWith(failedOnTrack(['Skip']))
+
+    await wrapper.find('[data-test="failed-track-skip"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="failed-track-skip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="transfer-error"]').exists()).toBe(true)
   })
 })
 

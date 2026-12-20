@@ -56,7 +56,7 @@ public partial class TransferOrchestratorTests
         var uploads = 0;
         _yotoService.Setup(s => s.UploadAndTranscodeAsync(
                 It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<long>(), It.IsAny<string>(),
-                It.IsAny<IProgress<int>?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IProgress<int>?>(), It.IsAny<YotoTranscodeWait>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new YotoTranscodeResult($"sha-{++uploads}", "opus", null, null));
     }
 
@@ -167,6 +167,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         var first = EarlierPiece(failed.Id, "ino-long", 1, 1, 3, 9000, "sha-piece-1");
         var second = EarlierPiece(failed.Id, "ino-long", 1, 2, 3, 9000, "sha-piece-2");
@@ -202,6 +203,7 @@ public partial class TransferOrchestratorTests
     {
         var user = await SeedUserAsync();
         var failed = TestData.CreateCardTransfer(user.Id, status: TransferStatus.Failed);
+        failed.CanAutoRetry = true;
         _db.CardTransfers.Add(failed);
         _db.TrackMappings.AddRange(
             EarlierPiece(failed.Id, "ino-long", 1, 1, 3, 9000, "sha-piece-1"),

@@ -107,6 +107,17 @@ describe('deriveTrackRows', () => {
     expect(rows.map((row) => row.isCurrent)).toEqual([false, true, false])
   })
 
+  it('shows a track the person skipped as skipped, and works on the one after it', () => {
+    const rows = rowsFor('UploadingToYoto', [
+      track(0, true),
+      { ...track(1), skipped: true },
+      track(2),
+    ])
+
+    expect(states(rows)).toEqual(['done', 'skipped', 'working'])
+    expect(rows[2]!.isCurrent).toBe(true)
+  })
+
   it('has no current track when the transfer is not running', () => {
     const rows = rowsFor('Failed', [track(0, true), track(1)])
 
@@ -121,6 +132,16 @@ describe('summariseTrackRows', () => {
     })
 
     expect(summariseTrackRows(rows)).toBe('2 of 3 tracks on Yoto')
+  })
+
+  it('counts skipped tracks apart from the ones on Yoto', () => {
+    const rows = rowsFor('Completed', [
+      track(0, true),
+      { ...track(1), skipped: true },
+      track(2, true),
+    ])
+
+    expect(summariseTrackRows(rows)).toBe('2 of 3 tracks on Yoto, 1 skipped')
   })
 
   it('uses the singular for a single track', () => {

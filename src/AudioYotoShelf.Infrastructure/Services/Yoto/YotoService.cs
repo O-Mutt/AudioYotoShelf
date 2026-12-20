@@ -16,9 +16,10 @@ public class YotoService(
     IConfiguration configuration,
     ILogger<YotoService> logger) : IYotoService
 {
-    private const int MaxTranscodePollAttempts = 360;
     private const int MaxPercent = 100;
-    private const int TranscodePollDelayMs = 5000;
+    private static readonly TimeSpan TranscodePollInterval = TimeSpan.FromSeconds(5);
+    // What a caller that gives no wait gets: 360 polls, the flat budget every track had before #233.
+    private static readonly TimeSpan DefaultTranscodeTimeout = TimeSpan.FromMinutes(30);
     private const int MaxUploadAttempts = 4;
     // A 20-hour book makes thousands of status polls; one dropped connection must not lose the
     // whole transfer. Backoff 2+4+8+16 s rides out about half a minute of trouble before failing.
@@ -251,9 +252,9 @@ public class YotoService(
         }
     }
 
-    // Seam for tests: production waits TranscodePollDelayMs between polls; tests do not wait.
+    // Seam for tests: production waits TranscodePollInterval between polls; tests do not wait.
     protected virtual Task DelayBetweenTranscodePollsAsync(CancellationToken ct) =>
-        Task.Delay(TranscodePollDelayMs, ct);
+        Task.Delay(TranscodePollInterval, ct);
 
     // Seam for tests: backoff is 2s, 4s, 8s in production; overridden to no-op in unit tests.
     protected virtual Task DelayBetweenUploadAttemptsAsync(int attempt, CancellationToken ct) =>
@@ -298,13 +299,19 @@ public class YotoService(
     }
 
     public async Task<YotoTranscodeResponse> PollTranscodeStatusAsync(
-        string accessToken, string uploadId, IProgress<int>? progress = null, CancellationToken ct = default)
+        string accessToken, string uploadId, IProgress<int>? progress = null, CancellationToken ct = default,
+        YotoTranscodeWait? wait = null)
     {
         using var client = CreateApiClient(accessToken);
         int? lastReportedPercent = null;
         var consecutiveFailures = 0;
+        var timeout = wait?.Timeout ?? DefaultTranscodeTimeout;
+        // Counted in polls rather than read from a clock, so the budget does not depend on how fast
+        // Yoto answers, and tests whose delays are no-ops still end.
+        var maxAttempts = Math.Max(1, (int)Math.Ceiling(timeout / TranscodePollInterval));
+        string? lastBody = null;
 
-        for (var attempt = 0; attempt < MaxTranscodePollAttempts; attempt++)
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             string json;
             try
@@ -338,6 +345,7 @@ public class YotoService(
                 logger.LogDebug("Transcode response for {UploadId}: {Body}",
                     uploadId, json.Length > 600 ? json[..600] : json);
 
+            lastBody = json;
             var result = ParseTranscodeResponse(json);
             if (result.TranscodedSha256 is not null)
             {
@@ -351,17 +359,24 @@ public class YotoService(
                 lastReportedPercent = percent;
                 progress?.Report(percent);
             }
+            wait?.Polled?.Report(new YotoTranscodePoll(
+                TranscodePollInterval * (attempt + 1), timeout, result.Phase, result.Percent));
 
             if (attempt % 10 == 0)
                 logger.LogInformation("Transcode poll {Attempt}/{Max} for {UploadId}: phase={Phase} percent={Percent}",
-                    attempt, MaxTranscodePollAttempts, uploadId, result.Phase ?? "unknown", result.Percent?.ToString() ?? "unknown");
+                    attempt, maxAttempts, uploadId, result.Phase ?? "unknown", result.Percent?.ToString() ?? "unknown");
 
             await DelayBetweenTranscodePollsAsync(ct);
         }
 
-        var elapsedMinutes = MaxTranscodePollAttempts * TranscodePollDelayMs / 60_000.0;
-        throw new TimeoutException($"Transcode polling timed out for upload {uploadId} after {MaxTranscodePollAttempts} attempts (~{elapsedMinutes:F0} min)");
+        // Yoto answered every poll without a result or a percentage, a shape nobody has explained
+        // yet; the last body is the evidence, so it is logged where a default log level keeps it.
+        logger.LogInformation("Transcode of {UploadId} unfinished after {Attempts} polls; last response: {Body}",
+            uploadId, maxAttempts, lastBody is null ? "(none)" : Truncate(lastBody, 2000));
+        throw new YotoTranscodeTimeoutException(uploadId, TranscodePollInterval * maxAttempts);
     }
+
+    private static string Truncate(string text, int length) => text.Length > length ? text[..length] : text;
 
     /// <summary>
     /// The POST /content response returns the card id, but the exact key/nesting varies
@@ -458,9 +473,15 @@ public class YotoService(
     }
 
 
+    public Task<YotoTranscodeResult> UploadAndTranscodeAsync(
+        string accessToken, Stream audioStream, long contentLength, string contentType,
+        IProgress<int>? progress = null, CancellationToken ct = default) =>
+        UploadAndTranscodeAsync(accessToken, audioStream, contentLength, contentType, progress,
+            new YotoTranscodeWait(DefaultTranscodeTimeout), ct);
+
     public async Task<YotoTranscodeResult> UploadAndTranscodeAsync(
         string accessToken, Stream audioStream, long contentLength, string contentType,
-        IProgress<int>? progress = null, CancellationToken ct = default)
+        IProgress<int>? progress, YotoTranscodeWait wait, CancellationToken ct = default)
     {
         // Step 1: Get upload URL
         progress?.Report(10);
@@ -475,7 +496,7 @@ public class YotoService(
         var transcodeResult = await PollTranscodeStatusAsync(
             accessToken, uploadInfo.UploadId,
             progress is null ? null : new InlineProgress<int>(yoto => progress.Report(YotoUploadProgress.FromTranscodePercent(yoto))),
-            ct);
+            ct, wait);
 
         progress?.Report(YotoUploadProgress.Complete);
         var info = transcodeResult.TranscodedInfo;

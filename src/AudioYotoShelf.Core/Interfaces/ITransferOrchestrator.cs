@@ -1,4 +1,5 @@
 using AudioYotoShelf.Core.DTOs.Transfer;
+using AudioYotoShelf.Core.Enums;
 
 namespace AudioYotoShelf.Core.Interfaces;
 
@@ -25,9 +26,24 @@ public interface ITransferOrchestrator
     Task<TransferResponse[]> TransferSeriesAsync(Guid userConnectionId, CreateSeriesTransferRequest request, CancellationToken ct = default);
 
     /// <summary>
-    /// Retry a previously failed transfer.
+    /// Runs a transfer again, as the retry job does. The transfer must have been reopened first, by
+    /// <see cref="PrepareRetryAsync"/> or <see cref="ResolveFailedTrackAsync"/>; a transfer still Failed
+    /// or Cancelled is returned as it is, so a re-run of the job after a restart cannot undo the
+    /// watchdog's Failed.
     /// </summary>
     Task<TransferResponse> RetryTransferAsync(Guid transferId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Reopens a Failed or Cancelled transfer for a retry the person asked for, before the retry job
+    /// is queued. False when it is neither, for example because another Retry got there first.
+    /// </summary>
+    Task<bool> PrepareRetryAsync(Guid transferId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Carries out the person's choice for the track Yoto would not transcode and reopens the
+    /// transfer, so the retry job can be queued. Tracks already on Yoto are kept.
+    /// </summary>
+    Task<FailedTrackOutcome> ResolveFailedTrackAsync(Guid transferId, FailedTrackAction action, CancellationToken ct = default);
 
     /// <summary>
     /// Cancel an in-progress transfer.
@@ -56,4 +72,14 @@ public class CardCapacityExceededException(CapacityRefusal refusal, TransferResp
     /// person may delete it in the meantime.
     /// </summary>
     public TransferResponse? Transfer { get; } = transfer;
+}
+
+public enum FailedTrackOutcome
+{
+    /// <summary>Done; the transfer is Pending and the retry job can be queued.</summary>
+    Reopened,
+    /// <summary>The transfer is not Failed on a single track, or changed while this ran.</summary>
+    NoFailedTrack,
+    /// <summary>The action is not offered for this track.</summary>
+    NotOffered
 }

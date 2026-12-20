@@ -24,10 +24,17 @@ public interface IYotoService
     Task UploadAudioFileAsync(string uploadUrl, Stream audioStream, long contentLength, string contentType, CancellationToken ct = default);
     /// <summary>
     /// Waits for Yoto to finish transcoding an upload. <paramref name="progress"/> receives Yoto's own
-    /// 0-100 percentage, each time it changes.
+    /// 0-100 percentage, each time it changes. <paramref name="wait"/> sets how long to wait (30
+    /// minutes when null) and hears about every poll; past the time it throws
+    /// <see cref="YotoTranscodeTimeoutException"/>.
     /// </summary>
-    Task<YotoTranscodeResponse> PollTranscodeStatusAsync(string accessToken, string uploadId, IProgress<int>? progress = null, CancellationToken ct = default);
+    Task<YotoTranscodeResponse> PollTranscodeStatusAsync(string accessToken, string uploadId, IProgress<int>? progress = null, CancellationToken ct = default, YotoTranscodeWait? wait = null);
+
+    /// <summary>Uploads one track and waits up to 30 minutes for its transcode.</summary>
     Task<YotoTranscodeResult> UploadAndTranscodeAsync(string accessToken, Stream audioStream, long contentLength, string contentType, IProgress<int>? progress = null, CancellationToken ct = default);
+
+    /// <summary>Uploads one track and waits for its transcode as <paramref name="wait"/> says, as <see cref="PollTranscodeStatusAsync"/> does.</summary>
+    Task<YotoTranscodeResult> UploadAndTranscodeAsync(string accessToken, Stream audioStream, long contentLength, string contentType, IProgress<int>? progress, YotoTranscodeWait wait, CancellationToken ct = default);
 
     // Icons
     Task<YotoPublicIcon[]> GetPublicIconsAsync(string accessToken, CancellationToken ct = default);

@@ -44,7 +44,20 @@ public class CardTransfer : BaseEntity
     public int EffectiveMaxAge => OverrideMaxAge ?? SuggestedMaxAge;
 
     // Transfer state
+
+    /// <summary>
+    /// Also the row's concurrency token: every update is made only if the status is still the one
+    /// this context last read, so a run that starts cannot overwrite a Failed or Cancelled written by
+    /// the watchdog or by Cancel in the meantime (#233).
+    /// </summary>
     public TransferStatus Status { get; set; } = TransferStatus.Pending;
+
+    /// <summary>
+    /// True when the last run failed on an error Hangfire retries by itself, so the job's next run may
+    /// start it again. Any other Failed (the watchdog, a refusal, a track Yoto would not transcode)
+    /// waits for the person: a re-run of the job leaves it Failed.
+    /// </summary>
+    public bool CanAutoRetry { get; set; }
     public int ProgressPercent { get; set; }
     public string? ErrorMessage { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
