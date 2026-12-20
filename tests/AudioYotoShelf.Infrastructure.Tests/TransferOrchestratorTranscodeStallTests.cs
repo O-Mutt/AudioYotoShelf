@@ -133,7 +133,7 @@ public partial class TransferOrchestratorTests
     // --- A track Yoto would not transcode fails the transfer with a message that names it
 
     [Fact]
-    public async Task TransferBookAsync_ATrackYotoNeverTranscodes_FailsNamingTheTrackAndOffersToSkipIt()
+    public async Task TransferBookAsync_ATrackYotoNeverTranscodes_FailsNamingTheTrackAndOffersToSplitOrSkipIt()
     {
         var user = await SeedUserAsync();
         ServeItemWith(BookWithASlowSecondTrack());
@@ -147,14 +147,13 @@ public partial class TransferOrchestratorTests
         stored.Status.Should().Be(TransferStatus.Failed);
         stored.CanAutoRetry.Should().BeFalse();
         stored.ErrorMessage.Should().Be(
-            "Yoto did not transcode track 2 'Pt(2)' (55 min, 1.69 GB) within 30 min. Skip this track to finish the card " +
-            "without it, or split the file into shorter parts in Audiobookshelf and send the book again. " +
-            "Tracks already on Yoto are kept.");
+            "Yoto did not transcode track 2 'Pt(2)' (55 min, 1.69 GB) within 30 min. Split and retry to cut it into " +
+            "shorter pieces, or skip this track to finish the card without it. Tracks already on Yoto are kept.");
         stored.TrackMappings.Single(tm => tm.TranscodeFailed).AbsFileIno.Should().Be("ino-2");
         var failedTrack = TransferResponses.From(stored).FailedTrack;
         failedTrack.Should().NotBeNull();
         (failedTrack!.TrackNumber, failedTrack.Title, failedTrack.SizeBytes).Should().Be((2, "Pt(2)", 1_690_000_000L));
-        failedTrack.Actions.Should().Equal(FailedTrackAction.Skip);
+        failedTrack.Actions.Should().Equal(FailedTrackAction.Skip, FailedTrackAction.Split);
     }
 
     [Fact]
@@ -180,7 +179,7 @@ public partial class TransferOrchestratorTests
     }
 
     [Fact]
-    public async Task ResolveFailedTrackAsync_TheOnlyTrack_CannotBeSkipped()
+    public async Task ResolveFailedTrackAsync_TheOnlyTrack_CannotBeSkippedButCanBeSplit()
     {
         var user = await SeedUserAsync();
         ServeItemWith(TestData.CreateAbsLibraryItem(media: TestData.CreateAbsMedia(
@@ -195,23 +194,8 @@ public partial class TransferOrchestratorTests
         outcome.Should().Be(FailedTrackOutcome.NotOffered);
         var stored = await ReadTransferAsync(transferId);
         stored.Status.Should().Be(TransferStatus.Failed);
-        stored.ErrorMessage.Should().EndWith("within 30 min. Split the file into shorter parts in Audiobookshelf and send the book again.");
-    }
-
-    [Fact]
-    public async Task ResolveFailedTrackAsync_Split_IsNotOfferedYet()
-    {
-        var user = await SeedUserAsync();
-        ServeItemWith(BookWithASlowSecondTrack());
-        YotoNeverTranscodesUpload(failingUpload: 2);
-        var transferId = Guid.NewGuid();
-        await FluentActions.Awaiting(() => _sut.TransferBookAsync(user.Id, OversizedRequest(), transferId))
-            .Should().ThrowAsync<TrackTranscodeFailedException>();
-
-        var outcome = await CreateSut(_configuration, _dbFixture.NewContext()).ResolveFailedTrackAsync(transferId, FailedTrackAction.Split);
-
-        outcome.Should().Be(FailedTrackOutcome.NotOffered);
-        (await ReadTransferAsync(transferId)).Status.Should().Be(TransferStatus.Failed);
+        stored.ErrorMessage.Should().EndWith("within 30 min. Split and retry to cut it into shorter pieces. Tracks already on Yoto are kept.");
+        TransferResponses.From(stored).FailedTrack!.Actions.Should().Equal(FailedTrackAction.Split);
     }
 
     [Fact]

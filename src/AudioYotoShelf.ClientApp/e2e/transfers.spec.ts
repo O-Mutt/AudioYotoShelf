@@ -84,6 +84,71 @@ test('each action is 44px tall and names its book', async ({ page }) => {
   await expect(bar).toHaveAttribute('aria-valuenow', '40')
 })
 
+// #233/#244: a track Yoto would not transcode offers Split and retry and Skip beside Retry.
+test.describe('a transfer that failed on one track', () => {
+  const FAILED_TRACK = {
+    trackId: 't2-t1',
+    trackNumber: 2,
+    title: 'Chapter Two',
+    duration: 3300,
+    sizeBytes: 1_690_000_000,
+    actions: ['Skip', 'Split'],
+  }
+
+  async function serveFailedTrack(page: Page) {
+    await fakeHub(page)
+    const posted: unknown[] = []
+    await page.route(
+      (url) => url.pathname === '/api/transfers',
+      (route) =>
+        route.fulfill({
+          json: {
+            results: [
+              transfer('t2', 'The Failed Book', 'Failed', {
+                errorMessage: "Yoto did not transcode track 2 'Chapter Two' (55 min, 1.69 GB).",
+                failedTrack: FAILED_TRACK,
+              }),
+            ],
+            total: 1,
+          },
+        }),
+    )
+    await page.route(
+      (url) => url.pathname === '/api/transfers/failed-track/t2',
+      (route) => {
+        posted.push(route.request().postDataJSON())
+        return route.fulfill({ status: 202, json: {} })
+      },
+    )
+    return posted
+  }
+
+  test('offers Split and retry and Skip, 44px tall, with what splitting does', async ({ page }) => {
+    await serveFailedTrack(page)
+    await page.goto('/transfers')
+
+    const split = page.getByRole('button', { name: 'Split and retry: track 2 of The Failed Book' })
+    const skip = page.getByRole('button', { name: 'Skip this track: track 2 of The Failed Book' })
+    for (const action of [split, skip]) {
+      const box = await action.boundingBox()
+      expect(box?.height).toBeGreaterThanOrEqual(44)
+    }
+    await expect(split).toHaveAccessibleDescription(/cuts this track into shorter pieces/)
+  })
+
+  test('Split and retry sends the choice and shows the transfer queued again', async ({ page }) => {
+    const posted = await serveFailedTrack(page)
+    await page.goto('/transfers')
+
+    await page.locator('[data-test="failed-track-split"]').click()
+
+    await expect.poll(() => posted).toEqual([{ action: 'Split' }])
+    await expect(page.locator('[data-test="failed-track-split"]')).toHaveCount(0)
+    await expect(page.locator('[data-test="failed-track-help"]')).toHaveCount(0)
+    await expect(page.locator('[data-test="transfer-error"]')).toHaveCount(0)
+  })
+})
+
 test('a transfer with its series ids links the series name to Series detail', async ({ page }) => {
   await mockTransfers(page)
   await page.goto('/transfers')

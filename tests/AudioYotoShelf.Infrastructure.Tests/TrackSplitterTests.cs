@@ -111,6 +111,35 @@ public class TrackSplitterTests : IDisposable
     }
 
     [Fact]
+    public async Task SplitAtSpansAsync_CutsAtTheSpansEvenWhenTheyAreNotEqual()
+    {
+        var calls = FfmpegSplits();
+        var spans = new[]
+        {
+            new TrackPieceSpan(1, 4, 0, 3000), new TrackPieceSpan(2, 4, 3000, 6000),
+            new TrackPieceSpan(3, 4, 6000, 7500), new TrackPieceSpan(4, 4, 7500, 9000),
+        };
+
+        var pieces = await _sut.SplitAtSpansAsync(NewFile(), spans, "Chapter 7");
+
+        calls.Should().ContainSingle().Which.Should().Equal(3000.0, 6000.0, 7500.0);
+        pieces.Select(p => (p.Title, p.DurationSeconds)).Should().Equal(
+            ("Chapter 7 - Part 1 of 4", 3000.0), ("Chapter 7 - Part 2 of 4", 3000.0),
+            ("Chapter 7 - Part 3 of 4", 1500.0), ("Chapter 7 - Part 4 of 4", 1500.0));
+    }
+
+    [Fact]
+    public async Task SplitAtSpansAsync_OneSpan_ReturnsTheFileItselfWithoutFfmpeg()
+    {
+        var input = NewFile();
+
+        var pieces = await _sut.SplitAtSpansAsync(input, [new TrackPieceSpan(1, 1, 0, 300)], "Short");
+
+        pieces.Should().Equal(new SplitPiece(input, 300, "Short"));
+        _extractor.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task SplitByMaxDurationAsync_UsesAsFewPiecesAsKeepEachUnderTheMaximum()
     {
         var calls = FfmpegSplits();

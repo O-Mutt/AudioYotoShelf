@@ -409,6 +409,10 @@ const FAILED_TRACK_ACTION_DONE: Record<FailedTrackAction, string> = {
   Split: 'Splitting and sending again',
 }
 
+// Says what Split and retry does, on a transfer whose stored error message predates it.
+const SPLIT_HELP =
+  'Split and retry cuts this track into shorter pieces and sends them. Tracks already on Yoto are not uploaded again.'
+
 async function handleFailedTrack(transfer: TransferResponse, action: FailedTrackAction) {
   const track = transfer.failedTrack
   if (!track) return
@@ -990,6 +994,15 @@ function formatDate(iso: string): string {
             {{ transfer.errorMessage }}
           </p>
 
+          <p
+            v-if="transfer.status === 'Failed' && transfer.failedTrack?.actions.includes('Split')"
+            :id="`failed-track-help-${transfer.id}`"
+            data-test="failed-track-help"
+            class="mt-1 text-sm text-gray-600"
+          >
+            {{ SPLIT_HELP }}
+          </p>
+
           <!-- Action buttons: 44px tall, and each names its book for a screen reader. -->
           <div class="mt-1 -ml-2 flex flex-wrap gap-1">
             <template v-if="transfer.status === 'Failed' && transfer.failedTrack">
@@ -999,6 +1012,9 @@ function formatDate(iso: string): string {
                 type="button"
                 :data-test="`failed-track-${action.toLowerCase()}`"
                 :aria-label="`${FAILED_TRACK_ACTION_LABEL[action]}: track ${transfer.failedTrack.trackNumber} of ${transfer.bookTitle}`"
+                :aria-describedby="
+                  action === 'Split' ? `failed-track-help-${transfer.id}` : undefined
+                "
                 @click="handleFailedTrack(transfer, action)"
                 class="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-yoto-blue hover:text-yoto-blue-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-yoto-blue"
               >

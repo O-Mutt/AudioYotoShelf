@@ -160,7 +160,10 @@ is matched by its span and not sent again (see
 [transfer-retry-resilience.md](transfer-retry-resilience.md)); when every piece of a source is, the
 source is not downloaded. A track Audiobookshelf has not scanned (length 0) has no length to divide
 when the list is built, so it is uploaded whole; the capacity check counts it by its source size, so
-it counts at least as many pieces as are uploaded.
+it counts at least as many pieces as are uploaded. A track Yoto then fails to transcode can be cut
+into more, unequal pieces by the person's Split and retry
+([transcode-stall-recovery.md](transcode-stall-recovery.md), 5.1); the pieces are then cut at their
+recorded spans and are still under the limits.
 
 The book page says before sending which tracks will be split, from `trackSplits` on
 `GET /api/libraries/items/{id}` (`BookCapacity.Splits`): "Track 2 (29h 2m) will be split into 30

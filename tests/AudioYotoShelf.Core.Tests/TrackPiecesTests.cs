@@ -9,6 +9,15 @@ public class TrackPiecesTests
     public void Title_NamesThePieceAndTheCount() =>
         TrackPieces.Title("Chapter Two: A Peck of Owls", 3, 30).Should().Be("Chapter Two: A Peck of Owls - Part 3 of 30");
 
+    [Theory]
+    [InlineData(3300, true)]
+    [InlineData(600, true)]
+    [InlineData(599.9, false)]
+    [InlineData(0, false)]
+    [InlineData(-5, false)]
+    public void CanSplitFurther_NeedsRoomForTwoPiecesOfTheMinimumLength(double seconds, bool expected) =>
+        TrackPieces.CanSplitFurther(seconds).Should().Be(expected);
+
     [Fact]
     public void Spans_CutTheRangeIntoEqualSpansThatMeet()
     {

@@ -1,6 +1,6 @@
 # Spec: a track Yoto will not transcode
 
-**Status:** Implemented (issue #233). Split and retry waits on the track splitter from #232.
+**Status:** Implemented (issues #233, #244).
 **Scope:** how long a book transfer waits for Yoto to transcode a track, what tells the watchdog it
 is still waiting, what the person can do when a track never finishes, and how a run that starts
 is kept from overwriting a Failed or Cancelled written by someone else.
@@ -62,13 +62,14 @@ When the wait runs out, the run marks the track `TrackMapping.TranscodeFailed` a
 transfer with `TrackTranscodeFailedException`. The message names the track, its length and size,
 the time waited, and what to do:
 
-> Yoto did not transcode track 2 'Pt(2)' (29 h, 1.69 GB) within 2 h. Skip this track to finish the
-> card without it, or split the file into shorter parts in Audiobookshelf and send the book again.
-> Tracks already on Yoto are kept.
+> Yoto did not transcode track 2 'Pt(2)' (55 min, 1.69 GB) within 30 min. Split and retry to cut it
+> into shorter pieces, or skip this track to finish the card without it. Tracks already on Yoto are
+> kept.
 
-With no other track to put on the card, the message ends "Split the file into shorter parts in
-Audiobookshelf and send the book again." The job services catch the exception and do not let
-Hangfire retry it.
+The ending names only the actions the page will offer (section 5): with no other track to put on the
+card it says "Split and retry to cut it into shorter pieces."; for a track that cannot be split it
+says to skip it or "split the file into shorter parts in Audiobookshelf and send the book again";
+with neither, only the last. The job services catch the exception and do not let Hangfire retry it.
 
 ## 5. What the person can do
 
@@ -90,15 +91,58 @@ shows a button the server refuses.
   `TrackMapping.Skipped`. The retry keeps a skipped row as it keeps a row already on Yoto
   ([transfer-retry-resilience.md](transfer-retry-resilience.md)), so the track is neither downloaded
   nor uploaded, and leaves it off the card. Tracks already on Yoto are reused (#116).
-- **Split and retry** is part of the API and the page but is never offered yet. When the #232
-  splitter merges, `FailedTracks.ActionsFor` offers it for a track the splitter can cut, and the
-  `FailedTrackAction.Split` case of `TransferOrchestrator.ResolveFailedTrackAsync` marks the track to
-  be split on the retry.
+- **Split and retry** is offered when the track is at least 10 minutes long (section 5.1). It cuts
+  the track into shorter pieces and sends those.
 - **Retry** stays, and uploads the track again with the same wait. **Cancel** is for a running
   transfer; a failed one is already stopped and can be deleted.
 
-The Transfers page shows a button for each offered action next to Retry, and the track list shows a
-skipped track as "Skipped, not on the card" ("2 of 3 tracks on Yoto, 1 skipped").
+### 5.1 Split and retry
+
+`FailedTracks.ActionsFor` offers Split when the track's length is at least
+`2 * TrackPieces.MinimumRetryPieceSeconds` (2 x 5 minutes), so no piece is shorter than 5 minutes. Pieces
+that short are far below anything Yoto has stalled on (a 22-minute track took about a minute), and more
+of them would only use up the card's 100 tracks.
+
+**Piece length.** `ResolveFailedTrackAsync` cuts the track into
+`max(2, splitter.Plan(start, end).Count)` equal pieces: halves, unless the per-track limits already ask
+for more. A track the splitter would have cut (one saved before #232, or a limit lowered since) gets
+the limit's piece count, so a piece is never over the per-track limit, and every piece is shorter than
+the track that failed. A 55-minute track becomes two of 27.5 minutes; a 3-hour one, three of an hour.
+
+The failed `TrackMapping` is replaced by one row per piece in the same save that reopens the transfer,
+so the status check of section 6 covers it: when Cancel or the watchdog wrote the status first, nothing
+is saved and the endpoint answers 409. The pieces share the source's `AbsFileIno` and `ChapterIndex`,
+store their span of the source in `StartTime`/`EndTime` (cut by `TrackPieces.Spans`, the same function
+the splitter cuts with), and `TranscodeFailed` is cleared with the old row. Every other row, uploaded
+ones included, is untouched.
+
+**A piece that fails again** (offered Skip, and Split while it is at least 10 minutes) is cut inside
+its own span. The chapter's pieces are then numbered 1..N again, in span order, so "Part k of N" stays
+true for the whole chapter: pieces 1-3 of 3 with piece 3 split in two become 1-4 of 4. Siblings keep
+their spans, which is how a retry recognises what is already on Yoto, so a piece on Yoto stays on
+Yoto. Only its number and the card title (taken from `DisplayTitle` when the card is built) change:
+"Part 2 of 3" becomes "Part 2 of 4". The chapter's pieces are no longer equal, so the retry cuts the
+source at the pieces' real boundaries (`ITrackSplitter.SplitAtSpansAsync`), not at N equal parts.
+
+**The retry keeps the layout.** The track list is rebuilt from Audiobookshelf on every retry. When the
+rows left by the earlier attempt cover a track's whole span, without gaps, in more pieces than the
+limits ask for, they are the layout; otherwise the plan applies. Without this a Retry (or the
+automatic one) after a Split would plan the whole track again and drop the pieces. A row from the
+earlier attempt that is matched by (inode, start, end) also takes the new part number and count.
+
+**A track with no length.** Audiobookshelf reports 0 for a file it never scanned
+([#240](https://github.com/O-Mutt/AudioYotoShelf/issues/240)). Its row has no span to divide, and the
+file is not on disk when the person chooses, so Split is not offered for it: the only action is Skip,
+and the message tells the person to split the file in Audiobookshelf. Handling it would need the
+download and a probe of the file's length after the person chose, and a place to remember the choice
+until then, which is more than a schema-free change can carry. It can be offered once #240 gives such
+a track its length before the upload; the row then has a span like any other.
+
+The Transfers page shows a button for each offered action next to Retry. Split and retry has a line
+under the error: "Split and retry cuts this track into shorter pieces and sends them. Tracks already on
+Yoto are not uploaded again."
+
+The track list shows a skipped track as "Skipped, not on the card" ("2 of 3 tracks on Yoto, 1 skipped").
 
 ## 6. A run cannot overwrite the watchdog or Cancel
 
