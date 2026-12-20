@@ -157,6 +157,7 @@ builder.Services.AddSingleton<TransferRuns>();
 builder.Services.AddSingleton<IProgressHeartbeat, ProgressHeartbeat>();
 builder.Services.AddSingleton<IProcessRunner, SystemProcessRunner>();
 builder.Services.AddScoped<IChapterExtractor, FfmpegChapterExtractor>();
+builder.Services.AddScoped<ITrackSplitter, TrackSplitter>();
 builder.Services.AddScoped<GeminiIconGenerationService>();
 builder.Services.AddScoped<IIconGenerationService, RateLimitedIconService>();
 builder.Services.AddScoped<ITransferOrchestrator, TransferOrchestrator>();

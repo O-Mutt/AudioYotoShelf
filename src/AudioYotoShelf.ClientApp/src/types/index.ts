@@ -271,9 +271,17 @@ export interface AgeSuggestionResponse {
 
 // --- Book Detail (combined endpoint response) ---
 
+/** A track a book transfer cuts into `parts` pieces to fit Yoto's per-track limit. */
+export interface TrackSplitNotice {
+  trackNumber: number
+  durationSeconds: number
+  parts: number
+}
+
 export interface BookDetailResponse {
   item: AbsLibraryItem
   ageSuggestion: AgeSuggestionResponse | null
+  trackSplits: TrackSplitNotice[]
   existingTransfer: {
     id: string
     status: TransferStatus

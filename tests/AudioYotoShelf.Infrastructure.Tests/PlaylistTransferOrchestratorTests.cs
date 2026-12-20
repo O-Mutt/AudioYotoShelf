@@ -54,6 +54,7 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
     private PlaylistTransferOrchestrator CreateSut(string tempDirectory, YotoCardLimits? limits = null) => new(
         _fixture.DbContext, _absService.Object, _yotoService.Object,
         _iconService.Object, _chapterExtractor.Object,
+        new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(limits ?? new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
         new TrackPlanner(limits ?? new YotoCardLimits()), new CardCapacityCalculator(limits ?? new YotoCardLimits()),
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Transfer:TempDirectory"] = tempDirectory })
@@ -296,8 +297,8 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
         _chapterExtractor.Setup(e => e.ConcatenateAsync(
                 It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => WriteTempFile("merged.m4a"));
-        _chapterExtractor.Setup(e => e.SplitAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        _chapterExtractor.Setup(e => e.SplitAtAsync(
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => (IReadOnlyList<string>)[WriteTempFile("segment_000.m4a"), WriteTempFile("segment_001.m4a")]);
 
         string[]? onDiskWhenBook2Starts = null;
@@ -332,8 +333,8 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
 
         _chapterExtractor.Verify(e => e.ConcatenateAsync(
             It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-        _chapterExtractor.Verify(e => e.SplitAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _chapterExtractor.Verify(e => e.SplitAtAsync(
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         onDiskWhenBook2Starts.Should().NotBeNull().And.BeEmpty();
         Directory.GetFiles(_tempDir).Should().BeEmpty();
     }

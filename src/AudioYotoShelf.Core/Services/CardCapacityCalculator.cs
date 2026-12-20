@@ -19,7 +19,7 @@ public class CardCapacityCalculator(YotoCardLimits limits) : ICardCapacityCalcul
     private long StoredBytes(SourceTrack track) =>
         limits.EstimateTranscodedBytes(track.DurationSeconds) + track.UnscannedBytes;
 
-    public CapacityResult Calculate(IEnumerable<BookTrackPlan> books, bool splitTracks = true)
+    public CapacityResult Calculate(IEnumerable<BookTrackPlan> books)
     {
         var tracks = 0;
         var duration = 0.0;
@@ -30,7 +30,7 @@ public class CardCapacityCalculator(YotoCardLimits limits) : ICardCapacityCalcul
         {
             foreach (var track in book.Tracks)
             {
-                tracks += splitTracks ? ProjectedTrackCount(track) : 1;
+                tracks += ProjectedTrackCount(track);
                 duration += track.DurationSeconds;
                 // Audiobookshelf reports 0 for files it has not scanned yet; without a duration the
                 // source size is the only size signal left, so a large unscanned book still fails.

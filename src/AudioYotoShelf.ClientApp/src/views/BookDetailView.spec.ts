@@ -77,6 +77,7 @@ function bookDetail(overrides: Partial<BookDetailResponse> = {}): BookDetailResp
     },
     ageSuggestion: null,
     existingTransfer: null,
+    trackSplits: [],
     ...overrides,
   } as unknown as BookDetailResponse
 }
@@ -391,6 +392,22 @@ describe('BookDetailView', () => {
       } as never),
     )
     expect(done.get('[data-test="transfer-button"]').text()).toBe('Transfer again')
+  })
+
+  it('says before sending which tracks will be split, and into how many parts', async () => {
+    const wrapper = await mountBook(
+      bookDetail({ trackSplits: [{ trackNumber: 2, durationSeconds: 104520, parts: 30 }] }),
+    )
+
+    expect(wrapper.get('[data-test="track-splits"]').text()).toBe(
+      "Track 2 (29h 2m) will be split into 30 parts to fit Yoto's per-track limit.",
+    )
+  })
+
+  it('says nothing about splitting when every track fits', async () => {
+    const wrapper = await mountBook()
+
+    expect(wrapper.find('[data-test="track-splits"]').exists()).toBe(false)
   })
 
   it('uses the singular for one chapter and one file, and says "Unknown author"', async () => {

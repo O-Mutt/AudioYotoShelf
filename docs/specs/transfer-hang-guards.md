@@ -28,7 +28,8 @@ on a zero or negative value, and when `StalledAfter` is not longer than `Progres
 | --- | --- | --- | --- |
 | `Transfer:DownloadIdleTimeout` | `TRANSFER_DOWNLOAD_IDLE_TIMEOUT` | `00:02:00` | Time with no bytes from Audiobookshelf |
 | `Transfer:FfmpegTimeoutFloor` | `TRANSFER_FFMPEG_TIMEOUT_FLOOR` | `00:05:00` | Least time any ffmpeg or ffprobe run gets |
-| `Transfer:FfmpegTimeoutPerAudioHour` | — | `00:01:00` | Extra ffmpeg time per hour of audio read |
+| `Transfer:FfmpegTimeoutPerAudioHour` | — | `00:01:00` | Extra ffmpeg time per hour of audio read, when it copies the audio |
+| `Transfer:FfmpegReencodeTimeoutPerAudioHour` | — | `00:10:00` | Extra ffmpeg time per hour of audio, when it re-encodes the audio ([ffmpeg-audio-handling.md](ffmpeg-audio-handling.md)) |
 | `Transfer:StalledAfter` | `TRANSFER_STALLED_AFTER` | `00:30:00` | Time with no progress before the watchdog fails a job |
 | `Transfer:ProgressWriteInterval` | — | `00:00:30` | Least time between two writes of `LastProgressAt` |
 
@@ -43,11 +44,13 @@ sending is not limited. Time spent writing to disk does not count.
 
 `IProcessRunner.RunAsync` takes a time limit. When it passes, `SystemProcessRunner` kills the whole
 process tree and throws `TimeoutException`, and the transfer fails with that message.
-`FfmpegChapterExtractor` sets the limit to `FfmpegTimeoutPerAudioHour` for each hour of audio, and
-never less than `FfmpegTimeoutFloor`:
+`FfmpegChapterExtractor` sets the limit to `FfmpegTimeoutPerAudioHour` for each hour of audio, or
+`FfmpegReencodeTimeoutPerAudioHour` when the run re-encodes audio `.m4a` can't hold
+([ffmpeg-audio-handling.md](ffmpeg-audio-handling.md)), and never less than `FfmpegTimeoutFloor`:
 
-- A chapter cut reads the input from its start to the chapter's end (`-ss` comes after `-i`), so the
-  chapter's end time is the length used.
+- A chapter cut that copies reads the input from its start to the chapter's end (`-ss` comes after
+  `-i`), so the chapter's end time is the length used. One that re-encodes seeks before `-i` and
+  decodes only the chapter, so the chapter's own length is used.
 - A merge or a split has no length given, so it uses the longest audio the input files could hold
   at 32 kbps.
 - ffprobe and the startup `ffmpeg -version` check get the floor.

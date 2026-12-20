@@ -13,6 +13,8 @@ namespace AudioYotoShelf.Api.Controllers;
 public class LibrariesController(
     IAudiobookshelfService absService,
     IAgeSuggestionService ageSuggestionService,
+    ITrackPlanner planner,
+    ITrackSplitter splitter,
     AudioYotoShelfDbContext db,
     ILogger<LibrariesController> logger) : AppControllerBase
 {
@@ -124,6 +126,7 @@ public class LibrariesController(
         {
             Item = item,
             AgeSuggestion = ageSuggestion,
+            TrackSplits = item.Media is { } media ? BookCapacity.Splits(media, planner, splitter) : [],
             ExistingTransfer = existingTransfer is not null ? new
             {
                 existingTransfer.Id,

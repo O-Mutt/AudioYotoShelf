@@ -1,12 +1,15 @@
 using System.Text.Json;
 using AudioYotoShelf.Api.Controllers;
+using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
 using AudioYotoShelf.Core.Interfaces;
+using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Data;
+using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -33,7 +36,10 @@ public class LibrariesControllerTests : IDisposable
         _ageService = new Mock<IAgeSuggestionService>();
 
         _sut = new LibrariesController(
-            _absService.Object, _ageService.Object, _db,
+            _absService.Object, _ageService.Object,
+            new TrackPlanner(new YotoCardLimits()),
+            new TrackSplitter(Mock.Of<IChapterExtractor>(), new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
+            _db,
             Mock.Of<ILogger<LibrariesController>>());
     }
 
@@ -351,6 +357,39 @@ public class LibrariesControllerTests : IDisposable
 
         body.GetProperty("AgeSuggestion").GetProperty("Reason").GetString().Should().Be("Genre-based");
         _ageService.Verify(s => s.SuggestAgeRange(item.Media!.Metadata, 3600, 10), Times.Once);
+    }
+
+    // ---- a book's tracks that a transfer will split (#232)
+
+    [Fact]
+    public async Task GetItem_NamesEachTrackATransferWillSplitAndIntoHowManyParts()
+    {
+        var user = await AddUserAsync("alice");
+        var item = TestData.CreateAbsLibraryItem("item-1", TestData.CreateAbsMedia(
+            audioFiles:
+            [
+                TestData.CreateAbsAudioFile(0, "ino-a", 1800),
+                TestData.CreateAbsAudioFile(1, "ino-b", 1742 * 60),
+            ],
+            chapters: []));
+        _absService.Setup(s => s.GetLibraryItemAsync(It.IsAny<string>(), It.IsAny<string>(), "item-1", It.IsAny<CancellationToken>())).ReturnsAsync(item);
+
+        var body = ((OkObjectResult)await _sut.AsUser(user.Id).GetItem("item-1", CancellationToken.None)).Value.AsJson();
+
+        var split = body.GetProperty("TrackSplits").EnumerateArray().Should().ContainSingle().Subject;
+        (split.GetProperty("TrackNumber").GetInt32(), split.GetProperty("Parts").GetInt32()).Should().Be((2, 30));
+    }
+
+    [Fact]
+    public async Task GetItem_BookWhoseTracksAllFit_SaysNothingWillBeSplit()
+    {
+        var user = await AddUserAsync("alice");
+        _absService.Setup(s => s.GetLibraryItemAsync(It.IsAny<string>(), It.IsAny<string>(), "item-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TestData.CreateAbsLibraryItem("item-1"));
+
+        var body = ((OkObjectResult)await _sut.AsUser(user.Id).GetItem("item-1", CancellationToken.None)).Value.AsJson();
+
+        body.GetProperty("TrackSplits").GetArrayLength().Should().Be(0);
     }
 
     [Fact]

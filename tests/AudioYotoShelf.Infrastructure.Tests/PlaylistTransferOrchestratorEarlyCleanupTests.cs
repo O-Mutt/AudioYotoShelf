@@ -60,8 +60,8 @@ public partial class PlaylistTransferOrchestratorTests
                 return MakeTempFile("merged.m4a", 200);
             });
         string[]? onDiskAtSplit = null;
-        _chapterExtractor.Setup(e => e.SplitAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        _chapterExtractor.Setup(e => e.SplitAtAsync(
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 onDiskAtSplit = Directory.GetFiles(_tempDir);
@@ -180,8 +180,8 @@ public partial class PlaylistTransferOrchestratorTests
 
         await _sut.TransferPlaylistAsync(playlistId);
 
-        _chapterExtractor.Verify(e => e.SplitAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _chapterExtractor.Verify(e => e.SplitAtAsync(
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         atUpload.Uploaded.Should().Be(Path.Combine(_tempDir, "merged.m4a"));
         atUpload.Files.Should().Equal(Path.Combine(_tempDir, "merged.m4a"));
         TempDirShouldBeEmpty();

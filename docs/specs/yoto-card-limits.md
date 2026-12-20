@@ -2,7 +2,8 @@
 
 **Status:** Implemented ([#113](https://github.com/O-Mutt/AudioYotoShelf/issues/113),
 [#117](https://github.com/O-Mutt/AudioYotoShelf/issues/117),
-[#121](https://github.com/O-Mutt/AudioYotoShelf/issues/121))
+[#121](https://github.com/O-Mutt/AudioYotoShelf/issues/121),
+[#232](https://github.com/O-Mutt/AudioYotoShelf/issues/232))
 **Scope:** the limits `CardCapacityCalculator` checks before building a Make Your Own (MYO) card,
 and why they differ from Yoto's published numbers.
 
@@ -39,7 +40,10 @@ be checked. So:
   unknown.
 - **The per-track 100 MB limit is not checked against uploads.** Tracks of up to 265 MB were
   uploaded and stored as at most 23.2 MB.
-- **The per-track 60-minute limit is untested.** The longest track was 50.5 minutes.
+- **The per-track 60-minute limit is untested.** The longest track was 50.5 minutes. The longest
+  track known to work since is 53.6 minutes, a chapter of *Order of the Phoenix* (Full Cast). A
+  29-hour, 1.69 GB track was uploaded once, before single-book transfers split long tracks, and
+  Yoto never finished transcoding it ([#232](https://github.com/O-Mutt/AudioYotoShelf/issues/232)).
 - **Yoto's bitrate does not follow the source.** A 729 kbps surround source came out at 65 kbps,
   lower than the 127 kbps stereo sources (73–96 kbps).
 
@@ -72,13 +76,19 @@ not greater than 0.
 because Yoto accepted Goblet of Fire tracks uploaded at up to 265 MB and stored them as at most
 23.2 MB. No upload larger than 265 MB has been tried, so whether Yoto refuses a single upload by
 size is not known; the rule rests on that evidence. One rule decides a track's pieces everywhere:
-`CardCapacityCalculator.ProjectedTrackCount` for the capacity projection, the playlist transfer's
-split (`PlaylistTransferOrchestrator.SplitIfNeededAsync`, which passes the track's duration and its
-size on disk), and the Auto grouping's "fits one track" test (`TrackPlanner`), so a book Auto merges
-is never split again. At 100 kbps a 60-minute track is about 43 MB, so with the default limits the
+`CardCapacityCalculator.ProjectedTrackCount` for the capacity projection, `TrackSplitter` (the one
+split both the playlist and the single-book transfer use), and the Auto grouping's "fits one track"
+test (`TrackPlanner`), so a book Auto merges is never split again. At 100 kbps a 60-minute track is about 43 MB, so with the default limits the
 60-minute limit is the one that splits a scanned track; the byte limit splits only unscanned tracks,
 or scanned ones if the limits are configured lower. A 50-minute, 260 MB source track is one card
 track, where the source-size rule made it three.
+
+**How a track is split.** `TrackSplitter` cuts a track into the fewest equal pieces that fit, in one
+ffmpeg pass at explicit times (`-segment_times`), so it always gives exactly the pieces it planned:
+a 1742-minute track becomes 30 pieces of about 58 minutes. Every kind of transfer titles them
+`<track title> - Part k of N` (`TrackPieces.Title`). If ffmpeg gives fewer pieces, the file is shorter
+than the length Audiobookshelf reports, and the transfer fails asking for a rescan rather than
+naming pieces wrongly.
 
 **Unscanned tracks in a playlist transfer.** A split needs a length to divide, and an unscanned
 track's is 0, so before deciding its pieces the playlist transfer reads the downloaded file's real
@@ -133,10 +143,28 @@ the Docker image the system temp folder is shared with other programs.
 
 A book sent on its own (the book page, "One card per book" on a series page, a batch, or a retry)
 gets the same check as a playlist, built from the tracks that transfer uploads: one per audio file,
-one per chapter of a single-file book, or the whole file. It does not split tracks to the
-per-track limits, so the check counts each of those tracks once (`splitTracks: false`), where a
-playlist counts the pieces it will split into. The card total is the same estimate as for a
-playlist.
+one per chapter of a single-file book, or the whole file. Any of those tracks over the per-track
+limits is split, so the check counts the pieces, as for a playlist. The card total is the same
+estimate as for a playlist.
+
+**Split tracks** ([#232](https://github.com/O-Mutt/AudioYotoShelf/issues/232)). When the transfer
+builds its track list, a track whose length Audiobookshelf reports and that is over the limits
+becomes one `TrackMapping` per piece, before anything is downloaded. A piece keeps its source's
+inode and chapter index, carries `PartNumber` and `PartCount` (migration `AddTrackMappingParts`;
+both null for a whole track), and its `StartTime`/`EndTime` are its own span of the source. Each
+piece is its own chapter on the card, titled `<chapter title> - Part k of N`; the pieces of a chapter
+share its icon. At upload, the first piece still to send has its source downloaded (or, in a
+single-file book, its chapter cut), split into all its pieces in one pass, and the source deleted;
+the pieces are deleted when the upload phase ends. A piece already on Yoto from an earlier attempt
+is matched by its span and not sent again (see
+[transfer-retry-resilience.md](transfer-retry-resilience.md)); when every piece of a source is, the
+source is not downloaded. A track Audiobookshelf has not scanned (length 0) has no length to divide
+when the list is built, so it is uploaded whole; the capacity check counts it by its source size, so
+it counts at least as many pieces as are uploaded.
+
+The book page says before sending which tracks will be split, from `trackSplits` on
+`GET /api/libraries/items/{id}` (`BookCapacity.Splits`): "Track 2 (29h 2m) will be split into 30
+parts to fit Yoto's per-track limit."
 
 Unless the person chooses to send it anyway (below), a book over the limits is never downloaded:
 
@@ -172,5 +200,5 @@ book" never sends an oversized book; send it from its book page instead.
 - Whether Yoto refuses a single upload by size. Uploads of up to 265 MB were accepted; nothing
   larger has been tried. The app sends a high-bitrate track of any size as one upload when its
   duration fits ([#121](https://github.com/O-Mutt/AudioYotoShelf/issues/121)).
-- Whether Yoto enforces the 60-minute per-track limit. A single-book transfer uploads a chapter
-  longer than that as one track.
+- Whether Yoto enforces the 60-minute per-track limit. Every transfer splits at the configured
+  limit, so the app never has to find out; 53.6 minutes is the longest track known to work.

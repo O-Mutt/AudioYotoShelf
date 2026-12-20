@@ -18,7 +18,7 @@ namespace AudioYotoShelf.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -443,6 +443,12 @@ namespace AudioYotoShelf.Infrastructure.Migrations
 
                     b.Property<Guid?>("GeneratedIconId")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("PartCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PartNumber")
+                        .HasColumnType("integer");
 
                     b.Property<double>("StartTime")
                         .HasColumnType("double precision");
