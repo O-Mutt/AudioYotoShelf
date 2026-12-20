@@ -134,7 +134,12 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
         })
       if (path === '/api/libraries/series/s1') return json(200, SAMPLE_SERIES[0])
       if (path === '/api/libraries/items/b1')
-        return json(200, { item: SAMPLE_BOOKS[0], ageSuggestion: null, existingTransfer: null })
+        return json(200, {
+          item: SAMPLE_BOOKS[0],
+          ageSuggestion: null,
+          trackSplits: [],
+          existingTransfer: null,
+        })
     }
 
     if (path.startsWith('/api/libraries/library/')) {

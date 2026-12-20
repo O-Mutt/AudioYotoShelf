@@ -41,6 +41,7 @@ test('Book detail: Back and Reset to suggested show the yoto-blue outline', asyn
             reason: 'Middle grade',
             signals: [],
           },
+          trackSplits: [],
           existingTransfer: null,
         },
       }),
