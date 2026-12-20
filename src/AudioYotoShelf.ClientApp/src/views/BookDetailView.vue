@@ -242,6 +242,16 @@ async function queueTransfer(allowOversized: boolean) {
             <span>{{ countText(book.item.media?.numChapters ?? 0, 'chapter') }}</span>
             <span>{{ countText(book.item.media?.numAudioFiles ?? 0, 'file') }}</span>
           </div>
+          <ul
+            v-if="book.trackSplits.length"
+            data-test="track-splits"
+            class="text-sm text-gray-600 space-y-1"
+          >
+            <li v-for="split in book.trackSplits" :key="split.trackNumber">
+              Track {{ split.trackNumber }} ({{ formatDuration(split.durationSeconds) }}) will be
+              split into {{ split.parts }} parts to fit Yoto's per-track limit.
+            </li>
+          </ul>
 
           <!-- Series info -->
           <div v-if="metadata?.series?.length" class="flex flex-wrap items-center gap-2 pt-1">

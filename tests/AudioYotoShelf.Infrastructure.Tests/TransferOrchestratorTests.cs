@@ -71,6 +71,7 @@ public partial class TransferOrchestratorTests : IDisposable
         db ?? _db, _absService.Object, _yotoService.Object,
         _iconService.Object, _ageService.Object,
         _chapterExtractor.Object,
+        new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
         new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()),
         _notifier.Object, configuration,
         _metrics,
@@ -140,6 +141,18 @@ public partial class TransferOrchestratorTests : IDisposable
                 _extractedChapterFiles.Add(path);
                 return path;
             });
+
+        // One fresh file per piece, as ffmpeg's segment muxer writes.
+        _chapterExtractor.Setup(s => s.SplitAtAsync(
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
+                (IReadOnlyList<string>)Enumerable.Range(0, points.Count + 1).Select(_ =>
+                {
+                    var path = Path.Combine(Path.GetTempPath(), $"test_segment_{Guid.NewGuid():N}.m4a");
+                    File.WriteAllBytes(path, new byte[100]);
+                    _extractedChapterFiles.Add(path);
+                    return path;
+                }).ToList());
     }
 
     private async Task<UserConnection> SeedUserAsync()

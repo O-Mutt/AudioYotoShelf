@@ -178,7 +178,7 @@ public partial class TransferOrchestratorTests
         refusal!.Message.Should().StartWith("\"Big Book\" is larger than one Yoto card");
         refusal.Capacity.WithinLimits.Should().BeFalse();
         refusal.Capacity.ExceedsBytes.Should().BeTrue();
-        refusal.Capacity.Tracks.Should().Be(3);
+        refusal.Capacity.Tracks.Should().Be(15, "each 5-hour file is split into five one-hour pieces");
     }
 
     [Fact]

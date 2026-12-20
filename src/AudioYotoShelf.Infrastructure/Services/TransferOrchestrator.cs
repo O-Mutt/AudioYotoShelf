@@ -22,6 +22,7 @@ public class TransferOrchestrator(
     IIconGenerationService iconService,
     IAgeSuggestionService ageService,
     IChapterExtractor chapterExtractor,
+    ITrackSplitter splitter,
     ITrackPlanner planner,
     ICardCapacityCalculator calculator,
     ITransferProgressNotifier notifier,
@@ -468,6 +469,26 @@ public class TransferOrchestrator(
             return earlier;
         }
 
+        // A track over the per-track limits becomes one mapping per piece now, before anything is
+        // downloaded, so each piece that reaches Yoto is saved as it goes and a retry skips it.
+        List<TrackMapping> Pieces(TrackMapping whole)
+        {
+            var spans = splitter.Plan(whole.StartTime, whole.EndTime);
+            if (spans.Count == 1) return [whole];
+            return spans.Select(span => new TrackMapping
+            {
+                CardTransferId = whole.CardTransferId,
+                AbsFileIno = whole.AbsFileIno,
+                ChapterTitle = whole.ChapterTitle,
+                ChapterIndex = whole.ChapterIndex,
+                StartTime = span.Start,
+                EndTime = span.End,
+                FileSizeBytes = whole.FileSizeBytes / span.Count,
+                PartNumber = span.Part,
+                PartCount = span.Count
+            }).ToList();
+        }
+
         if (media.NumAudioFiles > 1)
         {
             // Multi-file book: each audio file = one track
@@ -486,7 +507,7 @@ public class TransferOrchestrator(
                     FileSizeBytes = audioFile.Size
                 };
 
-                mappings.Add(Track(mapping));
+                mappings.AddRange(Pieces(mapping).Select(Track));
             }
         }
         else if (media.Chapters.Length > 0 && media.AudioFiles.Length == 1)
@@ -502,12 +523,24 @@ public class TransferOrchestrator(
             for (int i = 0; i < media.Chapters.Length; i++)
             {
                 var chapter = media.Chapters[i];
-                var finished = FinishedEarlier($"{singleFile.Ino}:ch{i}", chapter.Start, chapter.End);
-                if (finished is not null)
+                var planned = Pieces(new TrackMapping
                 {
-                    finished.ChapterTitle = chapter.Title;
-                    finished.ChapterIndex = i;
-                    mappings.Add(finished);
+                    CardTransferId = transfer.Id,
+                    AbsFileIno = $"{singleFile.Ino}:ch{i}",
+                    ChapterTitle = chapter.Title,
+                    ChapterIndex = i,
+                    StartTime = chapter.Start,
+                    EndTime = chapter.End
+                });
+                var finished = planned.Select(p => FinishedEarlier(p.AbsFileIno, p.StartTime, p.EndTime)).ToList();
+                foreach (var done in finished.OfType<TrackMapping>())
+                {
+                    done.ChapterTitle = chapter.Title;
+                    done.ChapterIndex = i;
+                }
+                if (finished.All(f => f is not null))
+                {
+                    mappings.AddRange(finished!);
                     continue;
                 }
 
@@ -521,24 +554,26 @@ public class TransferOrchestrator(
                 transfer.ProgressPercent = CutPhaseStart + (UploadPhaseStart - CutPhaseStart) * i / media.Chapters.Length;
                 await NotifyAsync(transfer, $"Cutting chapter {i + 1} of {media.Chapters.Length}", ct);
 
+                // A chapter over the per-track limits is cut whole here and split into its pieces when
+                // they are uploaded, the same way as a long file.
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
                     tempInputPath, chapter.Start, chapter.End, "m4a", ct);
 
                 chapterPaths[i] = chapterPath;
+                var chapterBytes = new FileInfo(chapterPath).Length;
 
-                var mapping = new TrackMapping
+                for (var k = 0; k < planned.Count; k++)
                 {
-                    CardTransferId = transfer.Id,
-                    AbsFileIno = $"{singleFile.Ino}:ch{i}",
-                    ChapterTitle = chapter.Title,
-                    ChapterIndex = i,
-                    StartTime = chapter.Start,
-                    EndTime = chapter.End,
-                    FileSizeBytes = new FileInfo(chapterPath).Length
-                };
-
-                db.TrackMappings.Add(mapping);
-                mappings.Add(mapping);
+                    if (finished[k] is { } done)
+                    {
+                        mappings.Add(done);
+                        continue;
+                    }
+                    var piece = planned[k];
+                    piece.FileSizeBytes = chapterBytes / planned.Count;
+                    db.TrackMappings.Add(piece);
+                    mappings.Add(piece);
+                }
             }
         }
         else
@@ -555,7 +590,7 @@ public class TransferOrchestrator(
                 EndTime = singleFile.Duration,
                 FileSizeBytes = singleFile.Size
             };
-            mappings.Add(Track(mapping));
+            mappings.AddRange(Pieces(mapping).Select(Track));
         }
 
         db.TrackMappings.RemoveRange(previous.Where(tm => !kept.Contains(tm.Id)));
@@ -565,6 +600,23 @@ public class TransferOrchestrator(
 
     internal async Task UploadTracksAsync(
         string yotoAccessToken, List<TrackMapping> mappings, Dictionary<int, string> chapterPaths,
+        CardTransfer transfer, CancellationToken ct)
+    {
+        // The pieces of each split source, keyed by source: cut in one pass when the first of them is needed.
+        var pieceFiles = new Dictionary<(string FileIno, int ChapterIndex), IReadOnlyList<string>>();
+        try
+        {
+            await UploadEachTrackAsync(yotoAccessToken, mappings, chapterPaths, pieceFiles, transfer, ct);
+        }
+        finally
+        {
+            DeleteFiles(pieceFiles.Values.SelectMany(p => p));
+        }
+    }
+
+    private async Task UploadEachTrackAsync(
+        string yotoAccessToken, List<TrackMapping> mappings, Dictionary<int, string> chapterPaths,
+        Dictionary<(string FileIno, int ChapterIndex), IReadOnlyList<string>> pieceFiles,
         CardTransfer transfer, CancellationToken ct)
     {
         var user = await db.UserConnections.FindAsync([transfer.UserConnectionId], ct)!;
@@ -579,6 +631,34 @@ public class TransferOrchestrator(
             if (update == lastReported) return;
             lastReported = update;
             _ = NotifyAsync(transfer, step, CancellationToken.None, update);
+        }
+
+        async Task<string> PieceFileAsync(int index)
+        {
+            var key = (mapping.AbsFileIno, mapping.ChapterIndex);
+            if (!pieceFiles.TryGetValue(key, out var pieces))
+            {
+                string source;
+                if (chapterPaths.TryGetValue(mapping.ChapterIndex, out var chapterPath) && File.Exists(chapterPath))
+                {
+                    source = chapterPath;
+                }
+                else
+                {
+                    source = Path.Combine(TempDir, $"{TempFilePrefix(transfer.Id)}_track{index}.tmp");
+                    ReportTrack(TrackPhase.Downloading, null, $"Downloading track {index + 1}/{mappings.Count} from Audiobookshelf…");
+                    await DownloadToFileAsync(user!, transfer.AbsLibraryItemId, mapping.AbsFileIno, source, transfer, null, ct);
+                }
+
+                var siblings = mappings.Where(m => (m.AbsFileIno, m.ChapterIndex) == key && m.PartCount == mapping.PartCount).ToList();
+                var duration = siblings.Max(m => m.EndTime) - siblings.Min(m => m.StartTime);
+                ReportTrack(TrackPhase.Downloading, null, $"Splitting track {index + 1}/{mappings.Count} into {mapping.PartCount} parts…");
+                var split = await splitter.SplitAsync(source, duration, mapping.ChapterTitle, mapping.PartCount!.Value, ct);
+                pieces = split.Select(p => p.Path).ToList();
+                pieceFiles[key] = pieces;
+                DeleteFiles([source]);
+            }
+            return pieces[mapping.PartNumber!.Value - 1];
         }
 
         for (int i = 0; i < mappings.Count; i++)
@@ -600,8 +680,11 @@ public class TransferOrchestrator(
             // Check for existing SHA256 deduplication.
             // Scoped to the same user connection: Yoto media (yoto:#sha) is account-scoped and
             // AbsFileIno (inode) can collide across different Audiobookshelf servers.
+            // The span matters too: every piece of a split file shares the file's inode.
             var existing = await db.TrackMappings
                 .Where(tm => tm.AbsFileIno == mapping.AbsFileIno &&
+                             tm.StartTime == mapping.StartTime &&
+                             tm.EndTime == mapping.EndTime &&
                              tm.YotoTranscodedSha256 != null &&
                              tm.Id != mapping.Id &&
                              tm.CardTransfer.UserConnectionId == transfer.UserConnectionId)
@@ -628,7 +711,14 @@ public class TransferOrchestrator(
             long contentLength;
             string contentType;
 
-            if (chapterPaths.TryGetValue(mapping.ChapterIndex, out var chapterPath) && File.Exists(chapterPath))
+            if (mapping.PartNumber is not null)
+            {
+                var piecePath = await PieceFileAsync(i);
+                audioStream = File.OpenRead(piecePath);
+                contentLength = new FileInfo(piecePath).Length;
+                contentType = "audio/mp4";
+            }
+            else if (chapterPaths.TryGetValue(mapping.ChapterIndex, out var chapterPath) && File.Exists(chapterPath))
             {
                 audioStream = File.OpenRead(chapterPath);
                 contentLength = new FileInfo(chapterPath).Length;
@@ -794,12 +884,12 @@ public class TransferOrchestrator(
 
             chapters.Add(new YotoChapter(
                 Key: (i + 1).ToString("D2"),
-                Title: mapping.ChapterTitle,
+                Title: mapping.DisplayTitle,
                 Tracks:
                 [
                     new YotoTrack(
                         Key: $"{(i + 1):D2}01",
-                        Title: mapping.ChapterTitle,
+                        Title: mapping.DisplayTitle,
                         TrackUrl: mapping.YotoTrackUrl ?? "",
                         // What Yoto actually transcoded to, not what we declared on upload — a mismatch
                         // (declaring "aac" for audio Yoto kept as opus) plays for a couple of seconds
@@ -1112,8 +1202,8 @@ public class TransferOrchestrator(
         t.YotoCardId,
         t.CreatedAt,
         t.CompletedAt,
-        t.TrackMappings.Select(tm => new TrackMappingResponse(
-            tm.Id, tm.ChapterTitle, tm.ChapterIndex,
+        t.TrackMappings.OrderBy(tm => tm.ChapterIndex).ThenBy(tm => tm.StartTime).Select(tm => new TrackMappingResponse(
+            tm.Id, tm.DisplayTitle, tm.ChapterIndex,
             tm.EndTime - tm.StartTime, tm.IsUploaded,
             tm.GeneratedIcon?.YotoIconUrl)).ToArray(),
         t.AbsSeriesId,

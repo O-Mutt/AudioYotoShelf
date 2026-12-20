@@ -1,3 +1,5 @@
+using AudioYotoShelf.Core.Services;
+
 namespace AudioYotoShelf.Core.Entities;
 
 /// <summary>
@@ -17,6 +19,15 @@ public class TrackMapping : BaseEntity
     public double EndTime { get; set; }
     public long FileSizeBytes { get; set; }
 
+    /// <summary>
+    /// Which piece of its source this is, when the source is over the per-track limits and is cut into
+    /// <see cref="PartCount"/> pieces; null for a track uploaded whole. A piece's
+    /// <see cref="StartTime"/>/<see cref="EndTime"/> are its own span of the source, which is how a retry
+    /// tells the pieces apart.
+    /// </summary>
+    public int? PartNumber { get; set; }
+    public int? PartCount { get; set; }
+
     // Yoto target reference
     public string? YotoUploadId { get; set; }
     public string? YotoTranscodedSha256 { get; set; }
@@ -31,6 +42,11 @@ public class TrackMapping : BaseEntity
     // Icon for this chapter
     public Guid? GeneratedIconId { get; set; }
     public GeneratedIcon? GeneratedIcon { get; set; }
+
+    /// <summary>The title on the card: the chapter's own, or "Chapter - Part k of N" for a piece of one.</summary>
+    public string DisplayTitle => PartNumber is { } part && PartCount is { } count
+        ? TrackPieces.Title(ChapterTitle, part, count)
+        : ChapterTitle;
 
     public bool IsUploaded => !string.IsNullOrEmpty(YotoTranscodedSha256);
 }

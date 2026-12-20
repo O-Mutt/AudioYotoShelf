@@ -1,3 +1,4 @@
+using System.Globalization;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -76,19 +77,26 @@ public class FfmpegChapterExtractor(
         }
     }
 
-    public async Task<IReadOnlyList<string>> SplitAsync(
-        string inputFilePath, double segmentSeconds, string outputFormat = "m4a", CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> SplitAtAsync(
+        string inputFilePath, IReadOnlyList<double> splitPoints, string outputFormat = "m4a", CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(inputFilePath, nameof(inputFilePath));
         if (!File.Exists(inputFilePath))
             throw new FileNotFoundException("Input audio file not found", inputFilePath);
-        if (segmentSeconds <= 0)
-            throw new ArgumentException("Segment length must be positive", nameof(segmentSeconds));
+        ArgumentNullException.ThrowIfNull(splitPoints);
+        if (splitPoints.Count == 0)
+            throw new ArgumentException("At least one split point is needed", nameof(splitPoints));
+        if (splitPoints[0] <= 0 || splitPoints.Zip(splitPoints.Skip(1)).Any(p => p.Second <= p.First))
+            throw new ArgumentException("Split points must be positive and ascending", nameof(splitPoints));
 
         var token = Guid.NewGuid().ToString("N");
         var pattern = Path.Combine(Path.GetTempPath(), $"segment_{token}_%03d.{outputFormat}");
 
-        var args = FormattableString.Invariant($"-i \"{inputFilePath}\" -f segment -segment_time {segmentSeconds:F3} ") +
+        // Explicit times rather than one -segment_time: a fixed length adds a sliver of a segment
+        // whenever the file runs a little past the length Audiobookshelf reported, and a transfer
+        // needs exactly the pieces it planned.
+        var times = string.Join(',', splitPoints.Select(p => p.ToString("F3", CultureInfo.InvariantCulture)));
+        var args = $"-i \"{inputFilePath}\" -f segment -segment_times {times} " +
                    $"-c copy -reset_timestamps 1 -y \"{pattern}\"";
         await RunFfmpegAsync(args, "split", TimeoutForFiles([inputFilePath]),
             () => Directory.GetFiles(Path.GetTempPath(), $"segment_{token}_*"), ct);
