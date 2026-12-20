@@ -14,6 +14,18 @@ public class FfmpegChapterExtractor(
     /// </summary>
     private const double LowestBytesPerSecond = 32_000 / 8.0;
 
+    /// <summary>
+    /// Stereo AAC at 128 kbps. Yoto stores audio at about 65 to 96 kbps and its players are stereo, so
+    /// a 5.1 or Atmos source loses nothing audible.
+    /// </summary>
+    private const string StereoAac = "-c:a aac -b:a 128k";
+
+    /// <summary>The ffmpeg codec options for one input, and whether they re-encode, which is far slower than a copy.</summary>
+    private sealed record AudioCodecOptions(string Arguments, bool Reencodes);
+
+    /// <summary>What ffprobe reports about a file: its length and its first audio stream.</summary>
+    private sealed record AudioProbe(double? DurationSeconds, string? Codec, int? Channels);
+
     public async Task<string> ExtractChapterAsync(
         string inputFilePath, double startSeconds, double endSeconds,
         string outputFormat = "m4a", CancellationToken ct = default)
@@ -30,12 +42,22 @@ public class FfmpegChapterExtractor(
             Path.GetTempPath(),
             $"chapter_{Guid.NewGuid():N}.{outputFormat}");
 
-        // ffmpeg parses a decimal point only; the current culture must not turn 12.500 into 12,500.
-        var args = FormattableString.Invariant(
-            $"-i \"{inputFilePath}\" -ss {startSeconds:F3} -to {endSeconds:F3} -c copy -y \"{outputPath}\"");
+        var codec = await CodecOptionsAsync(inputFilePath, outputFormat, ct);
 
-        // -ss after -i reads the input from its start, so the run reads endSeconds of audio, not the chapter's length.
-        await RunFfmpegAsync(args, "chapter extraction", timeouts.FfmpegTimeoutFor(endSeconds), () => [outputPath], ct);
+        // ffmpeg parses a decimal point only; the current culture must not turn 12.500 into 12,500.
+        // A copy seeks after -i, reading the input from its start, so it reads endSeconds of audio. A
+        // re-encode would decode all of that too, once per chapter, so it seeks before -i and decodes
+        // only the chapter.
+        var (args, audioRead) = codec.Reencodes
+            ? (FormattableString.Invariant(
+                $"-ss {startSeconds:F3} -i \"{inputFilePath}\" -t {endSeconds - startSeconds:F3} {codec.Arguments} -y \"{outputPath}\""),
+               endSeconds - startSeconds)
+            : (FormattableString.Invariant(
+                $"-i \"{inputFilePath}\" -ss {startSeconds:F3} -to {endSeconds:F3} {codec.Arguments} -y \"{outputPath}\""),
+               endSeconds);
+
+        await RunFfmpegAsync(args, "chapter extraction", timeouts.FfmpegTimeoutFor(audioRead, codec.Reencodes),
+            () => [outputPath], ct);
 
         logger.LogInformation("Chapter extracted to {OutputPath} ({Size} bytes)",
             outputPath, new FileInfo(outputPath).Length);
@@ -67,8 +89,10 @@ public class FfmpegChapterExtractor(
             // Inside the try: a write that fails or is cancelled partway still leaves a file to delete.
             await File.WriteAllTextAsync(listPath, listContent, ct);
 
-            var args = $"-f concat -safe 0 -i \"{listPath}\" -c copy -y \"{outputPath}\"";
-            await RunFfmpegAsync(args, "concatenation", TimeoutForFiles(inputFilePaths), () => [outputPath], ct);
+            // The concat demuxer needs every input in the same codec, so the first one stands for all.
+            var codec = await CodecOptionsAsync(inputFilePaths[0], outputFormat, ct);
+            var args = $"-f concat -safe 0 -i \"{listPath}\" {codec.Arguments} -y \"{outputPath}\"";
+            await RunFfmpegAsync(args, "concatenation", TimeoutForFiles(inputFilePaths, codec.Reencodes), () => [outputPath], ct);
             return outputPath;
         }
         finally
@@ -96,9 +120,10 @@ public class FfmpegChapterExtractor(
         // whenever the file runs a little past the length Audiobookshelf reported, and a transfer
         // needs exactly the pieces it planned.
         var times = string.Join(',', splitPoints.Select(p => p.ToString("F3", CultureInfo.InvariantCulture)));
-        var args = $"-i \"{inputFilePath}\" -f segment -segment_times {times} " +
-                   $"-c copy -reset_timestamps 1 -y \"{pattern}\"";
-        await RunFfmpegAsync(args, "split", TimeoutForFiles([inputFilePath]),
+        var codec = await CodecOptionsAsync(inputFilePath, outputFormat, ct);
+        var args = $"-i \"{inputFilePath}\" {codec.Arguments} -f segment -segment_times {times} " +
+                   $"-reset_timestamps 1 -y \"{pattern}\"";
+        await RunFfmpegAsync(args, "split", TimeoutForFiles([inputFilePath], codec.Reencodes),
             () => Directory.GetFiles(Path.GetTempPath(), $"segment_{token}_*"), ct);
 
         var segments = Directory
@@ -115,8 +140,30 @@ public class FfmpegChapterExtractor(
     private static string TempPath(string outputFormat) =>
         Path.Combine(Path.GetTempPath(), $"audio_{Guid.NewGuid():N}.{outputFormat}");
 
-    private TimeSpan TimeoutForFiles(IEnumerable<string> paths) =>
-        timeouts.FfmpegTimeoutFor(paths.Sum(p => new FileInfo(p).Length) / LowestBytesPerSecond);
+    private TimeSpan TimeoutForFiles(IEnumerable<string> paths, bool reencode) =>
+        timeouts.FfmpegTimeoutFor(paths.Sum(p => new FileInfo(p).Length) / LowestBytesPerSecond, reencode);
+
+    /// <summary>
+    /// Only the first audio stream is kept, so cover art and data tracks never reach the output. It is
+    /// copied when the output can hold its codec. ffmpeg writes .m4a, .m4b and .mp4 with muxers that hold
+    /// AAC and ALAC but not E-AC-3 (Dolby Atmos), MP3 or Opus, so any other codec, or one ffprobe can't
+    /// name, is re-encoded to stereo AAC (#234).
+    /// </summary>
+    private async Task<AudioCodecOptions> CodecOptionsAsync(string inputFilePath, string outputFormat, CancellationToken ct)
+    {
+        if (outputFormat.ToLowerInvariant() is not ("m4a" or "m4b" or "mp4"))
+            return new AudioCodecOptions("-map 0:a:0 -c copy", Reencodes: false);
+
+        var probe = await ProbeAsync(inputFilePath, ct);
+        if (probe?.Codec is "aac" or "alac")
+            return new AudioCodecOptions("-map 0:a:0 -c copy", Reencodes: false);
+
+        logger.LogInformation("Re-encoding {File} to stereo AAC: .{Format} can't hold its {Codec} audio",
+            inputFilePath, outputFormat, probe?.Codec ?? "unknown");
+        // Mono stays mono; only more channels than the players have are folded down.
+        var downmix = probe?.Channels is null or > 2 ? " -ac 2" : "";
+        return new AudioCodecOptions($"-map 0:a:0 {StereoAac}{downmix}", Reencodes: true);
+    }
 
     private async Task RunFfmpegAsync(
         string args, string operation, TimeSpan timeout, Func<IEnumerable<string>> outputFiles, CancellationToken ct)
@@ -177,23 +224,50 @@ public class FfmpegChapterExtractor(
     public async Task<double?> ProbeDurationAsync(string filePath, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(filePath, nameof(filePath));
+        return (await ProbeAsync(filePath, ct))?.DurationSeconds;
+    }
+
+    /// <summary>
+    /// One ffprobe run for a file's length and its first audio stream's codec and channels, or null when
+    /// ffprobe can't read the file. A value ffprobe can't give ("N/A") is null.
+    /// </summary>
+    private async Task<AudioProbe?> ProbeAsync(string filePath, CancellationToken ct)
+    {
         try
         {
             var result = await processRunner.RunAsync(
                 "ffprobe",
-                $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{filePath}\"",
+                "-v error -select_streams a:0 -show_entries stream=codec_name,channels:format=duration " +
+                $"-of default=noprint_wrappers=1 \"{filePath}\"",
                 captureStandardError: true, timeouts.FfmpegTimeoutFloor, ct);
 
-            // ffprobe prints "N/A" for a stream it can't time, which is as good as no answer here.
-            if (result.ExitCode == 0 &&
-                double.TryParse(result.StandardOutput.Trim(), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out var seconds) &&
-                seconds > 0 && double.IsFinite(seconds))
-                return seconds;
+            if (result.ExitCode != 0)
+            {
+                logger.LogWarning("ffprobe could not read {File} (exit {ExitCode}): {Error}",
+                    filePath, result.ExitCode, result.StandardError.Trim());
+                return null;
+            }
 
-            logger.LogWarning("ffprobe could not read the duration of {File} (exit {ExitCode}): {Error}",
-                filePath, result.ExitCode, result.StandardError.Trim());
-            return null;
+            var values = result.StandardOutput
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(line => line.Split('=', 2))
+                .Where(pair => pair.Length == 2)
+                .GroupBy(pair => pair[0])
+                .ToDictionary(g => g.Key, g => g.First()[1]);
+
+            double? duration = values.TryGetValue("duration", out var d) &&
+                               double.TryParse(d, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) &&
+                               seconds > 0 && double.IsFinite(seconds)
+                ? seconds
+                : null;
+            int? channels = values.TryGetValue("channels", out var c) && int.TryParse(c, CultureInfo.InvariantCulture, out var n)
+                ? n
+                : null;
+            var codec = values.TryGetValue("codec_name", out var name) && name is not ("" or "N/A") ? name : null;
+
+            if (duration is null)
+                logger.LogWarning("ffprobe could not read the duration of {File}", filePath);
+            return new AudioProbe(duration, codec, channels);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

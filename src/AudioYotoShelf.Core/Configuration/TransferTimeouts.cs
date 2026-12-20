@@ -16,10 +16,17 @@ public class TransferTimeouts
     public TimeSpan FfmpegTimeoutFloor { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// Time an ffmpeg run gets per hour of audio it reads, when that is more than the floor. ffmpeg
-    /// only copies streams here, so a run takes seconds per hour of audio; this is a hang bound.
+    /// Time an ffmpeg run that copies the audio gets per hour of audio it reads, when that is more than
+    /// the floor. A copy takes seconds per hour of audio; this is a hang bound.
     /// </summary>
     public TimeSpan FfmpegTimeoutPerAudioHour { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Time an ffmpeg run that re-encodes gets per hour of audio, when that is more than the floor.
+    /// Audio .m4a can't hold, such as E-AC-3, is re-encoded to AAC (#234), which runs at tens of times
+    /// real time on a small server rather than the thousands a copy does; this is a hang bound.
+    /// </summary>
+    public TimeSpan FfmpegReencodeTimeoutPerAudioHour { get; set; } = TimeSpan.FromMinutes(10);
 
     /// <summary>An active transfer or card send with no progress for this long is marked Failed.</summary>
     public TimeSpan StalledAfter { get; set; } = TimeSpan.FromMinutes(30);
@@ -30,11 +37,15 @@ public class TransferTimeouts
     /// </summary>
     public TimeSpan ProgressWriteInterval { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>The time ffmpeg gets for <paramref name="audioSeconds"/> of audio: the per-hour allowance, at least the floor.</summary>
-    public TimeSpan FfmpegTimeoutFor(double audioSeconds)
+    /// <summary>
+    /// The time ffmpeg gets for <paramref name="audioSeconds"/> of audio: the per-hour allowance for a copy,
+    /// or for a re-encode when <paramref name="reencode"/>, at least the floor.
+    /// </summary>
+    public TimeSpan FfmpegTimeoutFor(double audioSeconds, bool reencode = false)
     {
+        var perHour = reencode ? FfmpegReencodeTimeoutPerAudioHour : FfmpegTimeoutPerAudioHour;
         var scaled = double.IsFinite(audioSeconds) && audioSeconds > 0
-            ? FfmpegTimeoutPerAudioHour * (audioSeconds / 3600)
+            ? perHour * (audioSeconds / 3600)
             : TimeSpan.Zero;
         return scaled > FfmpegTimeoutFloor ? scaled : FfmpegTimeoutFloor;
     }
@@ -55,6 +66,7 @@ public class TransferTimeouts
         Positive(nameof(DownloadIdleTimeout), DownloadIdleTimeout);
         Positive(nameof(FfmpegTimeoutFloor), FfmpegTimeoutFloor);
         Positive(nameof(FfmpegTimeoutPerAudioHour), FfmpegTimeoutPerAudioHour);
+        Positive(nameof(FfmpegReencodeTimeoutPerAudioHour), FfmpegReencodeTimeoutPerAudioHour);
         Positive(nameof(StalledAfter), StalledAfter);
         Positive(nameof(ProgressWriteInterval), ProgressWriteInterval);
         if (StalledAfter <= ProgressWriteInterval)
