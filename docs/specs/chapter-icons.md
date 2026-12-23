@@ -1,6 +1,6 @@
 # Spec: chapter icons
 
-**Status:** Implemented (issue #248)
+**Status:** Implemented (issues #248, #252, #253)
 **Scope:** how a transfer finds the 16×16 icon for each chapter, what each lookup costs, and what
 happens when Gemini cannot be used.
 
@@ -19,8 +19,8 @@ things made that worse than it had to be:
 
 ## 2. Lookup order
 
-For each chapter, `TransferOrchestrator.GenerateIconsAsync` takes the first of these that gives an
-icon:
+For each chapter, `IconLookup` (used by `TransferOrchestrator.GenerateIconsAsync`) takes the first of
+these that gives an icon:
 
 1. **An icon already made for the same prompt**, in this run or stored from an earlier transfer by
    the same user (`GeneratedIcon.ContentHash`). Costs nothing.
@@ -30,7 +30,14 @@ icon:
 4. **When Gemini cannot be used** (section 5): the nearest public icon, however loose, then the
    book's own icon, then no icon.
 
-Each icon is saved as soon as it is found, so a transfer that stops keeps what it has made.
+Each icon is saved as soon as it is found, so a transfer that stops keeps what it has made. A failed
+save is an error, not a chapter without an icon, and a cancelled transfer stops at once.
+
+A playlist send (`PlaylistTransferOrchestrator`) asks `IconLookup` for one icon per book, with the same
+book prompt (`BuildBookIconPrompt`) and the same four steps. A book sent alone and in a playlist therefore
+shares one stored icon, a second send of the same playlist makes no Gemini call, and a book over the
+daily limit falls back as in section 5 without failing the send. Gemini stops for the rest of a card once
+section 5 applies, as in a single-book transfer.
 
 ## 3. Numbered chapters share one icon
 
@@ -117,8 +124,6 @@ asks Gemini for the book's icon again.
 ## 7. Not covered
 
 - The model and image size are unchanged.
-- The playlist send (`PlaylistTransferOrchestrator`) makes its own book icon and does not use this
-  lookup.
 - No signed-in call to `/media/displayIcons/user/yoto` has been made from this repository, and no card with
   a public icon has been tried (issue #250). The path, the `displayIcons` wrapper and the
   `yoto:#{mediaId}` form come from Yoto's documentation. If the call fails, transfers generate as before.
