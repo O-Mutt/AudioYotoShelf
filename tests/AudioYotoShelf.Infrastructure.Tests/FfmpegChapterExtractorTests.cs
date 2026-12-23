@@ -247,7 +247,7 @@ public class FfmpegChapterExtractorTests : IDisposable
 
         var call = _runner.Calls.Should().ContainSingle().Subject;
         call.FileName.Should().Be("ffmpeg");
-        call.Arguments.Should().Be($"-i \"{input}\" -ss 12.500 -to 300.250 -map 0:a:0 -c copy -y \"{output}\"");
+        call.Arguments.Should().Be($"-progress pipe:1 -nostats -i \"{input}\" -ss 12.500 -to 300.250 -map 0:a:0 -c copy -y \"{output}\"");
         call.CaptureStandardError.Should().BeTrue();
     }
 
@@ -266,7 +266,7 @@ public class FfmpegChapterExtractorTests : IDisposable
 
         _runner.Probes.Should().ContainSingle().Which.Arguments.Should().EndWith($"\"{input}\"");
         _runner.Calls.Should().ContainSingle().Which.Arguments.Should().Be(
-            $"-ss 2289.906 -i \"{input}\" -t 2393.186 -map 0:a:0 -c:a aac -b:a 128k -ac 2 -y \"{output}\"");
+            $"-progress pipe:1 -nostats -ss 2289.906 -i \"{input}\" -t 2393.186 -map 0:a:0 -c:a aac -b:a 128k -ac 2 -y \"{output}\"");
     }
 
     [Fact]
@@ -356,7 +356,7 @@ public class FfmpegChapterExtractorTests : IDisposable
         await _sut.SplitAtAsync(input, [3600]);
 
         _runner.Calls.Single().Arguments.Should().Be(
-            $"-i \"{input}\" -map 0:a:0 -c:a aac -b:a 128k -ac 2 -f segment -segment_times 3600.000 -reset_timestamps 1 -y \"{pattern}\"");
+            $"-progress pipe:1 -nostats -i \"{input}\" -map 0:a:0 -c:a aac -b:a 128k -ac 2 -f segment -segment_times 3600.000 -reset_timestamps 1 -y \"{pattern}\"");
     }
 
     [Fact]
@@ -410,7 +410,7 @@ public class FfmpegChapterExtractorTests : IDisposable
         FfmpegWritesItsOutputFile();
         using var cts = new CancellationTokenSource();
 
-        await _sut.ExtractChapterAsync(NewInputFile(), 0, 60, "m4a", cts.Token);
+        await _sut.ExtractChapterAsync(NewInputFile(), 0, 60, "m4a", ct: cts.Token);
 
         _runner.Calls.Single().Token.Should().Be(cts.Token);
     }
@@ -459,7 +459,7 @@ public class FfmpegChapterExtractorTests : IDisposable
 
         var call = _runner.Calls.Should().ContainSingle().Subject;
         call.FileName.Should().Be("ffmpeg");
-        call.Arguments.Should().Be($"-f concat -safe 0 -i \"{listPath}\" -map 0:a:0 -c copy -y \"{output}\"");
+        call.Arguments.Should().Be($"-progress pipe:1 -nostats -f concat -safe 0 -i \"{listPath}\" -map 0:a:0 -c copy -y \"{output}\"");
         call.CaptureStandardError.Should().BeTrue();
         listContent.Should().Be($"file '{first}'\nfile '{second}'");
         AssertIsTempFile(output, "audio", "mp3");
@@ -566,7 +566,7 @@ public class FfmpegChapterExtractorTests : IDisposable
         var call = _runner.Calls.Should().ContainSingle().Subject;
         call.FileName.Should().Be("ffmpeg");
         call.Arguments.Should().Be(
-            $"-i \"{input}\" -map 0:a:0 -c copy -f segment -segment_times 90.500,181.000 -reset_timestamps 1 -y \"{pattern}\"");
+            $"-progress pipe:1 -nostats -i \"{input}\" -map 0:a:0 -c copy -f segment -segment_times 90.500,181.000 -reset_timestamps 1 -y \"{pattern}\"");
         call.CaptureStandardError.Should().BeTrue();
         Path.GetDirectoryName(pattern).Should().Be(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
         Path.GetFileName(pattern).Should().MatchRegex("^segment_[0-9a-f]{32}_%03d\\.m4a$");
@@ -871,6 +871,206 @@ public class FfmpegChapterExtractorTests : IDisposable
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    // =========================================================================
+    // Progress (#241): ffmpeg's -progress output, read while it runs
+    // =========================================================================
+
+    private sealed class Reports : IProgress<FfmpegProgress>
+    {
+        public List<FfmpegProgress> Seen { get; } = [];
+        public void Report(FfmpegProgress value) => Seen.Add(value);
+    }
+
+    private static string[] OutputTimes(params string[] microseconds) =>
+        microseconds.SelectMany(t => new[] { $"out_time_us={t}", $"out_time={t}", "speed=10x", "progress=continue" }).ToArray();
+
+    [Fact]
+    public async Task ExtractChapterAsync_AsksFfmpegForProgressOnStandardOutputAndNoStatsOnStandardError()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+
+        await _sut.ExtractChapterAsync(input, 0, 60, "m4a", new Reports());
+
+        _runner.Calls.Single().Arguments.Should().StartWith("-progress pipe:1 -nostats -i ");
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_ReportsHowFarTheChapterGotEachTimeTheOutputTimeAdvances()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        // 60 s chapter. out_time_ms is microseconds like out_time_us, and ffmpeg prints both.
+        _runner.OutputLines.AddRange(OutputTimes("15000000", "30000000", "60000000"));
+        var reports = new Reports();
+
+        await _sut.ExtractChapterAsync(input, 100, 160, "m4a", reports);
+
+        reports.Seen.Should().Equal(
+            new FfmpegProgress(0.25, false), new FfmpegProgress(0.5, false), new FfmpegProgress(1.0, false));
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_FfmpegThatPrintsTheSameTimeOrNoTimeAgain_ReportsNothingMore()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        // A stuck ffmpeg keeps printing its progress block; only a later output time is progress.
+        _runner.OutputLines.AddRange(
+        [
+            "out_time_us=N/A", "out_time_ms=N/A", "out_time_us=-9223372036854775808", "out_time_us=0", "out_time_us=garbage",
+            ..OutputTimes("30000000", "30000000", "20000000"),
+            "frame=12", "bitrate=N/A", "progress=continue"
+        ]);
+        var reports = new Reports();
+
+        await _sut.ExtractChapterAsync(input, 0, 60, "m4a", reports);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(0.5, false));
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_FfmpegThatNeverAdvances_ReportsNothing()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.OutputLines.AddRange(["out_time_us=N/A", "progress=continue", "out_time_us=N/A", "progress=continue"]);
+        var reports = new Reports();
+
+        await _sut.ExtractChapterAsync(input, 0, 60, "m4a", reports);
+
+        reports.Seen.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_OutputPastTheExpectedLength_StopsAtOneHundredPercent()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.OutputLines.AddRange(OutputTimes("75000000"));
+        var reports = new Reports();
+
+        await _sut.ExtractChapterAsync(input, 0, 60, "m4a", reports);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(1.0, false));
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_ThatReencodes_SaysSo()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.ProbeResult = new ProcessResult(0, "", Eac3Surround);
+        _runner.OutputLines.AddRange(OutputTimes("30000000"));
+        var reports = new Reports();
+
+        await _sut.ExtractChapterAsync(input, 0, 60, "m4a", reports);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(0.5, true));
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_ListenerThatThrows_DoesNotFailTheRun()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.OutputLines.AddRange(OutputTimes("30000000"));
+
+        var act = () => _sut.ExtractChapterAsync(input, 0, 60, "m4a", new ThrowingReports());
+
+        await act.Should().NotThrowAsync();
+    }
+
+    private sealed class ThrowingReports : IProgress<FfmpegProgress>
+    {
+        public void Report(FfmpegProgress value) => throw new InvalidOperationException("listener failed");
+    }
+
+    [Fact]
+    public async Task ExtractChapterAsync_FailedRun_StillReportsFfmpegsErrorText()
+    {
+        var input = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.OutputLines.AddRange(OutputTimes("30000000"));
+        _runner.Result = new ProcessResult(1, "Invalid data found when processing input");
+
+        var act = () => _sut.ExtractChapterAsync(input, 0, 60, "m4a", new Reports());
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("FFmpeg chapter extraction failed: Invalid data found when processing input");
+    }
+
+    [Fact]
+    public async Task SplitAtAsync_ReportsAgainstTheLengthFfprobeReadsFromTheInput()
+    {
+        var input = NewInputFile();
+        _runner.ProbeResult = new ProcessResult(0, "", "codec_name=aac\nchannels=2\nduration=3600.000000\n");
+        _runner.OutputLines.AddRange(OutputTimes("900000000", "1800000000"));
+        _runner.OnRun = args => File.WriteAllBytes(Path.ChangeExtension(QuotedPaths(args).Last().Replace("%03d", "000"), ".m4a"), [1]);
+        var reports = new Reports();
+
+        var pieces = await _sut.SplitAtAsync(input, [1800.0], "m4a", reports);
+        foreach (var piece in pieces) _filesToDelete.Add(piece);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(0.25, false), new FfmpegProgress(0.5, false));
+    }
+
+    [Fact]
+    public async Task SplitAtAsync_OfAFormatWithoutAProbe_ReportsWithoutAPercent()
+    {
+        var input = NewInputFile();
+        _runner.OutputLines.AddRange(OutputTimes("900000000"));
+        _runner.OnRun = args => File.WriteAllBytes(QuotedPaths(args).Last().Replace("%03d", "000"), [1]);
+        var reports = new Reports();
+
+        var pieces = await _sut.SplitAtAsync(input, [1800.0], "mp3", reports);
+        foreach (var piece in pieces) _filesToDelete.Add(piece);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(null, false));
+    }
+
+    [Fact]
+    public async Task ConcatenateAsync_ReportsAgainstTheSumOfTheInputsLengths()
+    {
+        var first = NewInputFile();
+        var second = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.ProbeResult = new ProcessResult(0, "", "codec_name=aac\nchannels=2\nduration=1000.000000\n");
+        _runner.OutputLines.AddRange(OutputTimes("500000000", "1500000000"));
+        var reports = new Reports();
+
+        await _sut.ConcatenateAsync([first, second], "m4a", reports);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(0.25, false), new FfmpegProgress(0.75, false));
+    }
+
+    [Fact]
+    public async Task ConcatenateAsync_WhenAnInputsLengthCantBeRead_ReportsWithoutAPercent()
+    {
+        var first = NewInputFile();
+        var second = NewInputFile();
+        FfmpegWritesItsOutputFile();
+        _runner.ProbeResult = new ProcessResult(0, "", "codec_name=aac\nchannels=2\nduration=N/A\n");
+        _runner.OutputLines.AddRange(OutputTimes("500000000"));
+        var reports = new Reports();
+
+        await _sut.ConcatenateAsync([first, second], "m4a", reports);
+
+        reports.Seen.Should().Equal(new FfmpegProgress(null, false));
+    }
+
+    [Fact]
+    public async Task ConcatenateAsync_WithNobodyListening_DoesNotProbeEveryInput()
+    {
+        var first = NewInputFile();
+        var second = NewInputFile();
+        FfmpegWritesItsOutputFile();
+
+        await _sut.ConcatenateAsync([first, second], "m4a");
+
+        _runner.Probes.Should().ContainSingle("only the codec of the first input is read");
+    }
+
     /// <summary>What ffprobe prints for an AAC stereo file, the codec .m4a holds as it is.</summary>
     private const string AacStereo = "codec_name=aac\nchannels=2\nduration=3600.000000\n";
 
@@ -890,8 +1090,12 @@ public class FfmpegChapterExtractorTests : IDisposable
         public Exception? ProbeFailure { get; set; }
         public Action<string>? OnRun { get; set; }
 
+        /// <summary>What ffmpeg prints on stdout while it runs, line by line, for a caller that listens.</summary>
+        public List<string> OutputLines { get; } = [];
+
         public Task<ProcessResult> RunAsync(
-            string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct)
+            string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct,
+            Action<string>? onStandardOutputLine = null)
         {
             if (fileName == "ffprobe")
             {
@@ -904,6 +1108,8 @@ public class FfmpegChapterExtractorTests : IDisposable
             Timeouts.Add(timeout);
             // OnRun first: a real ffmpeg has usually written part of its output before it fails or is cancelled.
             OnRun?.Invoke(arguments);
+            if (onStandardOutputLine is not null)
+                foreach (var line in OutputLines) onStandardOutputLine(line);
             if (Failure is not null) return Task.FromException<ProcessResult>(Failure);
 
             return Task.FromResult(Result);

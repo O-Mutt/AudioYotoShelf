@@ -1,4 +1,3 @@
-using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.CardSet;
@@ -264,7 +263,8 @@ public class PlaylistTransferOrchestrator(
                 foreach (var f in files)
                     parts.Add(await DownloadToTempAsync(user, libraryItem.Id, playlistId, f, temp, ct));
                 ReportStep("joining the audio files");
-                mergedPath = await chapterExtractor.ConcatenateAsync(parts, "m4a", ct);
+                mergedPath = await chapterExtractor.ConcatenateAsync(
+                    parts, "m4a", FfmpegSteps("joining the audio files", "re-encoding the audio files"), ct);
                 temp.Add(mergedPath);
                 DeleteConsumed(parts, mergedPath);
             }
@@ -295,9 +295,10 @@ public class PlaylistTransferOrchestrator(
             for (var c = 0; c < media.Chapters.Length; c++)
             {
                 var chapter = media.Chapters[c];
-                ReportStep($"cutting chapter {c + 1} of {media.Chapters.Length}");
+                var cutStep = $"chapter {c + 1} of {media.Chapters.Length}";
+                ReportStep($"cutting {cutStep}");
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
-                    inputPath, chapter.Start, chapter.End, "m4a", ct);
+                    inputPath, chapter.Start, chapter.End, "m4a", FfmpegSteps($"cutting {cutStep}", $"re-encoding {cutStep}"), ct);
                 temp.Add(chapterPath);
                 result.Add(new LocalTrack(chapterPath, chapter.End - chapter.Start, chapter.Title));
             }
@@ -352,8 +353,10 @@ public class PlaylistTransferOrchestrator(
                 var (start, end, title) = timeSegments
                     ? (total * i / planned, total * (i + 1) / planned, $"{item.BookTitle} ({i + 1})")
                     : (media.Chapters[i].Start, media.Chapters[i].End, media.Chapters[i].Title);
-                ReportStep($"cutting chapter {i - first + 1} of {last - first + 1}");
-                var chapterPath = await chapterExtractor.ExtractChapterAsync(inputPath, start, end, "m4a", ct);
+                var cutStep = $"chapter {i - first + 1} of {last - first + 1}";
+                ReportStep($"cutting {cutStep}");
+                var chapterPath = await chapterExtractor.ExtractChapterAsync(
+                    inputPath, start, end, "m4a", FfmpegSteps($"cutting {cutStep}", $"re-encoding {cutStep}"), ct);
                 temp.Add(chapterPath);
                 tracks.Add(new LocalTrack(chapterPath, end - start, title));
             }
@@ -365,7 +368,8 @@ public class PlaylistTransferOrchestrator(
         if (!merge) return tracks;
 
         ReportStep("joining the chapters");
-        var mergedPath = await chapterExtractor.ConcatenateAsync(tracks.Select(t => t.Path).ToList(), "m4a", ct);
+        var mergedPath = await chapterExtractor.ConcatenateAsync(
+            tracks.Select(t => t.Path).ToList(), "m4a", FfmpegSteps("joining the chapters", "re-encoding the chapters"), ct);
         temp.Add(mergedPath);
         DeleteConsumed(tracks.Select(t => t.Path), mergedPath);
         return [new LocalTrack(mergedPath, tracks.Sum(t => t.DurationSeconds), item.BookTitle)];
@@ -374,7 +378,8 @@ public class PlaylistTransferOrchestrator(
     private async Task<List<LocalTrack>> SplitIfNeededAsync(LocalTrack track, List<string> temp, CancellationToken ct)
     {
         var pieces = await splitter.SplitIfNeededAsync(
-            track.Path, track.DurationSeconds, track.Title, () => ReportStep("splitting a long track"), ct);
+            track.Path, track.DurationSeconds, track.Title, () => ReportStep("splitting a long track"),
+            FfmpegSteps("splitting a long track", "re-encoding a long track into parts"), ct);
         if (pieces.Count > 1)
         {
             temp.AddRange(pieces.Select(p => p.Path));
@@ -443,6 +448,9 @@ public class PlaylistTransferOrchestrator(
     /// Says what the card send is doing: stored with the heartbeat, and pushed to the card's set on
     /// the Transfers page when the words change. Best effort, like the book transfer's live messages.
     /// </summary>
+    private InlineProgress<FfmpegProgress> FfmpegSteps(string copying, string reencoding) =>
+        new(progress => ReportStep(FfmpegStepText.Describe(copying, reencoding, progress)));
+
     private void ReportStep(string what)
     {
         var step = _bookPrefix.Length > 0 ? _bookPrefix + what : char.ToUpperInvariant(what[0]) + what[1..];

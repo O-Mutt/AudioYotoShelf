@@ -2,6 +2,7 @@ using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
@@ -62,7 +63,7 @@ public partial class TransferOrchestratorTests
 
     private void VerifySplits(Times times) =>
         _chapterExtractor.Verify(c => c.SplitAtAsync(
-            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), times);
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), times);
 
     private static TrackMapping EarlierPiece(Guid transferId, string fileIno, int index, int part, int count, double length, string? sha)
     {
@@ -83,8 +84,8 @@ public partial class TransferOrchestratorTests
         var cards = CaptureCardContent();
         var splitPoints = new List<IReadOnlyList<double>>();
         _chapterExtractor.Setup(c => c.SplitAtAsync(
-                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
             {
                 splitPoints.Add(points);
                 return Enumerable.Range(0, points.Count + 1).Select(_ => NewSegmentFile()).ToList();
@@ -147,11 +148,11 @@ public partial class TransferOrchestratorTests
         var result = await _sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest());
 
         _chapterExtractor.Verify(c => c.ExtractChapterAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()),
             Times.Exactly(2));
         _chapterExtractor.Verify(c => c.SplitAtAsync(
             It.IsAny<string>(), It.Is<IReadOnlyList<double>>(p => p.SequenceEqual(new[] { 3600.0 })), "m4a",
-            It.IsAny<CancellationToken>()), Times.Once());
+            It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Once());
         cards.Single().Chapters.Select(c => c.Title).Should().Equal(
             "Prologue", "The Long One - Part 1 of 2", "The Long One - Part 2 of 2");
         var stored = (await StoredMappingsAsync(result.Id))
@@ -246,8 +247,8 @@ public partial class TransferOrchestratorTests
         ServeItemWith(BookWithA150MinuteFile());
         var segments = new List<string>();
         _chapterExtractor.Setup(c => c.SplitAtAsync(
-                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
             {
                 var made = Enumerable.Range(0, points.Count + 1).Select(_ => NewSegmentFile()).ToList();
                 segments.AddRange(made);

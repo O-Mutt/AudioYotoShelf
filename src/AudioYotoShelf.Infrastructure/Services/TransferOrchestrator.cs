@@ -1,4 +1,3 @@
-using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Transfer;
@@ -693,8 +692,10 @@ public class TransferOrchestrator(
 
                 // A chapter over the per-track limits is cut whole here and split into its pieces when
                 // they are uploaded, the same way as a long file.
+                var cutStep = $"chapter {i + 1} of {media.Chapters.Length}";
                 var chapterPath = await chapterExtractor.ExtractChapterAsync(
-                    tempInputPath, chapter.Start, chapter.End, "m4a", ct);
+                    tempInputPath, chapter.Start, chapter.End, "m4a",
+                    FfmpegSteps(transfer, $"Cutting {cutStep}", $"Re-encoding {cutStep}"), ct);
 
                 chapterPaths[i] = chapterPath;
                 var chapterBytes = new FileInfo(chapterPath).Length;
@@ -796,7 +797,10 @@ public class TransferOrchestrator(
                     .Select(m => new TrackPieceSpan(m.PartNumber!.Value, m.PartCount!.Value, m.StartTime - origin, m.EndTime - origin))
                     .ToList();
                 ReportTrack(TrackPhase.Downloading, null, $"Splitting track {index + 1}/{mappings.Count} into {mapping.PartCount} parts…");
-                var split = await splitter.SplitAtSpansAsync(source, spans, mapping.ChapterTitle, ct);
+                var splitStep = $"track {index + 1}/{mappings.Count}";
+                var splitting = new TrackUpdate(mapping.Id, TrackPhase.Downloading, null);
+                var split = await splitter.SplitAtSpansAsync(source, spans, mapping.ChapterTitle,
+                    FfmpegSteps(transfer, $"Splitting {splitStep} into {mapping.PartCount} parts", $"Re-encoding {splitStep} into {mapping.PartCount} parts", splitting), ct);
                 pieces = split.Select(p => p.Path).ToList();
                 pieceFiles[key] = pieces;
                 DeleteFiles([source]);
@@ -892,7 +896,7 @@ public class TransferOrchestrator(
                 var wait = new YotoTranscodeWait(
                     timeouts.TranscodeTimeoutFor(mapping.EndTime - mapping.StartTime),
                     new InlineProgress<YotoTranscodePoll>(poll =>
-                        ReportTranscodeWait(transfer, DescribeTranscodeWait(poll, i + 1, mappings.Count), lastReported)));
+                        ReportStepWords(transfer, DescribeTranscodeWait(poll, i + 1, mappings.Count), lastReported)));
                 YotoTranscodeResult result;
                 try
                 {
@@ -931,12 +935,17 @@ public class TransferOrchestrator(
         }
     }
 
+    /// <summary>The words for an ffmpeg run, told to <see cref="ReportStepWords"/> each time its output time advances (#241).</summary>
+    private InlineProgress<FfmpegProgress> FfmpegSteps(
+        CardTransfer transfer, string copying, string reencoding, TrackUpdate? track = null) =>
+        new(progress => ReportStepWords(transfer, FfmpegStepText.Describe(copying, reencoding, progress), track));
+
     /// <summary>
     /// Every poll Yoto answers is progress for the watchdog, even when it carries no percentage: a
-    /// slow transcode that is still being polled must not be failed as stalled (#233). A live message
-    /// goes out only when the words change, about once a minute.
+    /// slow transcode that is still being polled must not be failed as stalled (#233). An ffmpeg run's
+    /// output time advancing counts the same way. A live message goes out only when the words change.
     /// </summary>
-    private void ReportTranscodeWait(CardTransfer transfer, string step, TrackUpdate? track)
+    private void ReportStepWords(CardTransfer transfer, string step, TrackUpdate? track)
     {
         if (step == _lastStep)
         {

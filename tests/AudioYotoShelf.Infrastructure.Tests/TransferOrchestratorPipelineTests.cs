@@ -2,6 +2,7 @@ using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Core.Tests.Helpers;
 using FluentAssertions;
@@ -112,8 +113,8 @@ public partial class TransferOrchestratorTests
                 .ReturnsAsync(() => (new MemoryStream([1, 2, 3, 4]) as Stream, 4L, "audio/mp4"));
             var seenInputs = new List<(string Path, string Hex, double Start, double End)>();
             _chapterExtractor.Setup(c => c.ExtractChapterAsync(
-                    It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), "m4a", It.IsAny<CancellationToken>()))
-                .Returns((string input, double start, double end, string _, CancellationToken _) =>
+                    It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), "m4a", It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+                .Returns((string input, double start, double end, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
                 {
                     seenInputs.Add((input, Convert.ToHexString(File.ReadAllBytes(input)), start, end));
                     return Task.FromResult(_tempChapterFile);

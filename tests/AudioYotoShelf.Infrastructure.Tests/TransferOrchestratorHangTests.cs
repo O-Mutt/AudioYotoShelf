@@ -1,5 +1,6 @@
 using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
 using AudioYotoShelf.Infrastructure.Tests.Fixtures;
@@ -31,8 +32,8 @@ public partial class TransferOrchestratorTests
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _chapterExtractor.Setup(c => c.ExtractChapterAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string _, double _, double _, string _, CancellationToken ct) =>
+                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, double _, double _, string _, IProgress<FfmpegProgress> _, CancellationToken ct) =>
             {
                 started.TrySetResult();
                 await Task.Delay(Timeout.Infinite, ct);
@@ -76,7 +77,7 @@ public partial class TransferOrchestratorTests
         var user = await SeedUserAsync();
         ServeSingleFileBookWithChapters();
         _chapterExtractor.Setup(c => c.ExtractChapterAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("ffmpeg did not finish within 5 minutes and was stopped."));
         var transferId = Guid.NewGuid();
 

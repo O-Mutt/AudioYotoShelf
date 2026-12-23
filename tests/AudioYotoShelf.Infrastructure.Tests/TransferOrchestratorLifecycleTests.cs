@@ -4,6 +4,7 @@ using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Observability;
 using FluentAssertions;
@@ -495,7 +496,7 @@ public partial class TransferOrchestratorTests
         await _sut.TransferBookAsync(user.Id, TestData.CreateTransferRequest(), failed.Id);
 
         _chapterExtractor.Verify(c => c.ExtractChapterAsync(
-            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()),
             Times.Exactly(2));
         VerifyTrackUploads(Times.Exactly(2));
         var mappings = (await ReadTransferAsync(failed.Id)).TrackMappings.OrderBy(m => m.ChapterIndex).ToList();

@@ -22,11 +22,11 @@ public interface ITrackSplitter
     /// <summary>
     /// Splits the file when the per-track limits require it, or returns it whole as the only piece. A length
     /// of 0 or less is read from the file with ffprobe first; a file whose length can't be read is returned
-    /// whole. <paramref name="splitting"/> runs just before a split starts. The caller owns every returned
-    /// file, the input included.
+    /// whole. <paramref name="splitting"/> runs just before a split starts, and <paramref name="progress"/> hears
+    /// from the split as it runs. The caller owns every returned file, the input included.
     /// </summary>
     Task<IReadOnlyList<SplitPiece>> SplitIfNeededAsync(
-        string path, double durationSeconds, string title, Action? splitting = null, CancellationToken ct = default);
+        string path, double durationSeconds, string title, Action? splitting = null, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default);
 
     /// <summary>
     /// Splits the file into exactly <paramref name="pieces"/> equal pieces at the boundaries
@@ -34,7 +34,7 @@ public interface ITrackSplitter
     /// returns the file itself. The input is left in place.
     /// </summary>
     Task<IReadOnlyList<SplitPiece>> SplitAsync(
-        string path, double durationSeconds, string title, int pieces, CancellationToken ct = default);
+        string path, double durationSeconds, string title, int pieces, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default);
 
     /// <summary>
     /// Splits the file at the boundaries of <paramref name="spans"/>, which are seconds from the start of this
@@ -42,9 +42,9 @@ public interface ITrackSplitter
     /// neighbours as they were). One span returns the file itself. The input is left in place.
     /// </summary>
     Task<IReadOnlyList<SplitPiece>> SplitAtSpansAsync(
-        string path, IReadOnlyList<TrackPieceSpan> spans, string title, CancellationToken ct = default);
+        string path, IReadOnlyList<TrackPieceSpan> spans, string title, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default);
 
     /// <summary>Splits the file into as few equal pieces as keep each at or under <paramref name="maxPieceSeconds"/>.</summary>
     Task<IReadOnlyList<SplitPiece>> SplitByMaxDurationAsync(
-        string path, double durationSeconds, string title, double maxPieceSeconds, CancellationToken ct = default);
+        string path, double durationSeconds, string title, double maxPieceSeconds, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default);
 }

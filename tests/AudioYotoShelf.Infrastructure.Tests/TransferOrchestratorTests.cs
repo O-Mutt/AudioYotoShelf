@@ -143,7 +143,7 @@ public partial class TransferOrchestratorTests : IDisposable
         // A fresh file per call, as ffmpeg makes: a transfer deletes the chapter files it extracted, so
         // handing every chapter of every transfer the same file would fail the second transfer.
         _chapterExtractor.Setup(s => s.ExtractChapterAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 var path = Path.Combine(Path.GetTempPath(), $"test_chapter_{Guid.NewGuid():N}.m4a");
@@ -154,8 +154,8 @@ public partial class TransferOrchestratorTests : IDisposable
 
         // One fresh file per piece, as ffmpeg's segment muxer writes.
         _chapterExtractor.Setup(s => s.SplitAtAsync(
-                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
                 (IReadOnlyList<string>)Enumerable.Range(0, points.Count + 1).Select(_ =>
                 {
                     var path = Path.Combine(Path.GetTempPath(), $"test_segment_{Guid.NewGuid():N}.m4a");
