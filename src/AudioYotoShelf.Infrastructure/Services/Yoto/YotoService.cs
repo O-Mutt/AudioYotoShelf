@@ -511,7 +511,16 @@ public class YotoService(
         var response = await client.GetAsync("/media/displayIcons/public", ct);
         response.EnsureSuccessStatusCode();
 
-        return await response.Content.ReadFromJsonAsync<YotoPublicIcon[]>(ct) ?? [];
+        // The list has only ever been read as a bare array, never confirmed live, and Yoto's other icon
+        // responses wrap their payload (the upload nests it under "displayIcon"). Take either shape
+        // rather than finding out from a transfer.
+        var root = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        var list = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("displayIcons", out var wrapped)
+            ? wrapped
+            : root;
+        return list.ValueKind == JsonValueKind.Array
+            ? list.Deserialize<YotoPublicIcon[]>(JsonSerializerOptions.Web) ?? []
+            : [];
     }
 
     public async Task<YotoIconUploadResponse> UploadCustomIconAsync(

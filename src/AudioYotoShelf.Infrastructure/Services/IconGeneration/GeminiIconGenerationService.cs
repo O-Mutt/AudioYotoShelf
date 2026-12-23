@@ -80,6 +80,10 @@ public class GeminiIconGenerationService(
         return await GenerateIconAsync(prompt, ct);
     }
 
+    public virtual async Task<byte[]> GenerateBookIconAsync(
+        string bookTitle, string? genre, CancellationToken ct = default) =>
+        await GenerateIconAsync(BuildBookIconPrompt(bookTitle, genre), ct);
+
     public virtual async Task<byte[]> ConvertCoverToIconAsync(Stream coverImage, CancellationToken ct = default)
     {
         using var ms = new MemoryStream();
@@ -120,14 +124,22 @@ public class GeminiIconGenerationService(
             .ToArray();
     }
 
+    private const string PixelArtStyle =
+        "Use simple shapes, limited color palette (6-8 bright colors), bold outlines. " +
+        "Style: 8-bit retro game sprite. No text. No black background. " +
+        "Avoid using pure black (#000000) pixels as they appear as 'off' on LED displays.";
+
     public virtual string BuildChapterIconPrompt(string chapterTitle, string bookTitle, string? genre)
     {
         var genreHint = genre is not null ? $" The genre is {genre}." : "";
         return $"Create a 16x16 pixel art icon representing \"{chapterTitle}\" " +
-               $"from the book \"{bookTitle}\".{genreHint} " +
-               "Use simple shapes, limited color palette (6-8 bright colors), bold outlines. " +
-               "Style: 8-bit retro game sprite. No text. No black background. " +
-               "Avoid using pure black (#000000) pixels as they appear as 'off' on LED displays.";
+               $"from the book \"{bookTitle}\".{genreHint} " + PixelArtStyle;
+    }
+
+    public virtual string BuildBookIconPrompt(string bookTitle, string? genre)
+    {
+        var genreHint = genre is not null ? $" The genre is {genre}." : "";
+        return $"Create a 16x16 pixel art icon representing the audiobook \"{bookTitle}\".{genreHint} " + PixelArtStyle;
     }
 
     /// <summary>

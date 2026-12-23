@@ -1,4 +1,5 @@
 using AudioYotoShelf.Core.DTOs.Yoto;
+using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Infrastructure.Caching;
 using AudioYotoShelf.Infrastructure.Services.IconGeneration;
 using FluentAssertions;
@@ -57,33 +58,54 @@ public class RateLimitedIconServiceTests
     }
 
     [Fact]
-    public async Task GenerateChapterIcon_AtLimit_FallsToPublicIcons()
+    public async Task GenerateChapterIcon_AtLimit_ThrowsTheQuotaExceptionWithoutCallingGemini()
     {
         SetupCount(RateLimitedIconService.DailyLimit);
-
-        _innerMock.Setup(s => s.SearchPublicIconsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([
-                new YotoPublicIcon("icon-1", "Forest", ["nature", "trees"], "https://icons.yoto.com/forest.png")
-            ]);
 
         var act = () => _sut.GenerateChapterIconAsync("Into the Forest", "Adventure Book", "fantasy");
 
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*Public icon available*");
+        // The fallback (a public icon, else the book's icon) is the transfer's job, which can fetch bytes and
+        // save a row; the decorator used to find a public icon here and throw it away.
+        await act.Should().ThrowAsync<IconQuotaExceededException>().WithMessage("*daily*limit*");
+        _innerMock.Verify(s => s.GenerateChapterIconAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task GenerateChapterIcon_AtLimit_NoPublicIcons_SuggestsCoverConversion()
+    public async Task GenerateBookIcon_AtLimit_ThrowsTheQuotaExceptionWithoutCallingGemini()
     {
         SetupCount(RateLimitedIconService.DailyLimit);
 
-        _innerMock.Setup(s => s.SearchPublicIconsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+        var act = () => _sut.GenerateBookIconAsync("Adventure Book", "fantasy");
 
-        var act = () => _sut.GenerateChapterIconAsync("Chapter 1", "Unknown Book", null);
+        await act.Should().ThrowAsync<IconQuotaExceededException>();
+        _innerMock.Verify(s => s.GenerateBookIconAsync(
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*ConvertCoverToIconAsync*");
+    [Fact]
+    public async Task GenerateBookIcon_UnderTheLimit_CallsGeminiAndCountsIt()
+    {
+        SetupCount(5);
+        _innerMock.Setup(s => s.GenerateBookIconAsync("Adventure Book", "fantasy", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new byte[] { 9 });
+
+        var result = await _sut.GenerateBookIconAsync("Adventure Book", "fantasy");
+
+        result.Should().Equal(9);
+        _cacheMock.Verify(c => c.SetAsync(
+            It.Is<string>(k => k.StartsWith("gemini:count:")),
+            It.Is<RateLimitedIconService.CountWrapper>(w => w.Count == 6),
+            It.IsAny<TimeSpan?>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void BuildBookIconPrompt_PassesThroughToGemini()
+    {
+        _innerMock.Setup(s => s.BuildBookIconPrompt("Adventure Book", null)).Returns("the book prompt");
+
+        _sut.BuildBookIconPrompt("Adventure Book", null).Should().Be("the book prompt");
     }
 
     [Fact]

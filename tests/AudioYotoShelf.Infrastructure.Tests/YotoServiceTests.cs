@@ -1051,6 +1051,24 @@ public class YotoServiceTests
     }
 
     [Fact]
+    public async Task GetPublicIconsAsync_ADisplayIconsWrapper_IsReadToo()
+    {
+        _handler.Enqueue(HttpStatusCode.OK, """{"displayIcons":[{"mediaId":"m1","title":"Star","publicTags":["shape"],"url":"https://i.example/1.png"}]}""");
+
+        var icons = await CreateSut().GetPublicIconsAsync(Token);
+
+        icons.Should().BeEquivalentTo([new YotoPublicIcon("m1", "Star", ["shape"], "https://i.example/1.png")]);
+    }
+
+    [Fact]
+    public async Task GetPublicIconsAsync_AnUnrecognisedBody_ReturnsAnEmptyList()
+    {
+        _handler.Enqueue(HttpStatusCode.OK, """{"icons":"none"}""");
+
+        (await CreateSut().GetPublicIconsAsync(Token)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task GetPublicIconsAsync_ANullBody_ReturnsAnEmptyList()
     {
         _handler.Enqueue(HttpStatusCode.OK, "null");

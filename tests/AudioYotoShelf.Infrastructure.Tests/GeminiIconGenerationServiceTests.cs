@@ -35,6 +35,33 @@ public class GeminiIconGenerationServiceTests
     }
 
     // =========================================================================
+    // BuildBookIconPrompt
+    // =========================================================================
+
+    [Fact]
+    public void BuildBookIconPrompt_NamesTheBookAndGenreAndNoChapter()
+    {
+        var prompt = _sut.BuildBookIconPrompt("Harry Potter", "Fantasy");
+
+        prompt.Should().Contain("\"Harry Potter\"").And.Contain("The genre is Fantasy.").And.NotContain("chapter");
+    }
+
+    [Fact]
+    public void BuildBookIconPrompt_OmitsGenreWhenNull() =>
+        _sut.BuildBookIconPrompt("Harry Potter", null).Should().NotContain("genre");
+
+    [Fact]
+    public void BuildBookIconPrompt_AsksForTheSameStyleAsAChapterIcon()
+    {
+        var book = _sut.BuildBookIconPrompt("Test", null);
+        var chapter = _sut.BuildChapterIconPrompt("Ch", "Test", null);
+
+        // One shared style, so a book icon and a chapter icon look like they belong on the same card.
+        book[book.IndexOf("Use simple shapes", StringComparison.Ordinal)..]
+            .Should().Be(chapter[chapter.IndexOf("Use simple shapes", StringComparison.Ordinal)..]);
+    }
+
+    // =========================================================================
     // BuildChapterIconPrompt
     // =========================================================================
 

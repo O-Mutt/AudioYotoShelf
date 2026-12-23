@@ -158,6 +158,18 @@ public class GeminiIconGenerationBehaviourTests
             .Should().Be(h.Sut.BuildChapterIconPrompt("The Cave", "Dragon Book", "Fantasy"));
     }
 
+    [Fact]
+    public async Task GenerateBookIcon_SendsTheBookIconPrompt()
+    {
+        var h = Create();
+
+        await h.Sut.GenerateBookIconAsync("Dragon Book", "Fantasy");
+
+        using var body = JsonDocument.Parse(h.Handler.Requests.Single().Body);
+        body.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()
+            .Should().Be(h.Sut.BuildBookIconPrompt("Dragon Book", "Fantasy"));
+    }
+
     // =========================================================================
     // Response handling
     // =========================================================================

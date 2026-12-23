@@ -27,6 +27,7 @@ public partial class TransferOrchestratorTests : IDisposable
     private readonly Mock<IAudiobookshelfService> _absService;
     private readonly Mock<IYotoService> _yotoService;
     private readonly Mock<IIconGenerationService> _iconService;
+    private readonly Mock<IPublicIconCatalog> _publicIcons = new();
     private readonly Mock<IAgeSuggestionService> _ageService;
     private readonly Mock<IChapterExtractor> _chapterExtractor;
     private readonly Mock<ITransferProgressNotifier> _notifier;
@@ -69,7 +70,7 @@ public partial class TransferOrchestratorTests : IDisposable
 
     private TransferOrchestrator CreateSut(IConfiguration configuration, AudioYotoShelfDbContext? db = null) => new(
         db ?? _db, _absService.Object, _yotoService.Object,
-        _iconService.Object, _ageService.Object,
+        _iconService.Object, _publicIcons.Object, _ageService.Object,
         _chapterExtractor.Object,
         new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
         new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()),
@@ -118,6 +119,15 @@ public partial class TransferOrchestratorTests : IDisposable
         // Vary by chapter title so distinct chapters hash distinctly (matches production prompt).
         _iconService.Setup(s => s.BuildChapterIconPrompt(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()))
             .Returns((string chapterTitle, string bookTitle, string? genre) => $"prompt: {chapterTitle}");
+
+        _iconService.Setup(s => s.GenerateBookIconAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        _iconService.Setup(s => s.BuildBookIconPrompt(It.IsAny<string>(), It.IsAny<string?>()))
+            .Returns((string bookTitle, string? genre) => $"book prompt: {bookTitle}");
+
+        // No public icons unless a test supplies some, so matching never changes an unrelated test.
+        _publicIcons.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<YotoPublicIcon>());
 
         // Return a fresh stream per call — the orchestrator disposes each stream it reads.
         _absService.Setup(s => s.GetCoverImageAsync(
@@ -642,6 +652,10 @@ public partial class TransferOrchestratorTests : IDisposable
     // Mutation-testing additions — cross-user isolation of reused uploads and icons
     // =========================================================================
 
+    // "Chapter 1" only numbers the track, so the book shares one icon; a named chapter gets its own.
+    private static AbsBookMedia NamedChapterBook(string chapterTitle = "The Dragon's Lair") =>
+        TestData.CreateAbsMedia(chapters: [TestData.CreateAbsChapter(0, chapterTitle)]);
+
     private void ServeItem(string itemId, AbsBookMedia? media = null) =>
         _absService.Setup(s => s.GetLibraryItemAsync(
                 It.IsAny<string>(), It.IsAny<string>(), itemId, It.IsAny<CancellationToken>()))
@@ -700,13 +714,13 @@ public partial class TransferOrchestratorTests : IDisposable
     public async Task TransferBookAsync_SameUserSecondTransfer_ReusesTheirIconAndCountsTheUse()
     {
         var user = await SeedUserAsync();
-        ServeItem("book-a");
-        ServeItem("book-b");
+        ServeItem("book-a", NamedChapterBook());
+        ServeItem("book-b", NamedChapterBook());
 
         await TransferAsync(user, "book-a");
         await TransferAsync(user, "book-b");
 
-        VerifyIconGenerations("Chapter 1", Times.Once());
+        VerifyIconGenerations("The Dragon's Lair", Times.Once());
         (await _db.GeneratedIcons.SingleAsync()).TimesUsed.Should().Be(2);
     }
 
@@ -715,12 +729,12 @@ public partial class TransferOrchestratorTests : IDisposable
     {
         var first = await SeedUserAsync("first");
         var second = await SeedUserAsync("second");
-        ServeItem("book-a");
+        ServeItem("book-a", NamedChapterBook());
 
         await TransferAsync(first, "book-a");
         await TransferAsync(second, "book-a");
 
-        VerifyIconGenerations("Chapter 1", Times.Exactly(2));
+        VerifyIconGenerations("The Dragon's Lair", Times.Exactly(2));
         (await _db.GeneratedIcons.Select(i => i.UserConnectionId).Distinct().CountAsync()).Should().Be(2);
     }
 
@@ -728,13 +742,13 @@ public partial class TransferOrchestratorTests : IDisposable
     public async Task TransferBookAsync_ADifferentChapterTitle_GetsANewIconEvenForTheSameUser()
     {
         var user = await SeedUserAsync();
-        ServeItem("book-a");
+        ServeItem("book-a", NamedChapterBook());
         ServeItem("book-b", TestData.CreateAbsMedia(chapters: [TestData.CreateAbsChapter(0, "Other")]));
 
         await TransferAsync(user, "book-a");
         await TransferAsync(user, "book-b");
 
-        VerifyIconGenerations("Chapter 1", Times.Once());
+        VerifyIconGenerations("The Dragon's Lair", Times.Once());
         VerifyIconGenerations("Other", Times.Once());
     }
 
@@ -742,15 +756,15 @@ public partial class TransferOrchestratorTests : IDisposable
     public async Task TransferBookAsync_StoredIconWithoutAYotoMediaId_IsRegenerated()
     {
         var user = await SeedUserAsync();
-        ServeItem("book-a");
-        ServeItem("book-b");
+        ServeItem("book-a", NamedChapterBook());
+        ServeItem("book-b", NamedChapterBook());
         await TransferAsync(user, "book-a");
         foreach (var icon in _db.GeneratedIcons) icon.YotoMediaId = null;   // never made it to Yoto
         await _db.SaveChangesAsync();
 
         await TransferAsync(user, "book-b");
 
-        VerifyIconGenerations("Chapter 1", Times.Exactly(2));
+        VerifyIconGenerations("The Dragon's Lair", Times.Exactly(2));
     }
 
     [Fact]
