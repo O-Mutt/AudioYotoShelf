@@ -76,7 +76,11 @@ public class ChapterIconTitlesTests
     // A book whose title is a number or a label word still loses it only where it stands whole.
     [InlineData("1984 - 01", "1984")]
     [InlineData("Book 2 - Book", "Book")]
-    public void IsGeneric_ATrackNamedAfterTheBookPlusANumber_IsGeneric(string title, string bookTitle) =>
+    // A one-track book is titled after itself.
+    [InlineData("The Hobbit", "The Hobbit")]
+    [InlineData("The Hobbit.m4b", "The Hobbit")]
+    [InlineData("1984", "1984")]
+    public void IsGeneric_ATrackNamedAfterTheBook_IsGeneric(string title, string bookTitle) =>
         ChapterIconTitles.IsGeneric(title, bookTitle).Should().BeTrue();
 
     [Theory]
@@ -87,9 +91,6 @@ public class ChapterIconTitlesTests
     [InlineData("The Hobbits - 01", "The Hobbit")]
     [InlineData("The Hobbit of Doom", "The Hobbit")]
     [InlineData("Book Thief", "Book")]
-    // The title is the book's name alone: a one-track book keeps its real title.
-    [InlineData("The Hobbit", "The Hobbit")]
-    [InlineData("The Hobbit.m4b", "The Hobbit")]
     public void IsGeneric_ATrackThatKeepsAnotherWordAfterTheBookTitleIsRemoved_IsNotGeneric(string title, string bookTitle) =>
         ChapterIconTitles.IsGeneric(title, bookTitle).Should().BeFalse();
 
@@ -103,10 +104,6 @@ public class ChapterIconTitlesTests
         ChapterIconTitles.IsGeneric("The Hobbit - 01", bookTitle).Should().BeFalse();
         ChapterIconTitles.IsGeneric("Chapter 7", bookTitle).Should().BeTrue();
     }
-
-    [Fact]
-    public void IsGeneric_ABookTitledByANumber_StillTreatsItsOwnNameAloneAsANumber() =>
-        ChapterIconTitles.IsGeneric("1984", "1984").Should().BeTrue();
 
     [Fact]
     public void Keywords_DropStopWordsLabelsNumbersAndShortWords() =>

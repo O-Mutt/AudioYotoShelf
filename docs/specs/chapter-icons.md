@@ -59,8 +59,9 @@ A track titled with the book's own name and a number is judged by the number. `I
 the book title, and removes its words from the start or the end of the track title, but only when they
 stand there whole and in order. For "The Hobbit", `The Hobbit - 01`, `01 - The Hobbit` and
 `The Hobbit - Chapter 3` are generic; `The Hobbit - Riddles in the Dark` is not, and neither are
-`The Hobbits - 01` or `Return of The Hobbit 3`. A track titled with the book's name alone is judged as it
-stands, so a one-track book still gets one icon. A book with no title removes nothing.
+`The Hobbits - 01` or `Return of The Hobbit 3`. A track titled with the book's name alone is
+generic too: a one-track book is titled after itself, so it takes the same icon a playlist stores for that
+book. A book with no title removes nothing.
 
 A generic chapter takes the **book's icon**. It is asked for from the book title and genre alone
 (`BuildBookIconPrompt`), so every generic chapter of a book hashes to the same stored icon. A book

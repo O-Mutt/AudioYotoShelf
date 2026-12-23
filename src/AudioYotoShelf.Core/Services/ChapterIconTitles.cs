@@ -45,7 +45,7 @@ public static partial class ChapterIconTitles
     /// Anything with another word in it is a real title, so "Chapter 7: The Dragon's Lair" is not generic.
     /// When <paramref name="bookTitle"/> is given, its words are first removed from the start or the end
     /// of the title, so "The Hobbit - 01" is judged as "01". A title that is the book's name alone is
-    /// judged as it stands: a one-track book is titled after itself.
+    /// generic too: a one-track book is titled after itself, and takes the icon a playlist stores for it.
     /// </summary>
     public static bool IsGeneric(string? title, string? bookTitle = null)
     {
@@ -63,7 +63,7 @@ public static partial class ChapterIconTitles
 
     private static List<string> WithoutBookTitle(List<string> tokens, List<string> book)
     {
-        if (book.Count == 0 || tokens.Count <= book.Count) return tokens;
+        if (book.Count == 0 || tokens.Count < book.Count) return tokens;
         if (tokens.Take(book.Count).SequenceEqual(book)) return tokens[book.Count..];
         if (tokens.Skip(tokens.Count - book.Count).SequenceEqual(book)) return tokens[..^book.Count];
         return tokens;
