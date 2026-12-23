@@ -24,6 +24,14 @@ public class ChapterIconTitlesTests
     [InlineData("03")]
     [InlineData("7")]
     [InlineData("1.")]
+    [InlineData("One")]
+    [InlineData("Twenty-One")]
+    // A multi-file book with no chapter for a file is titled by the file's name.
+    [InlineData("Track 03.mp3")]
+    [InlineData("01.m4b")]
+    [InlineData("Kapitel 7")]
+    [InlineData("Capítulo 7")]
+    [InlineData("Глава 7")]
     [InlineData("Opening Credits")]
     [InlineData("End Credits")]
     [InlineData("Closing Credits")]
@@ -51,6 +59,10 @@ public class ChapterIconTitlesTests
     [InlineData("Civil")]
     [InlineData("I")]
     [InlineData("Dim")]
+    // Letters outside a-z are letters: these name something and get their own icon.
+    [InlineData("Дракон")]
+    [InlineData("Глава 7: Дракон")]
+    [InlineData("第一章 龍")]
     public void IsGeneric_ATitleThatNamesSomething_IsNotGeneric(string title) =>
         ChapterIconTitles.IsGeneric(title).Should().BeFalse();
 
@@ -58,6 +70,10 @@ public class ChapterIconTitlesTests
     public void Keywords_DropStopWordsLabelsNumbersAndShortWords() =>
         ChapterIconTitles.Keywords("Chapter 7: The Dragon's Lair")
             .Should().Equal("dragon", "lair");   // "the", "s" and "7" are not worth matching on
+
+    [Fact]
+    public void Keywords_KeepAccentedLettersAndDropAFileExtension() =>
+        ChapterIconTitles.Keywords("Le Château.mp3").Should().Equal("château");
 
     [Fact]
     public void Keywords_AreStemmedAndDistinct() =>

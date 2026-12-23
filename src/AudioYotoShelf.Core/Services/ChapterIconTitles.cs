@@ -14,6 +14,9 @@ public static partial class ChapterIconTitles
     [
         "chapter", "chap", "ch", "track", "trk", "part", "pt", "section", "disc", "disk", "cd",
         "book", "volume", "vol", "episode", "ep", "act", "scene", "lesson", "page", "segment", "file", "story",
+        // The chapter and part words of the languages books are most often numbered in besides English.
+        "kapitel", "teil", "chapitre", "partie", "capítulo", "capitulo", "parte", "capitolo", "hoofdstuk", "deel",
+        "глава", "часть",
     ];
 
     private static readonly HashSet<string> NumberWords =
@@ -46,7 +49,7 @@ public static partial class ChapterIconTitles
         var tokens = Tokenize(title);
         if (tokens.Count == 0) return true;
         if (CreditsTitles.Contains(string.Join(' ', tokens))) return true;
-        if (tokens.All(IsDigits)) return true;
+        if (tokens.All(t => IsDigits(t) || NumberWords.Contains(t))) return true;
 
         // Roman numerals and single letters look like words ("mix", "I"), so they only count beside a label.
         if (!tokens.Any(LabelWords.Contains)) return false;
@@ -73,15 +76,20 @@ public static partial class ChapterIconTitles
     private static List<string> Tokenize(string? text) =>
         string.IsNullOrWhiteSpace(text)
             ? []
-            : NonAlphanumeric().Split(text.ToLowerInvariant()).Where(t => t.Length > 0).ToList();
+            : NonAlphanumeric().Split(AudioExtension().Replace(text.ToLowerInvariant(), "")).Where(t => t.Length > 0).ToList();
 
     private static string Stem(string word) =>
         word.Length > 3 && word.EndsWith('s') && !word.EndsWith("ss", StringComparison.Ordinal) ? word[..^1] : word;
 
     private static bool IsDigits(string token) => token.All(char.IsAsciiDigit);
 
-    [GeneratedRegex("[^a-z0-9]+")]
+    // Any script's letters: with only a-z, a title such as "Дракон" has no words left and counts as blank.
+    [GeneratedRegex(@"[^\p{L}\p{M}\p{N}]+")]
     private static partial Regex NonAlphanumeric();
+
+    // ChapterTitleResolver falls back to the file's name, extension included.
+    [GeneratedRegex(@"\.(mp3|m4a|m4b|mp4|aac|flac|ogg|oga|opus|wav|wma)\s*$")]
+    private static partial Regex AudioExtension();
 
     // "7", "03", "1a": a number with at most one trailing letter.
     [GeneratedRegex("^[0-9]+[a-z]?$")]
