@@ -69,13 +69,21 @@ const noIconText = computed(() =>
 )
 
 const tracksById = computed(() => new Map(props.tracks.map((t) => [t.id, t])))
-// An icon URL can be stored and still fail to load, so a broken picture shows the same "No icon" state.
+// An icon URL can be stored and still fail to load, so a broken picture shows the box and "no preview".
 const brokenIcons = ref(new Set<string>())
 
-function iconOf(row: TrackRow): { url: string; label: string } | null {
+/** `url` is null when the icon has no picture to show: none stored, or it failed to load. */
+function iconOf(row: TrackRow): { url: string | null; label: string } | null {
   const track = tracksById.value.get(row.id)
-  if (!track?.iconUrl || brokenIcons.value.has(row.id)) return null
-  return { url: track.iconUrl, label: iconSourceLabel(track.iconSource) }
+  if (!track?.iconSource) return null
+  const broken = brokenIcons.value.has(row.id)
+  return { url: broken ? null : (track.iconUrl ?? null), label: iconSourceLabel(track.iconSource) }
+}
+
+function iconText(row: TrackRow): string {
+  const icon = iconOf(row)
+  if (!icon) return noIconText.value
+  return icon.url ? `Icon: ${icon.label}` : `Icon: ${icon.label} (no preview)`
 }
 
 function markBroken(row: TrackRow) {
@@ -189,8 +197,8 @@ async function toggle() {
 
         <!-- The same 16px pixel art as the Cards page, scaled to 24px so it stays crisp. -->
         <img
-          v-if="iconOf(row)"
-          :src="iconOf(row)!.url"
+          v-if="iconOf(row)?.url"
+          :src="iconOf(row)!.url!"
           data-test="track-icon"
           class="h-6 w-6 flex-shrink-0 image-pixelated"
           alt=""
@@ -210,7 +218,7 @@ async function toggle() {
           </p>
           <p class="text-xs" :class="TONE_TEXT[STATE_TONE[row.state]]">{{ labelFor(row) }}</p>
           <p data-test="track-icon-source" class="text-xs text-gray-600">
-            {{ iconOf(row) ? `Icon: ${iconOf(row)!.label}` : noIconText }}
+            {{ iconText(row) }}
           </p>
           <div
             v-if="row.state === 'transcoding' && row.percent !== null"

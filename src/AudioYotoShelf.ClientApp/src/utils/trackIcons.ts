@@ -36,10 +36,11 @@ export function summariseIcons(
   tracks: TrackMappingResponse[],
   status: TransferStatus,
 ): IconSummary {
+  // An icon can be stored with no URL, so "has an icon" comes from the source, never from the URL.
   const onCard = tracks.filter((t) => !t.skipped)
-  const urls = onCard.map((t) => t.iconUrl).filter((url): url is string => !!url)
-  const loose = onCard.filter((t) => t.iconUrl && t.iconSource === 'YotoLibraryLoose').length
-  const none = onCard.filter((t) => !t.iconUrl).length
+  const withIcon = onCard.filter((t) => t.iconSource)
+  const loose = withIcon.filter((t) => t.iconSource === 'YotoLibraryLoose').length
+  const none = onCard.length - withIcon.length
 
   const total = loose + none
   let notMade: string | null = null
@@ -56,5 +57,6 @@ export function summariseIcons(
     notMade = `Gemini did not make an icon for ${total} ${total === 1 ? 'track' : 'tracks'}: ${parts.join(' and ')}.`
   }
 
-  return { tracksWithIcon: urls.length, distinctIcons: new Set(urls).size, notMade }
+  const ids = new Set(withIcon.map((t) => t.iconId ?? t.id))
+  return { tracksWithIcon: withIcon.length, distinctIcons: ids.size, notMade }
 }

@@ -68,4 +68,26 @@ public class TrackIconsTests
             ("https://icons.example/a.png", "BookIcon"),
             (null, null));
     }
+
+    [Fact]
+    public void From_AnIconYotoHoldsWithNoUrl_StillReportsItsSourceAndId()
+    {
+        var transfer = TestData.CreateCardTransfer(title: BookTitle);
+        var noUrl = Icon(IconSource.GeminiGenerated);
+        noUrl.YotoIconUrl = null;
+        var first = TestData.CreateTrackMapping(transfer.Id, "a", "Chapter 1", 0);
+        var second = TestData.CreateTrackMapping(transfer.Id, "b", "Chapter 2", 1);
+        foreach (var mapping in new[] { first, second })
+        {
+            mapping.GeneratedIcon = noUrl;
+            mapping.GeneratedIconId = noUrl.Id;
+        }
+        transfer.TrackMappings = [first, second];
+
+        var tracks = TransferResponses.From(transfer).Tracks;
+
+        tracks.Select(t => (t.IconUrl, t.IconSource, t.IconId)).Should().Equal(
+            (null, "GeminiGenerated", noUrl.Id),
+            (null, "GeminiGenerated", noUrl.Id));
+    }
 }

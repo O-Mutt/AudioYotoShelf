@@ -243,6 +243,7 @@ export interface TrackMappingResponse {
   chapterIndex: number
   duration: number
   isUploaded: boolean
+  /** Null with no icon, and also for an icon Yoto holds but gave no URL for: use `iconSource` to tell. */
   iconUrl: string | null
   /**
    * Where the icon came from: GeminiGenerated, YotoPublicLibrary, AudiobookshelfCover, UserUploaded,
@@ -250,6 +251,8 @@ export interface TrackMappingResponse {
    * none could be made). Null with no icon.
    */
   iconSource?: string | null
+  /** The stored icon's id, so tracks that share one icon can be counted. Null with no icon. */
+  iconId?: string | null
   /** The person chose to finish the card without this track. */
   skipped?: boolean
   /** Yoto did not finish transcoding this track, which failed the transfer. */

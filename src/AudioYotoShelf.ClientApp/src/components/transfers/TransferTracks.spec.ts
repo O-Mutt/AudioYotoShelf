@@ -181,6 +181,7 @@ describe('TransferTracks', () => {
       ...track(index, true),
       iconUrl: url,
       iconSource: source,
+      iconId: `icon-${url}`,
     })
     const open = async (wrapper: ReturnType<typeof mountTracks>) => {
       await toggle(wrapper).trigger('click')
@@ -224,14 +225,34 @@ describe('TransferTracks', () => {
       expect(row.get('[data-test="track-icon-source"]').text()).toBe('No icon yet')
     })
 
-    it('falls back to the "No icon" state when the picture does not load', async () => {
+    it('keeps the box and the source, with "no preview", when the picture does not load', async () => {
       const wrapper = mountTracks('Completed', [withIcon(0, 'GeminiGenerated')])
       const [row] = await open(wrapper)
 
       await row.get('img').trigger('error')
 
       expect(row.find('img').exists()).toBe(false)
-      expect(row.get('[data-test="track-icon-source"]').text()).toBe('No icon')
+      expect(row.find('[data-test="track-icon-placeholder"]').exists()).toBe(true)
+      expect(row.get('[data-test="track-icon-source"]').text()).toBe('Icon: Generated (no preview)')
+    })
+
+    it('shows an icon Yoto holds with no URL as its source, not as "No icon"', async () => {
+      const noUrl = (i: number) => ({
+        ...track(i, true),
+        iconUrl: null,
+        iconSource: 'GeminiGenerated',
+        iconId: 'shared',
+      })
+      const wrapper = mountTracks('Completed', [noUrl(0), noUrl(1)])
+
+      const rowsOpen = await open(wrapper)
+
+      expect(rowsOpen[0].find('img').exists()).toBe(false)
+      expect(rowsOpen[0].get('[data-test="track-icon-source"]').text()).toBe(
+        'Icon: Generated (no preview)',
+      )
+      expect(wrapper.get('[data-test="shared-icon"]').text()).toBe('2 tracks share one icon.')
+      expect(wrapper.find('[data-test="icons-not-made"]').exists()).toBe(false)
     })
 
     it('keeps the placeholder out of the accessibility tree and gives the state in text', async () => {

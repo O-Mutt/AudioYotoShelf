@@ -13,17 +13,19 @@ const icon = (name: string) => `https://icons.example/${name}.png`
 const SHARED = transferResponse({
   id: 'shared',
   bookTitle: 'One Icon Book',
-  tracks: [0, 1, 2].map((i) => trackResponse(i, { iconUrl: icon('book'), iconSource: 'BookIcon' })),
+  tracks: [0, 1, 2].map((i) =>
+    trackResponse(i, { iconUrl: icon('book'), iconSource: 'BookIcon', iconId: 'book' }),
+  ),
 })
 
 const MIXED = transferResponse({
   id: 'mixed',
   bookTitle: 'Mixed Sources Book',
   tracks: [
-    trackResponse(0, { iconUrl: icon('a'), iconSource: 'GeminiGenerated' }),
-    trackResponse(1, { iconUrl: icon('b'), iconSource: 'YotoPublicLibrary' }),
-    trackResponse(2, { iconUrl: icon('c'), iconSource: 'BookIcon' }),
-    trackResponse(3, { iconUrl: icon('d'), iconSource: 'YotoLibraryLoose' }),
+    trackResponse(0, { iconUrl: icon('a'), iconSource: 'GeminiGenerated', iconId: 'a' }),
+    trackResponse(1, { iconUrl: icon('b'), iconSource: 'YotoPublicLibrary', iconId: 'b' }),
+    trackResponse(2, { iconUrl: icon('c'), iconSource: 'BookIcon', iconId: 'c' }),
+    trackResponse(3, { iconUrl: icon('d'), iconSource: 'YotoLibraryLoose', iconId: 'd' }),
     trackResponse(4, { iconUrl: null }),
   ],
 })
@@ -34,7 +36,16 @@ const NONE = transferResponse({
   tracks: [trackResponse(0), trackResponse(1)],
 })
 
-async function serve(page: Page, results = [SHARED, MIXED, NONE]) {
+// Yoto's upload answer can carry no URL, so the icon is on the card but there is nothing to show.
+const NO_PREVIEW = transferResponse({
+  id: 'no-preview',
+  bookTitle: 'No Preview Book',
+  tracks: [0, 1].map((i) =>
+    trackResponse(i, { iconUrl: null, iconSource: 'GeminiGenerated', iconId: 'made' }),
+  ),
+})
+
+async function serve(page: Page, results = [SHARED, MIXED, NONE, NO_PREVIEW]) {
   await fakeHub(page)
   await page.route('https://icons.example/**', (route) =>
     route.fulfill({ status: 200, contentType: 'image/png', body: PNG }),
@@ -95,7 +106,7 @@ test('a book with no icons shows the "No icon" state and no broken picture', asy
   await expect(book.locator('[data-test="track-icon-placeholder"]').first()).toBeVisible()
 })
 
-test('an icon URL that fails to load shows "No icon", not a broken picture', async ({ page }) => {
+test('an icon URL that fails to load keeps the source and says "no preview"', async ({ page }) => {
   await serve(page, [SHARED])
   await page.route('https://icons.example/**', (route) => route.abort())
   await page.goto('/transfers')
@@ -103,9 +114,28 @@ test('an icon URL that fails to load shows "No icon", not a broken picture', asy
   const book = card(page, 'One Icon Book')
   await book.getByRole('button', { name: /Show tracks/ }).click()
   await expect(book.locator('[data-test="track-icon-source"]')).toHaveText([
-    'No icon',
-    'No icon',
-    'No icon',
+    'Icon: Book icon (no preview)',
+    'Icon: Book icon (no preview)',
+    'Icon: Book icon (no preview)',
+  ])
+  await expect(book.getByText('3 tracks share one icon.')).toBeVisible()
+})
+
+test('an icon with no URL shows its source and "no preview", and is not counted as missing', async ({
+  page,
+}) => {
+  await serve(page)
+  await page.goto('/transfers')
+
+  const book = card(page, 'No Preview Book')
+  await expect(book.getByText('2 tracks share one icon.')).toBeVisible()
+  await expect(book.getByText('Gemini did not make an icon')).toHaveCount(0)
+  await book.getByRole('button', { name: /Show tracks/ }).click()
+  await expect(book.locator('[data-test="track-icon"]')).toHaveCount(0)
+  await expect(book.locator('[data-test="track-icon-placeholder"]')).toHaveCount(2)
+  await expect(book.locator('[data-test="track-icon-source"]')).toHaveText([
+    'Icon: Generated (no preview)',
+    'Icon: Generated (no preview)',
   ])
 })
 

@@ -144,16 +144,23 @@ The loose match is checked first, because a numbered chapter's loose match also 
 title changed after the transfer makes its book icon show as its stored source. A track with no icon has a
 null `IconSource`.
 
+The track list also returns `IconId`, the stored icon's id. `IconUrl` can be null for an icon that exists:
+Yoto's upload answer can carry `"url": {}`, so `GeneratedIcon.YotoIconUrl` is null while `YotoMediaId` is set,
+and a reused icon keeps the null. Whether a track has an icon therefore comes from `IconSource`, which is null
+only when the track has no `GeneratedIcon`, never from `IconUrl`.
+
 The Transfers page lists each track with its icon, 24 px, scaled up from 16 px with nearest-neighbour as
 the Cards page does, and the source as text ("Icon: Generated", "Icon: Yoto library", "Icon: Book icon",
-"Icon: Cover", "Icon: Uploaded", "Icon: Closest Yoto library icon"). A track with no icon, or an icon URL
-that does not load, shows a dashed empty box and the words "No icon" ("No icon yet" while the transfer
-runs, because icons are made after the upload).
+"Icon: Cover", "Icon: Uploaded", "Icon: Closest Yoto library icon"). A track whose icon has no URL, or whose
+URL does not load, shows a dashed empty box and the source with "(no preview)", for example
+"Icon: Generated (no preview)". A track with no icon (`IconSource` null) shows the box and "No icon"
+("No icon yet" while the transfer runs, because icons are made after the upload).
 
-- **One shared icon.** Two or more tracks that use the same icon URL show "N tracks share one icon." under
-  the track toggle. The book page shows the same line for its last transfer, from the `Icons` counts
-  (`TracksWithIcon`, `DistinctIcons`) of `existingTransfer`. Skipped tracks are not counted.
-- **Gemini did not make an icon.** A completed transfer with tracks that have no icon, or only a loose
-  match, says "Gemini did not make an icon for N tracks", with how many of each. It does not say why:
-  a missing Gemini key, the daily limit and failed calls leave the same rows, so the page cannot tell them
-  apart.
+- **One shared icon.** Two or more tracks with the same `IconId` show "N tracks share one icon." under the
+  track toggle. The book page shows the same line for its last transfer, from the `Icons` counts
+  (`TracksWithIcon`, `DistinctIcons`) of `existingTransfer`, which count `GeneratedIconId`. Skipped tracks
+  are not counted.
+- **Gemini did not make an icon.** A completed transfer with tracks that have no icon (`IconSource` null), or
+  only a loose match whether or not it has a URL, says "Gemini did not make an icon for N tracks", with how
+  many of each. It does not say why: a missing Gemini key, the daily limit and failed calls leave the same
+  rows, so the page cannot tell them apart.

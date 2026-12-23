@@ -15,6 +15,7 @@ function track(
     isUploaded: true,
     iconUrl,
     iconSource: iconUrl ? 'GeminiGenerated' : null,
+    iconId: iconUrl ? `icon-${iconUrl}` : null,
     ...extra,
   }
 }
@@ -66,6 +67,30 @@ describe('summariseIcons', () => {
       tracksWithIcon: 2,
       distinctIcons: 1,
     })
+  })
+
+  it('counts an icon with no URL as an icon, not as a missing one', () => {
+    const noUrl = (i: number) => track(i, null, { iconSource: 'GeminiGenerated', iconId: 'same' })
+    const tracks = [noUrl(0), noUrl(1), track(2, null)]
+
+    const summary = summariseIcons(tracks, 'Completed')
+
+    expect(summary).toMatchObject({ tracksWithIcon: 2, distinctIcons: 1 })
+    expect(summary.notMade).toBe('Gemini did not make an icon for 1 track: it has none.')
+  })
+
+  it('counts icons by id, so two icons with the same picture are still two', () => {
+    const tracks = [track(0, 'a.png', { iconId: 'one' }), track(1, 'a.png', { iconId: 'two' })]
+
+    expect(summariseIcons(tracks, 'Completed').distinctIcons).toBe(2)
+  })
+
+  it('counts a loose match with no URL as a loose match', () => {
+    const tracks = [track(0, null, { iconSource: 'YotoLibraryLoose', iconId: 'x' })]
+
+    expect(summariseIcons(tracks, 'Completed').notMade).toBe(
+      'Gemini did not make an icon for 1 track: it uses the closest Yoto library icon.',
+    )
   })
 
   it('says only what the data shows about tracks Gemini did not make an icon for', () => {
