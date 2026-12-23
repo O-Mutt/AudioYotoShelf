@@ -1044,7 +1044,9 @@ public class TransferOrchestrator(
             {
                 mapping.GeneratedIconId = icon.Id;
                 chapterIcons[i] = $"yoto:#{icon.YotoMediaId}";
-                iconsByHash.TryAdd(contentHash, icon);
+                // A loose match (no hash) stands in for this chapter only while Gemini may still answer; otherwise
+                // one failed call would give every numbered chapter of the book the loose match.
+                if (icon.ContentHash is not null || geminiStopped) iconsByHash.TryAdd(contentHash, icon);
                 // Kept outside the try above: a failed save is a real error, not a chapter without an icon.
                 await db.SaveChangesAsync(ct);
             }

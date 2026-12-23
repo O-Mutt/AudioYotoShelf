@@ -704,6 +704,25 @@ public partial class TransferOrchestratorTests
     }
 
     [Fact]
+    public async Task GenerateIcons_OneFailedCallInANumberedBook_DoesNotGiveEveryChapterTheLooseMatch()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('c'), "Castle", ["dragon"], "https://icons.example/castle.png"));
+        _iconService.SetupSequence(s => s.GenerateBookIconAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("503"))
+            .ReturnsAsync([1]);
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "Chapter 2", "Chapter 3");
+
+        var icons = await _sut.GenerateIconsAsync("token", user,
+            TestData.CreateAbsMedia(TestData.CreateAbsMetadata("Dragon Rider")), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Exactly(2));
+        icons[0].Should().Be($"yoto:#{PublicId('c')}");
+        icons[1].Should().NotBe(icons[0]);
+        icons[2].Should().Be(icons[1]);
+    }
+
+    [Fact]
     public async Task GenerateIcons_ASuccessBetweenFailures_StartsTheCountOver()
     {
         var (user, transfer) = await SeedTransferAsync();
