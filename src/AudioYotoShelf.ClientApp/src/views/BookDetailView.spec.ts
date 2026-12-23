@@ -394,6 +394,28 @@ describe('BookDetailView', () => {
     expect(done.get('[data-test="transfer-button"]').text()).toBe('Transfer again')
   })
 
+  it.each([
+    [{ tracksWithIcon: 12, distinctIcons: 1 }, '12 tracks share one icon.'],
+    [{ tracksWithIcon: 12, distinctIcons: 5 }, null],
+    [{ tracksWithIcon: 1, distinctIcons: 1 }, null],
+  ])('says whether the last transfer gave the tracks one shared icon (%j)', async (icons, text) => {
+    const wrapper = await mountBook(
+      bookDetail({
+        existingTransfer: {
+          id: 't1',
+          status: 'Completed',
+          yotoCardId: 'c',
+          completedAt: null,
+          icons,
+        },
+      }),
+    )
+
+    const line = wrapper.find('[data-test="shared-icon"]')
+    expect(line.exists()).toBe(text !== null)
+    if (text) expect(line.text()).toBe(text)
+  })
+
   it('says before sending which tracks will be split, and into how many parts', async () => {
     const wrapper = await mountBook(
       bookDetail({ trackSplits: [{ trackNumber: 2, durationSeconds: 104520, parts: 30 }] }),

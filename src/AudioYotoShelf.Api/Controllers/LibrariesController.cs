@@ -122,6 +122,13 @@ public class LibrariesController(
             .OrderByDescending(t => t.CreatedAt)
             .FirstOrDefaultAsync(ct);
 
+        var iconIds = existingTransfer is null
+            ? []
+            : await db.TrackMappings
+                .Where(m => m.CardTransferId == existingTransfer.Id && !m.Skipped && m.GeneratedIconId != null)
+                .Select(m => m.GeneratedIconId!.Value)
+                .ToListAsync(ct);
+
         return Ok(new
         {
             Item = item,
@@ -132,7 +139,8 @@ public class LibrariesController(
                 existingTransfer.Id,
                 existingTransfer.Status,
                 existingTransfer.YotoCardId,
-                existingTransfer.CompletedAt
+                existingTransfer.CompletedAt,
+                Icons = new { TracksWithIcon = iconIds.Count, DistinctIcons = iconIds.Distinct().Count() }
             } : null
         });
     }

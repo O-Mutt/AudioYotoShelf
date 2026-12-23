@@ -27,7 +27,7 @@ public static class TransferResponses
         t.TrackMappings.OrderBy(tm => tm.ChapterIndex).ThenBy(tm => tm.StartTime).Select(tm => new TrackMappingResponse(
             tm.Id, tm.DisplayTitle, tm.ChapterIndex,
             tm.EndTime - tm.StartTime, tm.IsUploaded,
-            tm.GeneratedIcon?.YotoIconUrl, tm.Skipped, tm.TranscodeFailed, tm.GeneratedIcon?.Source.ToString())).ToArray(),
+            tm.GeneratedIcon?.YotoIconUrl, tm.Skipped, tm.TranscodeFailed, TrackIcons.SourceOf(tm.GeneratedIcon, t.BookTitle), tm.GeneratedIconId)).ToArray(),
         t.AbsSeriesId,
         t.AbsLibraryId,
         t.CurrentStep,

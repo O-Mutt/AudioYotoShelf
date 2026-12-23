@@ -96,7 +96,7 @@ exactly 43 characters is never offered, because Yoto rejects the whole card for 
 A strict match is stored as a `GeneratedIcon` with `Source = YotoPublicLibrary`, the public icon's id
 in `PublicIconId`, and the hash of the prompt that would have been sent to Gemini, so a repeat transfer
 reuses it without asking the library again. The transfer's track list reports each chapter's
-`IconSource`.
+`IconSource` (section 8).
 
 ## 5. When Gemini cannot be used
 
@@ -128,3 +128,39 @@ asks Gemini for the book's icon again.
 - No signed-in call to `/media/displayIcons/user/yoto` has been made from this repository, and no card with
   a public icon has been tried (issue #250). The path, the `displayIcons` wrapper and the
   `yoto:#{mediaId}` form come from Yoto's documentation. If the call fails, transfers generate as before.
+
+## 8. Where the app shows icons
+
+The transfer's track list (`TrackMappingResponse`) returns `IconUrl` and `IconSource` for each track.
+`IconSource` is the stored `IconSource` name, except two values worked out from the stored row, with no
+new column (`TrackIcons.SourceOf`):
+
+| Value | Stored row |
+| --- | --- |
+| `YotoLibraryLoose` | `Source = YotoPublicLibrary` and `ContentHash` is null: the loose match of section 5 |
+| `BookIcon` | `ContextTitle` equals the transfer's book title, not "book - chapter" |
+
+The loose match is checked first, because a numbered chapter's loose match also has the book title. A book
+title changed after the transfer makes its book icon show as its stored source. A track with no icon has a
+null `IconSource`.
+
+The track list also returns `IconId`, the stored icon's id. `IconUrl` can be null for an icon that exists:
+Yoto's upload answer can carry `"url": {}`, so `GeneratedIcon.YotoIconUrl` is null while `YotoMediaId` is set,
+and a reused icon keeps the null. Whether a track has an icon therefore comes from `IconSource`, which is null
+only when the track has no `GeneratedIcon`, never from `IconUrl`.
+
+The Transfers page lists each track with its icon, 24 px, scaled up from 16 px with nearest-neighbour as
+the Cards page does, and the source as text ("Icon: Generated", "Icon: Yoto library", "Icon: Book icon",
+"Icon: Cover", "Icon: Uploaded", "Icon: Closest Yoto library icon"). A track whose icon has no URL, or whose
+URL does not load, shows a dashed empty box and the source with "(no preview)", for example
+"Icon: Generated (no preview)". A track with no icon (`IconSource` null) shows the box and "No icon"
+("No icon yet" while the transfer runs, because icons are made after the upload).
+
+- **One shared icon.** Two or more tracks with the same `IconId` show "N tracks share one icon." under the
+  track toggle. The book page shows the same line for its last transfer, from the `Icons` counts
+  (`TracksWithIcon`, `DistinctIcons`) of `existingTransfer`, which count `GeneratedIconId`. Skipped tracks
+  are not counted.
+- **Gemini did not make an icon.** A completed transfer with tracks that have no icon (`IconSource` null), or
+  only a loose match whether or not it has a URL, says "Gemini did not make an icon for N tracks", with how
+  many of each. It does not say why: a missing Gemini key, the daily limit and failed calls leave the same
+  rows, so the page cannot tell them apart.

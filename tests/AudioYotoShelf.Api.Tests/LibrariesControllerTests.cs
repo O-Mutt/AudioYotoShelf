@@ -438,6 +438,34 @@ public class LibrariesControllerTests : IDisposable
         body.GetProperty("ExistingTransfer").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    // ---- icons: how many of the last transfer's tracks have one, and how many different ones
+
+    [Fact]
+    public async Task GetItem_CountsTheIconsOfTheNewestTransfersTracks_SkippingTracksLeftOffTheCard()
+    {
+        var alice = await AddUserAsync("alice");
+        await AddTransferAsync(alice.Id, "item-1", "card-new", minutesAgo: 30);
+        var transfer = await _db.CardTransfers.SingleAsync();
+        var shared = new GeneratedIcon { UserConnectionId = alice.Id, Prompt = "p", ContextTitle = "Book", YotoIconUrl = "https://i/a.png" };
+        var other = new GeneratedIcon { UserConnectionId = alice.Id, Prompt = "q", ContextTitle = "Book - Two", YotoIconUrl = "https://i/b.png" };
+        TrackMapping Track(int index, GeneratedIcon? icon, bool skipped = false)
+        {
+            var t = TestData.CreateTrackMapping(transfer.Id, $"ino-{index}", $"Chapter {index}", index);
+            t.GeneratedIcon = icon;
+            t.Skipped = skipped;
+            return t;
+        }
+        _db.TrackMappings.AddRange(Track(0, shared), Track(1, shared), Track(2, other), Track(3, null), Track(4, other, skipped: true));
+        await _db.SaveChangesAsync();
+        _absService.Setup(s => s.GetLibraryItemAsync(It.IsAny<string>(), It.IsAny<string>(), "item-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TestData.CreateAbsLibraryItem("item-1"));
+
+        var body = ((OkObjectResult)await _sut.AsUser(alice.Id).GetItem("item-1", CancellationToken.None)).Value.AsJson();
+
+        var icons = body.GetProperty("ExistingTransfer").GetProperty("Icons");
+        (icons.GetProperty("TracksWithIcon").GetInt32(), icons.GetProperty("DistinctIcons").GetInt32()).Should().Be((3, 2));
+    }
+
     // ---- series list, cover: guard and pass-through
 
     [Fact]
