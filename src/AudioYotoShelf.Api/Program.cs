@@ -161,6 +161,7 @@ builder.Services.AddScoped<ITrackSplitter, TrackSplitter>();
 builder.Services.AddScoped<GeminiIconGenerationService>();
 builder.Services.AddScoped<IIconGenerationService, RateLimitedIconService>();
 builder.Services.AddScoped<IPublicIconCatalog, PublicIconCatalog>();
+builder.Services.AddScoped<IconLookup>();
 builder.Services.AddScoped<ITransferOrchestrator, TransferOrchestrator>();
 builder.Services.AddScoped<IPlaylistService, PlaylistService>();
 builder.Services.AddScoped<IPlaylistTransferOrchestrator, PlaylistTransferOrchestrator>();

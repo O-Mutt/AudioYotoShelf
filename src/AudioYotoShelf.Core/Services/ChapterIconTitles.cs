@@ -43,10 +43,13 @@ public static partial class ChapterIconTitles
     /// True when <paramref name="title"/> has nothing to draw: blank, a bare number, a credits title, or
     /// only label words, numbers (digits, number words, roman numerals) and "of" ("Part 2 of 3").
     /// Anything with another word in it is a real title, so "Chapter 7: The Dragon's Lair" is not generic.
+    /// When <paramref name="bookTitle"/> is given, its words are first removed from the start or the end
+    /// of the title, so "The Hobbit - 01" is judged as "01". A title that is the book's name alone is
+    /// generic too: a one-track book is titled after itself, and takes the icon a playlist stores for it.
     /// </summary>
-    public static bool IsGeneric(string? title)
+    public static bool IsGeneric(string? title, string? bookTitle = null)
     {
-        var tokens = Tokenize(title);
+        var tokens = WithoutBookTitle(Tokenize(title), Tokenize(bookTitle));
         if (tokens.Count == 0) return true;
         if (CreditsTitles.Contains(string.Join(' ', tokens))) return true;
         if (tokens.All(t => IsDigits(t) || NumberWords.Contains(t))) return true;
@@ -56,6 +59,14 @@ public static partial class ChapterIconTitles
         return tokens.All(t =>
             LabelWords.Contains(t) || NumberWords.Contains(t) || t == "of"
             || NumberedPart().IsMatch(t) || RomanNumeral().IsMatch(t) || t.Length == 1);
+    }
+
+    private static List<string> WithoutBookTitle(List<string> tokens, List<string> book)
+    {
+        if (book.Count == 0 || tokens.Count < book.Count) return tokens;
+        if (tokens.Take(book.Count).SequenceEqual(book)) return tokens[book.Count..];
+        if (tokens.Skip(tokens.Count - book.Count).SequenceEqual(book)) return tokens[..^book.Count];
+        return tokens;
     }
 
     /// <summary>

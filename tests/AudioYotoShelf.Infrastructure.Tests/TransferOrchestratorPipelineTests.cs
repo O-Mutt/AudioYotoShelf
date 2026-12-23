@@ -4,6 +4,7 @@ using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
 using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Core.Tests.Helpers;
+using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -503,6 +504,36 @@ public partial class TransferOrchestratorTests
 
         VerifyGeminiCalls(chapter: Times.Never(), book: Times.Once());
         icons.Should().HaveCount(40);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_TracksNamedAfterTheBookAndANumber_ShareTheBooksIcon()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var media = TestData.CreateAbsMedia(TestData.CreateAbsMetadata("The Hobbit", genres: ["Fantasy"]));
+        var mappings = await SeedMappingsAsync(
+            transfer, "The Hobbit - 01", "01 - The Hobbit", "The Hobbit - Chapter 3", "The Hobbit - Riddles in the Dark");
+
+        await _sut.GenerateIconsAsync("token", user, media, mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Once(), book: Times.Once());
+        _iconService.Verify(s => s.GenerateChapterIconAsync(
+            "The Hobbit - Riddles in the Dark", "The Hobbit", "Fantasy", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_AOneTrackBookTitledAfterItself_StoresTheIconAPlaylistLooksFor()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var media = TestData.CreateAbsMedia(TestData.CreateAbsMetadata("The Hobbit", genres: ["Fantasy"]));
+        var mappings = await SeedMappingsAsync(transfer, "The Hobbit");
+
+        await _sut.GenerateIconsAsync("token", user, media, mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Once());
+        await using var fresh = _dbFixture.NewContext();
+        (await fresh.GeneratedIcons.SingleAsync()).ContentHash
+            .Should().Be(IconLookup.ComputeContentHash("book prompt: The Hobbit"));
     }
 
     [Fact]

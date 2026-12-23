@@ -1,10 +1,7 @@
 using AudioYotoShelf.Infrastructure.Services.IconGeneration;
 using FluentAssertions;
-using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Moq;
 using SkiaSharp;
 
@@ -24,12 +21,8 @@ public class GeminiIconGenerationServiceTests
             })
             .Build();
 
-        var cache = new MemoryDistributedCache(
-            Options.Create(new MemoryDistributedCacheOptions()));
-
         _sut = new GeminiIconGenerationService(
             Mock.Of<IHttpClientFactory>(),
-            cache,
             config,
             Mock.Of<ILogger<GeminiIconGenerationService>>());
     }
@@ -109,17 +102,6 @@ public class GeminiIconGenerationServiceTests
         var prompt = _sut.BuildChapterIconPrompt("Chapter 1", "Test", null);
         prompt.Should().Contain("black")
             .And.Contain("LED");
-    }
-
-    // =========================================================================
-    // SearchPublicIconsAsync (in-memory cache behavior)
-    // =========================================================================
-
-    [Fact]
-    public async Task SearchPublicIconsAsync_EmptyCache_ReturnsEmpty()
-    {
-        var result = await _sut.SearchPublicIconsAsync("dragon");
-        result.Should().BeEmpty();
     }
 
     // =========================================================================

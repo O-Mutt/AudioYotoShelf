@@ -1,14 +1,10 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Infrastructure.Services.IconGeneration;
 using FluentAssertions;
-using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Moq;
 using SkiaSharp;
 
@@ -21,7 +17,6 @@ namespace AudioYotoShelf.Infrastructure.Tests;
 /// </summary>
 public class GeminiIconGenerationBehaviourTests
 {
-    private const string PublicIconsCacheKey = "yoto:public_icons";
 
     private sealed class RecordingHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler
     {
@@ -36,7 +31,7 @@ public class GeminiIconGenerationBehaviourTests
     }
 
     private sealed record Harness(
-        GeminiIconGenerationService Sut, RecordingHandler Handler, Mock<IHttpClientFactory> Factory, IDistributedCache Cache);
+        GeminiIconGenerationService Sut, RecordingHandler Handler, Mock<IHttpClientFactory> Factory);
 
     private static Harness Create(Func<HttpResponseMessage>? respond = null, Dictionary<string, string?>? settings = null)
     {
@@ -47,11 +42,10 @@ public class GeminiIconGenerationBehaviourTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(settings ?? new Dictionary<string, string?> { ["Gemini:ApiKey"] = "test-key" })
             .Build();
-        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
 
         var sut = new GeminiIconGenerationService(
-            factory.Object, cache, config, Mock.Of<ILogger<GeminiIconGenerationService>>());
-        return new Harness(sut, handler, factory, cache);
+            factory.Object, config, Mock.Of<ILogger<GeminiIconGenerationService>>());
+        return new Harness(sut, handler, factory);
     }
 
     private static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
@@ -220,7 +214,6 @@ public class GeminiIconGenerationBehaviourTests
     {
         var prompt = new GeminiIconGenerationService(
             Mock.Of<IHttpClientFactory>(),
-            Mock.Of<IDistributedCache>(),
             new ConfigurationBuilder().Build(),
             Mock.Of<ILogger<GeminiIconGenerationService>>()).BuildChapterIconPrompt("Ch", "Test", null);
 
@@ -285,84 +278,5 @@ public class GeminiIconGenerationBehaviourTests
                 image.GetPixel(x, y).Should().Be(expected, $"pixel ({x},{y})");
             }
         }
-    }
-
-    // =========================================================================
-    // Public icon search over the cached Yoto library
-    // =========================================================================
-
-    private static readonly YotoPublicIcon[] LibraryIcons =
-    [
-        new("m1", "Dragon", ["fire", "fantasy"], "https://icons/dragon.png"),
-        new("m2", "Castle", ["dragon-lair", "stone"], "https://icons/castle.png"),
-        new("m3", "Cat", ["pet"], "https://icons/cat.png"),
-        new("m4", "Fish", ["water", "swim"], "https://icons/fish.png"),
-    ];
-
-    private static async Task<Harness> CreateWithLibraryAsync()
-    {
-        var h = Create();
-        await h.Cache.SetStringAsync(PublicIconsCacheKey, JsonSerializer.Serialize(LibraryIcons));
-        return h;
-    }
-
-    [Fact]
-    public async Task SearchPublicIcons_MatchesTitlesAndTagsIgnoringCase_InLibraryOrder()
-    {
-        var h = await CreateWithLibraryAsync();
-
-        var result = await h.Sut.SearchPublicIconsAsync("DRAGON");
-
-        result.Select(i => i.Title).Should().Equal("Dragon", "Castle");
-    }
-
-    [Fact]
-    public async Task SearchPublicIcons_ReturnsIconsMatchingAnyTermInTheQuery()
-    {
-        var h = await CreateWithLibraryAsync();
-
-        var result = await h.Sut.SearchPublicIconsAsync("cat water");
-
-        result.Select(i => i.Title).Should().Equal("Cat", "Fish");
-    }
-
-    [Fact]
-    public async Task SearchPublicIcons_MatchesWhenOnlyOneOfSeveralTagsMatches()
-    {
-        var h = await CreateWithLibraryAsync();
-
-        var result = await h.Sut.SearchPublicIconsAsync("stone");
-
-        result.Select(i => i.Title).Should().Equal("Castle");
-    }
-
-    [Fact]
-    public async Task SearchPublicIcons_ReturnsTheFirstMatchesUpToMaxResults()
-    {
-        var h = await CreateWithLibraryAsync();
-
-        var result = await h.Sut.SearchPublicIconsAsync("dragon", maxResults: 1);
-
-        result.Select(i => i.Title).Should().Equal("Dragon");
-    }
-
-    [Theory]
-    [InlineData("zebra")]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task SearchPublicIcons_NoMatchOrBlankQuery_ReturnsNothing(string query)
-    {
-        var h = await CreateWithLibraryAsync();
-
-        (await h.Sut.SearchPublicIconsAsync(query)).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task SearchPublicIcons_EmptyCachedLibrary_ReturnsNothing()
-    {
-        var h = Create();
-        await h.Cache.SetStringAsync(PublicIconsCacheKey, "[]");
-
-        (await h.Sut.SearchPublicIconsAsync("dragon")).Should().BeEmpty();
     }
 }

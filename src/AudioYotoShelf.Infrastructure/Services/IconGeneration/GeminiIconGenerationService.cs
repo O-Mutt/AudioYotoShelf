@@ -1,9 +1,6 @@
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Interfaces;
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SkiaSharp;
@@ -12,13 +9,9 @@ namespace AudioYotoShelf.Infrastructure.Services.IconGeneration;
 
 public class GeminiIconGenerationService(
     IHttpClientFactory httpClientFactory,
-    IDistributedCache cache,
     IConfiguration configuration,
     ILogger<GeminiIconGenerationService> logger) : IIconGenerationService
 {
-    private const string PublicIconsCacheKey = "yoto:public_icons";
-    private static readonly TimeSpan PublicIconsCacheTtl = TimeSpan.FromHours(24);
-
     private string ApiKey => configuration["Gemini:ApiKey"]
         ?? throw new InvalidOperationException("Gemini:ApiKey not configured");
     private string Model => configuration.GetValue("Gemini:Model", "gemini-3.1-flash-image")!;
@@ -89,39 +82,6 @@ public class GeminiIconGenerationService(
         using var ms = new MemoryStream();
         await coverImage.CopyToAsync(ms, ct);
         return ResizeTo16X16(ms.ToArray());
-    }
-
-    public virtual async Task<YotoPublicIcon[]> SearchPublicIconsAsync(
-        string query, int maxResults = 10, CancellationToken ct = default)
-    {
-        // Try cache first
-        var cached = await cache.GetStringAsync(PublicIconsCacheKey, ct);
-        YotoPublicIcon[]? allIcons;
-
-        if (cached is not null)
-        {
-            allIcons = JsonSerializer.Deserialize<YotoPublicIcon[]>(cached);
-        }
-        else
-        {
-            allIcons = null;
-            logger.LogInformation("Public icons not in cache; caller should populate via IYotoService");
-        }
-
-        if (allIcons is null || allIcons.Length == 0)
-            return [];
-
-        // Simple search: match title or tags
-        var queryLower = query.ToLowerInvariant();
-        var queryTerms = queryLower.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-
-        return allIcons
-            .Where(icon =>
-                queryTerms.Any(term =>
-                    icon.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                    icon.PublicTags.Any(tag => tag.Contains(term, StringComparison.OrdinalIgnoreCase))))
-            .Take(maxResults)
-            .ToArray();
     }
 
     private const string PixelArtStyle =

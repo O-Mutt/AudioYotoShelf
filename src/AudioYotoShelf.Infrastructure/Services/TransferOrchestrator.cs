@@ -19,8 +19,7 @@ public class TransferOrchestrator(
     AudioYotoShelfDbContext db,
     IAudiobookshelfService absService,
     IYotoService yotoService,
-    IIconGenerationService iconService,
-    IPublicIconCatalog publicIconCatalog,
+    IconLookup icons,
     IAgeSuggestionService ageService,
     IChapterExtractor chapterExtractor,
     ITrackSplitter splitter,
@@ -981,16 +980,9 @@ public class TransferOrchestrator(
             : $"{transcoding} {YotoUploadProgress.ToTranscodePercent(trackProgress)}%";
     }
 
-    // After this many Gemini failures in a row (not counting the daily cap, which stops generation at
-    // once) the rest of the run stops asking, so a key that is out of money or a Gemini outage does not
-    // cost one slow failing request per chapter.
-    private const int GeminiFailuresBeforeGivingUp = 3;
-
     /// <summary>
-    /// Finds an icon for each chapter, cheapest first: one already made for the same prompt (this run, or
-    /// stored from an earlier transfer), then a good match in Yoto's public library, and only then a
-    /// Gemini image. Chapters titled only by a number share one icon for the book. Each icon is saved as it
-    /// is found, so a transfer that stalls or restarts keeps what it already paid for.
+    /// Finds an icon for each chapter through <see cref="IconLookup"/>. Each icon is saved as it is found,
+    /// so a transfer that stalls or restarts keeps what it already paid for.
     /// </summary>
     internal async Task<Dictionary<int, string>> GenerateIconsAsync(
         string yotoAccessToken, UserConnection user,
@@ -998,43 +990,7 @@ public class TransferOrchestrator(
     {
         var chapterIcons = new Dictionary<int, string>();
         var primaryGenre = media.Metadata.Genres?.FirstOrDefault();
-        var bookTitle = media.Metadata.Title ?? "Unknown";
-
-        // Reuse identical icons generated earlier in this same run — a DB query can't see
-        // entities added but not yet saved, so we also track them in memory here.
-        var iconsByHash = new Dictionary<string, GeneratedIcon>();
-        IReadOnlyList<YotoPublicIcon>? publicIcons = null;
-        var consecutiveGeminiFailures = 0;
-        var geminiStopped = false;
-
-        async Task<IReadOnlyList<YotoPublicIcon>> PublicIconsAsync() =>
-            publicIcons ??= await publicIconCatalog.GetAsync(yotoAccessToken, ct);
-
-        async Task<GeneratedIcon?> KnownIconAsync(string contentHash)
-        {
-            if (iconsByHash.TryGetValue(contentHash, out var inRun)) return inRun;
-
-            // An icon stored by an earlier transfer — avoids burning Gemini quota.
-            var stored = await db.GeneratedIcons
-                .FirstOrDefaultAsync(g => g.UserConnectionId == user.Id &&
-                                          g.ContentHash == contentHash &&
-                                          g.YotoMediaId != null, ct);
-            if (stored is not null) iconsByHash[contentHash] = stored;
-            return stored;
-        }
-
-        GeneratedIcon PublicMatch(YotoPublicIcon match, string prompt, string contextTitle, string? contentHash) => new()
-        {
-            UserConnectionId = user.Id,
-            Prompt = prompt,
-            ContextTitle = contextTitle,
-            Source = IconSource.YotoPublicLibrary,
-            PublicIconId = match.MediaId,
-            YotoMediaId = match.MediaId,
-            YotoIconUrl = match.Url,
-            ContentHash = contentHash,
-            TimesUsed = 1
-        };
+        var run = icons.StartRun(user);
 
         for (int i = 0; i < mappings.Count; i++)
         {
@@ -1042,102 +998,14 @@ public class TransferOrchestrator(
             // Icons for a long book can take many minutes with no live message; the watchdog is told per icon.
             await heartbeat.TransferProgressedAsync(mapping.CardTransferId, _lastStep);
 
-            // A chapter that is only a number has nothing to draw, so it takes the book's icon.
-            var generic = ChapterIconTitles.IsGeneric(mapping.ChapterTitle);
-            var subject = generic ? bookTitle : mapping.ChapterTitle;
-            var prompt = generic
-                ? iconService.BuildBookIconPrompt(bookTitle, primaryGenre)
-                : iconService.BuildChapterIconPrompt(mapping.ChapterTitle, bookTitle, primaryGenre);
-            var contentHash = ComputeContentHash(prompt);
-            var contextTitle = generic ? bookTitle : $"{bookTitle} - {mapping.ChapterTitle}";
-
-            GeneratedIcon? icon = null;
-            var askedGemini = false;
-            try
-            {
-                icon = await KnownIconAsync(contentHash);
-                if (icon is not null)
-                {
-                    icon.TimesUsed++;
-                }
-                else
-                {
-                    var match = PublicIconMatcher.FindStrict(subject, await PublicIconsAsync());
-                    if (match is not null)
-                    {
-                        icon = PublicMatch(match, prompt, contextTitle, contentHash);
-                        db.GeneratedIcons.Add(icon);
-                    }
-                    else if (!geminiStopped)
-                    {
-                        askedGemini = true;
-                        var iconBytes = generic
-                            ? await iconService.GenerateBookIconAsync(bookTitle, primaryGenre, ct)
-                            : await iconService.GenerateChapterIconAsync(mapping.ChapterTitle, bookTitle, primaryGenre, ct);
-
-                        var fileName = generic
-                            ? $"book_{bookTitle[..Math.Min(20, bookTitle.Length)]}.png"
-                            : $"ch{i}_{mapping.ChapterTitle[..Math.Min(20, mapping.ChapterTitle.Length)]}.png";
-                        var iconUpload = await yotoService.UploadCustomIconAsync(yotoAccessToken, iconBytes, fileName, ct);
-
-                        icon = new GeneratedIcon
-                        {
-                            UserConnectionId = user.Id,
-                            Prompt = prompt,
-                            ContextTitle = contextTitle,
-                            Source = IconSource.GeminiGenerated,
-                            YotoMediaId = iconUpload.MediaId,
-                            YotoIconUrl = iconUpload.Url,
-                            ContentHash = contentHash,
-                            TimesUsed = 1
-                        };
-                        db.GeneratedIcons.Add(icon);
-                        consecutiveGeminiFailures = 0;
-                    }
-                }
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Icon generation failed for chapter {Index}: {Title}", i, mapping.ChapterTitle);
-                if (ex is IconQuotaExceededException
-                    || (askedGemini && ++consecutiveGeminiFailures >= GeminiFailuresBeforeGivingUp))
-                {
-                    geminiStopped = true;
-                }
-            }
-
-            icon ??= await FallbackIconAsync();
-            if (icon is not null)
-            {
-                mapping.GeneratedIconId = icon.Id;
-                chapterIcons[i] = $"yoto:#{icon.YotoMediaId}";
-                // A loose match (no hash) stands in for this chapter only while Gemini may still answer; otherwise
-                // one failed call would give every numbered chapter of the book the loose match.
-                if (icon.ContentHash is not null || geminiStopped) iconsByHash.TryAdd(contentHash, icon);
-                // Kept outside the try above: a failed save is a real error, not a chapter without an icon.
-                await db.SaveChangesAsync(ct);
-            }
+            var icon = await run.ForChapterAsync(yotoAccessToken, media.Metadata.Title, primaryGenre, mapping.ChapterTitle, i, ct);
             // else: leave the chapter without a custom icon — Yoto rejects any icon16x16 that isn't
             // a valid yoto:#{mediaId} reference, so a placeholder URL would fail the whole card.
+            if (icon is null) continue;
 
-            // When nothing could be made: the nearest public icon, however loose, then the book's own icon
-            // if this run or an earlier transfer made one. A loose match is stored without a hash, so a
-            // later transfer with Gemini available still generates the proper icon.
-            async Task<GeneratedIcon?> FallbackIconAsync()
-            {
-                var loose = PublicIconMatcher.FindRelaxed(subject, await PublicIconsAsync());
-                if (loose is not null)
-                {
-                    var fallback = PublicMatch(loose, prompt, contextTitle, contentHash: null);
-                    db.GeneratedIcons.Add(fallback);
-                    return fallback;
-                }
-
-                if (generic) return null;
-                var bookIcon = await KnownIconAsync(ComputeContentHash(iconService.BuildBookIconPrompt(bookTitle, primaryGenre)));
-                if (bookIcon is not null) bookIcon.TimesUsed++;
-                return bookIcon;
-            }
+            mapping.GeneratedIconId = icon.Id;
+            chapterIcons[i] = $"yoto:#{icon.YotoMediaId}";
+            await db.SaveChangesAsync(ct);
         }
 
         return chapterIcons;
@@ -1492,12 +1360,6 @@ public class TransferOrchestrator(
                 logger.LogWarning(ex, "Failed to delete temp file {File}", path);
             }
         }
-    }
-
-    private static string ComputeContentHash(string input)
-    {
-        var bytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexStringLower(bytes);
     }
 
     /// <summary>
