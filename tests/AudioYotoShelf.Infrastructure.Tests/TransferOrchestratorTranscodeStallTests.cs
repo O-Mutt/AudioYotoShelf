@@ -194,7 +194,7 @@ public partial class TransferOrchestratorTests
         outcome.Should().Be(FailedTrackOutcome.NotOffered);
         var stored = await ReadTransferAsync(transferId);
         stored.Status.Should().Be(TransferStatus.Failed);
-        stored.ErrorMessage.Should().EndWith("within 30 min. Split and retry to cut it into shorter pieces. Tracks already on Yoto are kept.");
+        stored.ErrorMessage.Should().EndWith("within 30 min. Split and retry to cut it into shorter pieces.");
         TransferResponses.From(stored).FailedTrack!.Actions.Should().Equal(FailedTrackAction.Split);
     }
 

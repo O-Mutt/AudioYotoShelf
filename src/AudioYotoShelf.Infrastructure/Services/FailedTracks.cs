@@ -63,7 +63,7 @@ public static class FailedTracks
         {
             (true, true) => " Split and retry to cut it into shorter pieces, or skip this track to finish the card " +
                             "without it. Tracks already on Yoto are kept.",
-            (false, true) => " Split and retry to cut it into shorter pieces. Tracks already on Yoto are kept.",
+            (false, true) => " Split and retry to cut it into shorter pieces.",
             (true, false) => " Skip this track to finish the card without it, or split the file into shorter parts in " +
                              "Audiobookshelf and send the book again. Tracks already on Yoto are kept.",
             _ => " Split the file into shorter parts in Audiobookshelf and send the book again."

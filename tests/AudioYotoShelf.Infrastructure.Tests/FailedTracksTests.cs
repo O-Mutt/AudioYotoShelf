@@ -128,7 +128,7 @@ public class FailedTracksTests
 
     [Theory]
     [InlineData(true, true, "Split and retry to cut it into shorter pieces, or skip this track to finish the card without it. Tracks already on Yoto are kept.")]
-    [InlineData(false, true, "Split and retry to cut it into shorter pieces. Tracks already on Yoto are kept.")]
+    [InlineData(false, true, "Split and retry to cut it into shorter pieces.")]
     [InlineData(true, false, "Skip this track to finish the card without it, or split the file into shorter parts in Audiobookshelf and send the book again. Tracks already on Yoto are kept.")]
     [InlineData(false, false, "Split the file into shorter parts in Audiobookshelf and send the book again.")]
     public void TranscodeTimeoutMessage_OnlyNamesTheWaysForwardThatAreOffered(bool skip, bool split, string ending)
