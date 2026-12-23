@@ -483,6 +483,7 @@ public class TransfersControllerTests : IDisposable
             UserConnectionId = user.Id,
             Prompt = "p",
             ContextTitle = "c",
+            Source = IconSource.YotoPublicLibrary,
             YotoIconUrl = "https://icons.example/1.png",
         };
         _db.TrackMappings.Add(new TrackMapping
@@ -503,6 +504,28 @@ public class TransfersControllerTests : IDisposable
         (track.GetProperty("ChapterTitle").GetString(), track.GetProperty("Duration").GetDouble(),
             track.GetProperty("IconUrl").GetString())
             .Should().Be(("Chapter One", 60.0, "https://icons.example/1.png"));
+        track.GetProperty("IconSource").GetString().Should().Be("YotoPublicLibrary");
+    }
+
+    [Fact]
+    public async Task GetTransfer_AChapterWithoutAnIcon_HasNoIconSource()
+    {
+        var user = await AddUserAsync("alice");
+        var transfer = await AddTransferAsync(user.Id, "Plain");
+        _db.TrackMappings.Add(new TrackMapping
+        {
+            CardTransferId = transfer.Id,
+            AbsFileIno = "ino",
+            ChapterTitle = "Chapter One",
+            ChapterIndex = 0,
+            EndTime = 60,
+        });
+        await _db.SaveChangesAsync();
+
+        var body = ((OkObjectResult)await _sut.AsUser(user.Id).GetTransfer(transfer.Id, CancellationToken.None)).Value.AsJson();
+
+        body.GetProperty("Tracks").EnumerateArray().Single().GetProperty("IconSource").ValueKind
+            .Should().Be(System.Text.Json.JsonValueKind.Null);
     }
 
     // ---- queueing a book: the duplicate guard

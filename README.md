@@ -111,7 +111,9 @@ http-only session cookie, so your identity is never carried in the URL or writte
 
 1. Open [Google AI Studio → API keys](https://aistudio.google.com/apikey).
 2. Click **Create API key**, copy it, and set `GEMINI_API_KEY` in `.env`.
-3. Without a key, transfers still work — pick icons from Yoto's public library instead.
+3. Without a key, transfers still work: chapters take a matching icon from Yoto's public library, and the rest go without an icon.
+
+Icons cost about $0.07 each on a paid key. Chapters titled only by a number ("Chapter 7") share one icon per book, and public-library matches are free; see [docs/specs/chapter-icons.md](docs/specs/chapter-icons.md). The app's daily cap counts requests, not money, so set a monthly spend cap on the Gemini project.
 
 ### Environment variables
 
@@ -131,7 +133,7 @@ local `.env` (copied from [`.env.example`](.env.example)). Each also has an ASP.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `YOTO_CLIENT_SECRET` | — | Yoto OAuth app client secret, sent on token calls when set |
-| `GEMINI_API_KEY` | — | Google AI Studio key for icon generation. Without it, pick icons from Yoto's public library |
+| `GEMINI_API_KEY` | — | Google AI Studio key for icon generation. Without it, chapters take a matching icon from Yoto's public library or none |
 | `GEMINI_MODEL` | `gemini-3.1-flash-image` | Gemini model used for icons |
 | `AUDIOBOOKSHELF_URL` | — | Recommended. The only ABS server users may connect to; hides the URL field on the setup screen. Checked at startup, and any connection stored against another server is repointed to it |
 | `AUDIOBOOKSHELF_PUBLIC_URL` | — | For SSO when `AUDIOBOOKSHELF_URL` is an internal name: the address browsers reach ABS at (for example `https://abs.example.com`). Audiobookshelf builds the identity provider's return address from the host it was called on, so an internal container name would send the browser somewhere it cannot go |

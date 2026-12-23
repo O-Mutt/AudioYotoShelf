@@ -19,6 +19,11 @@ public interface IIconGenerationService
     Task<byte[]> GenerateChapterIconAsync(string chapterTitle, string bookTitle, string? genre, CancellationToken ct = default);
 
     /// <summary>
+    /// Generate one icon for a whole book, used for chapters whose titles only number them.
+    /// </summary>
+    Task<byte[]> GenerateBookIconAsync(string bookTitle, string? genre, CancellationToken ct = default);
+
+    /// <summary>
     /// Convert an existing cover image to a 16x16 pixel art icon.
     /// </summary>
     Task<byte[]> ConvertCoverToIconAsync(Stream coverImage, CancellationToken ct = default);
@@ -32,4 +37,10 @@ public interface IIconGenerationService
     /// Build a Gemini prompt for a chapter icon based on metadata.
     /// </summary>
     string BuildChapterIconPrompt(string chapterTitle, string bookTitle, string? genre);
+
+    /// <summary>
+    /// Build a Gemini prompt for a book-wide icon. Its hash keys the stored icon, so it must not
+    /// mention any chapter.
+    /// </summary>
+    string BuildBookIconPrompt(string bookTitle, string? genre);
 }

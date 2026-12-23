@@ -508,10 +508,18 @@ public class YotoService(
     public async Task<YotoPublicIcon[]> GetPublicIconsAsync(string accessToken, CancellationToken ct = default)
     {
         using var client = CreateApiClient(accessToken);
-        var response = await client.GetAsync("/media/displayIcons/public", ct);
+        var response = await client.GetAsync("/media/displayIcons/user/yoto", ct);
         response.EnsureSuccessStatusCode();
 
-        return await response.Content.ReadFromJsonAsync<YotoPublicIcon[]>(ct) ?? [];
+        // Documented as { "displayIcons": [...] } (https://yoto.dev/api/icons/getPublicIcons). A bare array
+        // is accepted too, because no real response has been read from this repository yet.
+        var root = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        var list = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("displayIcons", out var wrapped)
+            ? wrapped
+            : root;
+        return list.ValueKind == JsonValueKind.Array
+            ? list.Deserialize<YotoPublicIcon[]>(JsonSerializerOptions.Web) ?? []
+            : [];
     }
 
     public async Task<YotoIconUploadResponse> UploadCustomIconAsync(

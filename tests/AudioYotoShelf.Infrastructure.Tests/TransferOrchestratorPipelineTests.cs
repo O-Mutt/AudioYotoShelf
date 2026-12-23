@@ -2,6 +2,7 @@ using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Core.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -431,14 +432,330 @@ public partial class TransferOrchestratorTests
     {
         var (user, transfer) = await SeedTransferAsync();
         var media = TestData.CreateAbsMedia(TestData.CreateAbsMetadata() with { Title = null, Genres = [] });
-        var mapping = TestData.CreateTrackMapping(transfer.Id, "ino-1", "Chapter", 0);
+        var mapping = TestData.CreateTrackMapping(transfer.Id, "ino-1", "Moonlight Walk", 0);
         _db.TrackMappings.Add(mapping);
         await _db.SaveChangesAsync();
 
         await _sut.GenerateIconsAsync("token", user, media, [mapping], CancellationToken.None);
 
-        _iconService.Verify(s => s.BuildChapterIconPrompt("Chapter", "Unknown", null), Times.Once);
+        _iconService.Verify(s => s.BuildChapterIconPrompt("Moonlight Walk", "Unknown", null), Times.Once);
     }
+
+    // --- GenerateIconsAsync: what an icon costs
+
+    // Yoto media ids are 43 characters; the matcher refuses any other length.
+    private static string PublicId(char c) => new(c, 43);
+
+    private async Task<List<TrackMapping>> SeedMappingsAsync(CardTransfer transfer, params string[] chapterTitles)
+    {
+        var mappings = chapterTitles
+            .Select((title, i) => TestData.CreateTrackMapping(transfer.Id, $"ino-{i}", title, i))
+            .ToList();
+        _db.TrackMappings.AddRange(mappings);
+        await _db.SaveChangesAsync();
+        return mappings;
+    }
+
+    private void PublicLibraryHolds(params YotoPublicIcon[] icons) =>
+        _publicIcons.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(icons);
+
+    private void VerifyGeminiCalls(Times chapter, Times book)
+    {
+        _iconService.Verify(s => s.GenerateChapterIconAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), chapter);
+        _iconService.Verify(s => s.GenerateBookIconAsync(
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), book);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_ChaptersThatOnlyNumberTheTrack_ShareOneIconForTheBook()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var media = TestData.CreateAbsMedia(TestData.CreateAbsMetadata("Moon Book", genres: ["Fantasy"]));
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "Chapter 2", "Disc 1 - 03");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, media, mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Once());
+        _iconService.Verify(s => s.GenerateBookIconAsync("Moon Book", "Fantasy", It.IsAny<CancellationToken>()), Times.Once);
+        _yotoService.Verify(s => s.UploadCustomIconAsync(
+            "token", It.IsAny<byte[]>(), "book_Moon Book.png", It.IsAny<CancellationToken>()), Times.Once);
+        await using var fresh = _dbFixture.NewContext();
+        var saved = await fresh.GeneratedIcons.SingleAsync();
+        (saved.ContextTitle, saved.Prompt, saved.Source, saved.TimesUsed)
+            .Should().Be(("Moon Book", "book prompt: Moon Book", IconSource.GeminiGenerated, 3));
+        icons.Should().Equal(new Dictionary<int, string>
+        {
+            [0] = $"yoto:#{saved.YotoMediaId}",
+            [1] = $"yoto:#{saved.YotoMediaId}",
+            [2] = $"yoto:#{saved.YotoMediaId}",
+        });
+        mappings.Select(m => m.GeneratedIconId).Should().OnlyContain(id => id == saved.Id);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_AFortyChapterNumberedBook_MakesOneGeminiCall()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var mappings = await SeedMappingsAsync(transfer, Enumerable.Range(1, 40).Select(n => $"Chapter {n}").ToArray());
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Once());
+        icons.Should().HaveCount(40);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_NamedChaptersKeepTheirOwnIconsBesideTheBooksNumberedOnes()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "The Dragon's Lair", "The Moon Garden");
+
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Exactly(2), book: Times.Once());
+        (await _db.GeneratedIcons.CountAsync()).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_ANumberedBookTransferredAgain_MakesNoGeminiCalls()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "Chapter 2");
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+        _iconService.Invocations.Clear();
+
+        var again = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Never());
+        again.Should().HaveCount(2);
+        (await _db.GeneratedIcons.SingleAsync()).TimesUsed.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_AGoodPublicLibraryMatch_IsUsedWithoutGeneratingOrUploading()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var dragon = new YotoPublicIcon(PublicId('d'), "Dragon", ["fantasy"], "https://icons.example/dragon.png");
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('t'), "Tree", [], "https://icons.example/tree.png"), dragon);
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Never());
+        _yotoService.Verify(s => s.UploadCustomIconAsync(
+            It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        icons.Should().Equal(new Dictionary<int, string> { [0] = $"yoto:#{PublicId('d')}" });
+        await using var fresh = _dbFixture.NewContext();
+        var saved = await fresh.GeneratedIcons.SingleAsync();
+        (saved.Source, saved.PublicIconId, saved.YotoMediaId, saved.YotoIconUrl, saved.TimesUsed, saved.ContentHash)
+            .Should().Be((IconSource.YotoPublicLibrary, PublicId('d'), PublicId('d'), "https://icons.example/dragon.png", 1,
+                ContentHashOf("prompt: The Dragon's Lair")));
+    }
+
+    [Fact]
+    public async Task GenerateIcons_APublicMatchIsRememberedLikeAGeneratedIcon()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('d'), "Dragon", [], "https://icons.example/dragon.png"));
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair");
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+        _publicIcons.Invocations.Clear();
+
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        _publicIcons.Verify(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Never());
+        (await _db.GeneratedIcons.SingleAsync()).TimesUsed.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_AWeakPublicMatch_FallsThroughToGemini()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        // 1 of the title's 3 keywords: a picture of a day is not a picture of this chapter.
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('y'), "Day", [], "https://icons.example/day.png"));
+        var mappings = await SeedMappingsAsync(transfer, "Mr Dursley's Bad Day");
+
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Once(), book: Times.Never());
+        (await _db.GeneratedIcons.SingleAsync()).Source.Should().Be(IconSource.GeminiGenerated);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_ANumberedBookWithAPublicIconForItsTitle_UsesItForEveryChapter()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('m'), "Moon", [], "https://icons.example/moon.png"));
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "Chapter 2");
+
+        var icons = await _sut.GenerateIconsAsync("token", user,
+            TestData.CreateAbsMedia(TestData.CreateAbsMetadata("Moon")), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Never());
+        icons.Values.Should().OnlyContain(v => v == $"yoto:#{PublicId('m')}");
+        (await _db.GeneratedIcons.SingleAsync()).TimesUsed.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_APublicIconWithABadMediaId_IsNeverUsed()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        PublicLibraryHolds(new YotoPublicIcon("too-short", "Dragon", [], "https://icons.example/dragon.png"));
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair");
+
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Once(), book: Times.Never());
+    }
+
+    [Fact]
+    public async Task GenerateIcons_ARunThatDiesMidWay_KeepsTheIconsAlreadyMade()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair", "The Moon Garden", "The Sea Cave");
+        using var cts = new CancellationTokenSource();
+        _iconService.Setup(s => s.GenerateChapterIconAsync("The Sea Cave", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(cts.Cancel)
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        var act = () => _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        await using var fresh = _dbFixture.NewContext();
+        (await fresh.GeneratedIcons.Select(i => i.ContextTitle).ToListAsync())
+            .Should().BeEquivalentTo("Test Book - The Dragon's Lair", "Test Book - The Moon Garden");
+        (await fresh.TrackMappings.Where(m => m.CardTransferId == transfer.Id && m.GeneratedIconId != null).CountAsync())
+            .Should().Be(2);
+
+        // The retry pays only for the chapter that was in flight.
+        _iconService.Invocations.Clear();
+        _iconService.Setup(s => s.GenerateChapterIconAsync("The Sea Cave", It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new byte[] { 1 });
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+        _iconService.Verify(s => s.GenerateChapterIconAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_OverTheDailyLimit_FallsBackToTheNearestPublicIconAndStopsAskingGemini()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        // Only a tag matches, too weak to take in place of generating but better than nothing now.
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('c'), "Castle", ["dragon"], "https://icons.example/castle.png"));
+        _iconService.Setup(s => s.GenerateChapterIconAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IconQuotaExceededException("limit"));
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair", "Dragon Fire");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Once(), book: Times.Never());
+        icons.Values.Should().OnlyContain(v => v == $"yoto:#{PublicId('c')}");
+        await using var fresh = _dbFixture.NewContext();
+        var rows = await fresh.GeneratedIcons.ToListAsync();
+        rows.Should().HaveCount(2);
+        // Stored without a hash, so a later transfer with Gemini available still makes the proper icon.
+        rows.Should().OnlyContain(r => r.Source == IconSource.YotoPublicLibrary && r.ContentHash == null);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_OverTheDailyLimit_AChapterTakesTheBooksOwnIconWhenThereIsNoPublicOne()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        _iconService.Setup(s => s.GenerateChapterIconAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IconQuotaExceededException("limit"));
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "The Dragon's Lair");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        icons.Should().HaveCount(2);
+        icons[1].Should().Be(icons[0]);
+        var book = await _db.GeneratedIcons.SingleAsync();
+        book.TimesUsed.Should().Be(2);
+        mappings.Select(m => m.GeneratedIconId).Should().OnlyContain(id => id == book.Id);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_OverTheDailyLimitWithNothingToFallBackOn_LeavesTheChapterWithoutAnIcon()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        _iconService.Setup(s => s.GenerateChapterIconAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IconQuotaExceededException("limit"));
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        icons.Should().BeEmpty();
+        mappings.Single().GeneratedIconId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GenerateIcons_AfterThreeGeminiFailuresInARow_StopsAskingForTheRestOfTheRun()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        _iconService.Setup(s => s.GenerateChapterIconAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("429"));
+        var mappings = await SeedMappingsAsync(transfer, "Dragon Lair", "Moon Garden", "Sea Cave", "Fire Hill", "Snow Peak");
+
+        await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Exactly(3), book: Times.Never());
+    }
+
+    [Fact]
+    public async Task GenerateIcons_OneFailedCallInANumberedBook_DoesNotGiveEveryChapterTheLooseMatch()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        PublicLibraryHolds(new YotoPublicIcon(PublicId('c'), "Castle", ["dragon"], "https://icons.example/castle.png"));
+        _iconService.SetupSequence(s => s.GenerateBookIconAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("503"))
+            .ReturnsAsync([1]);
+        var mappings = await SeedMappingsAsync(transfer, "Chapter 1", "Chapter 2", "Chapter 3");
+
+        var icons = await _sut.GenerateIconsAsync("token", user,
+            TestData.CreateAbsMedia(TestData.CreateAbsMetadata("Dragon Rider")), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Never(), book: Times.Exactly(2));
+        icons[0].Should().Be($"yoto:#{PublicId('c')}");
+        icons[1].Should().NotBe(icons[0]);
+        icons[2].Should().Be(icons[1]);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_ASuccessBetweenFailures_StartsTheCountOver()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        _iconService.SetupSequence(s => s.GenerateChapterIconAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("429"))
+            .ThrowsAsync(new HttpRequestException("429"))
+            .ReturnsAsync([1])
+            .ThrowsAsync(new HttpRequestException("429"))
+            .ThrowsAsync(new HttpRequestException("429"))
+            .ReturnsAsync([1]);
+        var mappings = await SeedMappingsAsync(transfer, "Dragon Lair", "Moon Garden", "Sea Cave", "Fire Hill", "Snow Peak", "Red Barn");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Exactly(6), book: Times.Never());
+        icons.Keys.Should().BeEquivalentTo([2, 5]);
+    }
+
+    [Fact]
+    public async Task GenerateIcons_APublicLibraryThatCannotBeRead_StillGenerates()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        _publicIcons.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var mappings = await SeedMappingsAsync(transfer, "The Dragon's Lair");
+
+        var icons = await _sut.GenerateIconsAsync("token", user, TestData.CreateAbsMedia(), mappings, CancellationToken.None);
+
+        icons.Should().HaveCount(1);
+        VerifyGeminiCalls(chapter: Times.Once(), book: Times.Never());
+    }
+
+    private static string ContentHashOf(string prompt) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(prompt)));
 
     // --- CreateYotoCardAsync
 

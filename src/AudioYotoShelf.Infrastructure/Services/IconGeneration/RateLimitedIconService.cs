@@ -1,19 +1,19 @@
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Interfaces;
+using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Infrastructure.Caching;
 using Microsoft.Extensions.Logging;
 
 namespace AudioYotoShelf.Infrastructure.Services.IconGeneration;
 
 /// <summary>
-/// Decorator that wraps IIconGenerationService to enforce Gemini free-tier daily rate limits.
-/// OCP: GeminiIconGenerationService is unchanged; rate limiting is layered on via decoration.
+/// Decorator that wraps IIconGenerationService to count Gemini calls against a daily request cap.
+/// OCP: GeminiIconGenerationService is unchanged; the cap is layered on via decoration.
 /// LSP: Fully implements IIconGenerationService — consumers don't know about the wrapper.
-/// 
-/// Strategy: When daily count >= DailyLimit, falls back to:
-///   1. Search public Yoto icon library for matching icons
-///   2. Convert the book cover to a 16x16 icon
-///   3. Return a default placeholder icon
+///
+/// Over the cap it throws <see cref="IconQuotaExceededException"/> and the caller falls back (a public
+/// library icon, else the book's icon). The cap counts requests, not money: with a paid key it bounds
+/// how many images a day can be bought, about $0.07 each, not what they cost.
 /// </summary>
 public class RateLimitedIconService(
     GeminiIconGenerationService inner,
@@ -27,13 +27,7 @@ public class RateLimitedIconService(
 
     public async Task<byte[]> GenerateIconAsync(string prompt, CancellationToken ct = default)
     {
-        if (await IsOverLimitAsync(ct))
-        {
-            logger.LogWarning("Gemini daily limit reached ({Limit}), falling back to public icons", DailyLimit);
-            throw new InvalidOperationException(
-                $"Gemini daily icon limit reached ({DailyLimit}). Use SearchPublicIconsAsync or ConvertCoverToIconAsync as fallback.");
-        }
-
+        await ThrowIfOverLimitAsync(ct);
         var result = await inner.GenerateIconAsync(prompt, ct);
         await IncrementCountAsync(ct);
         return result;
@@ -42,30 +36,26 @@ public class RateLimitedIconService(
     public async Task<byte[]> GenerateChapterIconAsync(
         string chapterTitle, string bookTitle, string? genre, CancellationToken ct = default)
     {
-        if (await IsOverLimitAsync(ct))
-        {
-            logger.LogWarning("Gemini daily limit reached, falling back for chapter icon: {Chapter}", chapterTitle);
-
-            // Fallback 1: Search public icons
-            var publicIcons = await SearchPublicIconsAsync(chapterTitle, 1, ct);
-            if (publicIcons.Length > 0)
-            {
-                logger.LogInformation("Using public icon '{Title}' as fallback for {Chapter}",
-                    publicIcons[0].Title, chapterTitle);
-                // Return empty — caller will use the icon URL from publicIcons[0].Url
-                // In a full implementation, we'd fetch and return the bytes
-                throw new InvalidOperationException(
-                    $"Gemini limit reached. Public icon available: {publicIcons[0].Url}");
-            }
-
-            // Fallback 2: Signal to caller to use cover conversion
-            throw new InvalidOperationException(
-                "Gemini daily limit reached. No public icons found. Use ConvertCoverToIconAsync.");
-        }
-
+        await ThrowIfOverLimitAsync(ct);
         var result = await inner.GenerateChapterIconAsync(chapterTitle, bookTitle, genre, ct);
         await IncrementCountAsync(ct);
         return result;
+    }
+
+    public async Task<byte[]> GenerateBookIconAsync(string bookTitle, string? genre, CancellationToken ct = default)
+    {
+        await ThrowIfOverLimitAsync(ct);
+        var result = await inner.GenerateBookIconAsync(bookTitle, genre, ct);
+        await IncrementCountAsync(ct);
+        return result;
+    }
+
+    private async Task ThrowIfOverLimitAsync(CancellationToken ct)
+    {
+        if (!await IsOverLimitAsync(ct)) return;
+
+        logger.LogWarning("Gemini daily limit reached ({Limit}); the caller falls back to public or book icons", DailyLimit);
+        throw new IconQuotaExceededException($"Gemini daily icon limit reached ({DailyLimit}).");
     }
 
     // Pass-through methods that don't count against Gemini quota
@@ -78,6 +68,9 @@ public class RateLimitedIconService(
 
     public string BuildChapterIconPrompt(string chapterTitle, string bookTitle, string? genre)
         => inner.BuildChapterIconPrompt(chapterTitle, bookTitle, genre);
+
+    public string BuildBookIconPrompt(string bookTitle, string? genre)
+        => inner.BuildBookIconPrompt(bookTitle, genre);
 
     // =========================================================================
     // Rate limit tracking via ICacheService
