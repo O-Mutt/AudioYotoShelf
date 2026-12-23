@@ -1,3 +1,4 @@
+using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.CardSet;
