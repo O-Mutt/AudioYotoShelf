@@ -133,7 +133,7 @@ local `.env` (copied from [`.env.example`](.env.example)). Each also has an ASP.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `YOTO_CLIENT_SECRET` | — | Yoto OAuth app client secret, sent on token calls when set |
-| `GEMINI_API_KEY` | — | Google AI Studio key for icon generation. Without it, pick icons from Yoto's public library |
+| `GEMINI_API_KEY` | — | Google AI Studio key for icon generation. Without it, chapters take a matching icon from Yoto's public library or none |
 | `GEMINI_MODEL` | `gemini-3.1-flash-image` | Gemini model used for icons |
 | `AUDIOBOOKSHELF_URL` | — | Recommended. The only ABS server users may connect to; hides the URL field on the setup screen. Checked at startup, and any connection stored against another server is repointed to it |
 | `AUDIOBOOKSHELF_PUBLIC_URL` | — | For SSO when `AUDIOBOOKSHELF_URL` is an internal name: the address browsers reach ABS at (for example `https://abs.example.com`). Audiobookshelf builds the identity provider's return address from the host it was called on, so an internal container name would send the browser somewhere it cannot go |

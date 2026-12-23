@@ -35,16 +35,18 @@ Each icon is saved as soon as it is found, so a transfer that stops keeps what i
 ## 3. Numbered chapters share one icon
 
 `ChapterIconTitles.IsGeneric` is true for a title that only numbers or labels a track: blank, a bare
-number, "Opening Credits", "End Credits", "Closing Credits", "Credits", or a title made only of label
+number in digits or words, "Opening Credits", "End Credits", "Closing Credits", "Credits", or a title made only of label
 words (chapter, track, part, disc, section, book, act, and the like), numbers (digits, number words,
 roman numerals) and "of". Roman numerals and single letters count only beside a label word, so "Mix"
-and "Civil" are titles.
+and "Civil" are titles. The label words include the chapter and part words of German, French, Spanish,
+Italian, Dutch and Russian. Letters of any script count as letters, so "Дракон" is a title. An audio file
+extension is ignored, because a file with no Audiobookshelf chapter is titled by its file name.
 
 | Generic | Not generic |
 | --- | --- |
 | `Chapter 7`, `Chapter IV`, `Part II`, `Track 03` | `Chapter 7: The Dragon's Lair` |
 | `Disc 1 - 03`, `Chapter 7 of 40`, `Chapter Twenty-One` | `Part of Your World`, `Book of Shadows` |
-| `03`, `Opening Credits`, an empty title | `Prologue`, `Introduction`, `Track 3 - Intro` |
+| `03`, `One`, `Track 03.mp3`, `Kapitel 7`, `Opening Credits`, an empty title | `Prologue`, `Introduction`, `Track 3 - Intro` |
 
 A generic chapter takes the **book's icon**. It is asked for from the book title and genre alone
 (`BuildBookIconPrompt`), so every generic chapter of a book hashes to the same stored icon. A book
@@ -56,18 +58,21 @@ is a real title and gets one icon.
 
 ## 4. Public library matching
 
-`PublicIconCatalog` fetches `GET /media/displayIcons/public` once and keeps the list in the shared
-cache for 24 hours (key `yoto:public_icons`). Before this change nothing wrote that key, so a search of
-the library always came back empty. An unreadable library is logged and treated as empty; it never
+`PublicIconCatalog` fetches
+[`GET /media/displayIcons/user/yoto`](https://yoto.dev/api/icons/getPublicIcons) once and keeps the list in
+the shared cache for 24 hours (key `yoto:public_icons`). An unreadable library is logged and treated as empty; it never
 fails a transfer.
 
 `PublicIconMatcher` scores each icon against the chapter's keywords: the title's words, lower-cased,
 without stop words, label words, numbers or words under three letters, and with a plural folded into its
-singular. A keyword found in the icon's **title** scores 2; one found only in its **tags** scores 1.
+singular. A keyword found in the icon's **title** scores 2 when the keywords found there make up at least
+half of the icon's own title words, and 1 when they are a passing mention in a longer name. One found only
+in its **tags** scores 1.
 
 - **Strict**, used in place of generating: score of at least 2 **and** the icon must cover at least half
   of the title's keywords. "The Dragon's Lair" (dragon, lair) takes an icon called "Dragon"; "Mr Dursley's
-  Bad Day" (dursley, bad, day) does not take one called "Day". A single tag hit alone is not enough.
+  Bad Day" (dursley, bad, day) does not take one called "Day". A single tag hit alone is not enough,
+  and neither is one word of a long name: "The Open Road" does not take "Rocky Road - Bag of Marshmallows".
 - **Relaxed**, used only when Gemini cannot be used: any keyword hit.
 
 The best score wins; among equals, the icon with the shorter title. An icon whose media id is not
@@ -88,6 +93,8 @@ chapter. A success resets the count.
 From then on each chapter that has no icon takes, in order: the nearest public icon (relaxed match),
 then the book's own icon if this run or an earlier transfer made one, then no icon. A loose public match
 is stored **without** a hash, so the next transfer, with Gemini working, still makes the proper icon.
+Until generation stops, a loose match covers only the chapter whose call failed: the next numbered chapter
+asks Gemini for the book's icon again.
 
 ## 6. What it costs
 
@@ -105,6 +112,6 @@ is stored **without** a hash, so the next transfer, with Gemini working, still m
 - The model and image size are unchanged.
 - The playlist send (`PlaylistTransferOrchestrator`) makes its own book icon and does not use this
   lookup.
-- `/media/displayIcons/public` has not been confirmed against Yoto's live API from this repository. The
-  response is read either as a bare array or as `{ "displayIcons": [...] }`; if the call fails, transfers
-  generate as before.
+- No signed-in call to `/media/displayIcons/user/yoto` has been made from this repository, and no card with
+  a public icon has been tried (issue #250). The path, the `displayIcons` wrapper and the
+  `yoto:#{mediaId}` form come from Yoto's documentation. If the call fails, transfers generate as before.
