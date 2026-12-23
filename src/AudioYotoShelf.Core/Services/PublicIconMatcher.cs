@@ -9,10 +9,11 @@ namespace AudioYotoShelf.Core.Services;
 /// </summary>
 public static class PublicIconMatcher
 {
-    // A title word found in the icon's title is strong evidence (the icon is named for it); a word found
-    // only in its tags is weak, so strict wants two of those.
+    // A title word is strong evidence when the icon is named for it: the hits make up at least half of the
+    // icon's own title. A word found only in its tags, or in passing in a long name ("Rocky Road - Bag of
+    // Marshmallows" for "The Open Road"), is weak, so strict wants two of those.
     private const int TitleHitScore = 2;
-    private const int TagHitScore = 1;
+    private const int WeakHitScore = 1;
 
     public const int StrictMinimumScore = 2;
     public const int RelaxedMinimumScore = 1;
@@ -49,12 +50,15 @@ public static class PublicIconMatcher
             var titleWords = ChapterIconTitles.StemmedWords(icon.Title);
             var tagWords = (icon.PublicTags ?? []).SelectMany(t => ChapterIconTitles.StemmedWords(t)).ToHashSet(StringComparer.Ordinal);
 
+            var titleHitScore = keywords.Count(titleWords.Contains) * 2 >= ChapterIconTitles.Keywords(icon.Title).Count
+                ? TitleHitScore
+                : WeakHitScore;
             var score = 0;
             var covered = 0;
             foreach (var keyword in keywords)
             {
-                if (titleWords.Contains(keyword)) { score += TitleHitScore; covered++; }
-                else if (tagWords.Contains(keyword)) { score += TagHitScore; covered++; }
+                if (titleWords.Contains(keyword)) { score += titleHitScore; covered++; }
+                else if (tagWords.Contains(keyword)) { score += WeakHitScore; covered++; }
             }
 
             if (score < minimumScore || (double)covered / keywords.Count < minimumCoverage) continue;

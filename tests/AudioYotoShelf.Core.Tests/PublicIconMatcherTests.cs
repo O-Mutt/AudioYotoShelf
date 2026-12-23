@@ -55,6 +55,18 @@ public class PublicIconMatcherTests
         PublicIconMatcher.FindRelaxed("Mr Dursley's Bad Day", [day]).Should().Be(day);
     }
 
+    // Real names from Yoto's published icon list.
+    [Theory]
+    [InlineData("The Open Road", "Rocky Road - Bag of Marshmallows")]
+    [InlineData("A Day with the Beavers", "Yoto Daily - Word of the Day")]
+    public void FindStrict_OneWordOfALongIconName_IsNotEnough(string title, string iconTitle)
+    {
+        var icon = Icon('a', iconTitle);
+
+        PublicIconMatcher.FindStrict(title, [icon]).Should().BeNull();
+        PublicIconMatcher.FindRelaxed(title, [icon]).Should().Be(icon);
+    }
+
     [Fact]
     public void Find_PrefersTheHigherScoreThenTheShorterTitle()
     {
