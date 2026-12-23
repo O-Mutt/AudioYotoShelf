@@ -1,5 +1,10 @@
 import type { Page } from '@playwright/test'
-import type { AbsLibraryItem, BookDetailResponse } from '../src/types'
+import type {
+  AbsLibraryItem,
+  BookDetailResponse,
+  TrackMappingResponse,
+  TransferResponse,
+} from '../src/types'
 
 interface MockOptions {
   isAdmin?: boolean
@@ -49,6 +54,57 @@ export function bookDetailResponse(
     ageSuggestion: null,
     trackSplits: [],
     existingTransfer: null,
+    ...overrides,
+  }
+}
+
+/** One track of a GET /api/transfers body, typed against the client like bookDetailResponse(). */
+export function trackResponse(
+  index: number,
+  overrides: Partial<TrackMappingResponse> = {},
+): TrackMappingResponse {
+  return {
+    id: `track-${index}`,
+    chapterTitle: `Chapter ${index + 1}`,
+    chapterIndex: index,
+    duration: 600,
+    isUploaded: true,
+    iconUrl: null,
+    iconSource: null,
+    ...overrides,
+  }
+}
+
+/** One transfer of a GET /api/transfers body, typed against the client. */
+export function transferResponse(overrides: Partial<TransferResponse> = {}): TransferResponse {
+  return {
+    id: 't1',
+    absLibraryItemId: 'b1',
+    bookTitle: 'The Sample Book',
+    bookAuthor: 'A. Author',
+    seriesName: null,
+    seriesSequence: null,
+    absSeriesId: null,
+    absLibraryId: null,
+    status: 'Completed',
+    progressPercent: 100,
+    errorMessage: null,
+    ageRange: {
+      suggestedMin: 5,
+      suggestedMax: 10,
+      suggestionReason: 'Default',
+      suggestionSource: 'Default',
+      overrideMin: null,
+      overrideMax: null,
+      effectiveMin: 5,
+      effectiveMax: 10,
+    },
+    yotoCardId: 'hLH5V2xQ9',
+    createdAt: '2026-12-01T10:00:00Z',
+    completedAt: '2026-12-01T10:30:00Z',
+    currentStep: null,
+    lastProgressAt: null,
+    tracks: [],
     ...overrides,
   }
 }

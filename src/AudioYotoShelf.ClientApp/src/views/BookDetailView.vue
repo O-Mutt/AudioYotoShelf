@@ -14,6 +14,7 @@ import LoadingState from '@/components/common/LoadingState.vue'
 import LoadError from '@/components/common/LoadError.vue'
 import StatusBadge, { type StatusBadgeTone } from '@/components/common/StatusBadge.vue'
 import { usePageTitle } from '@/router/pageTitle'
+import { sharedIconText } from '@/utils/trackIcons'
 import type { TransferProgressUpdate, TransferStatus } from '@/types'
 
 const props = defineProps<{ itemId: string }>()
@@ -72,6 +73,11 @@ function yearsText(age: number): string {
 function countText(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
+
+const sharedIcon = computed(() => {
+  const icons = book.value?.existingTransfer?.icons
+  return icons ? sharedIconText(icons.tracksWithIcon, icons.distinctIcons) : null
+})
 
 const authorLine = computed(() => {
   const names = metadata.value?.authors?.map((a) => a.name).join(', ')
@@ -281,6 +287,9 @@ async function queueTransfer(allowOversized: boolean) {
             >
               {{ transferLabel(book.existingTransfer.status) }}
             </StatusBadge>
+            <p v-if="sharedIcon" data-test="shared-icon" class="mt-1 text-sm text-gray-600">
+              {{ sharedIcon }}
+            </p>
           </div>
         </div>
       </div>
