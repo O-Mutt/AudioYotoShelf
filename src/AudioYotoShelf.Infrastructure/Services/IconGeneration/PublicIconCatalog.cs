@@ -9,8 +9,7 @@ namespace AudioYotoShelf.Infrastructure.Services.IconGeneration;
 
 /// <summary>
 /// The public icon list is the same for everyone and changes rarely, so it is fetched once a day and
-/// kept in the shared cache under the key <see cref="GeminiIconGenerationService.SearchPublicIconsAsync"/>
-/// already reads. Nothing wrote that key before, so the search always came back empty.
+/// kept in the shared cache under <see cref="CacheKeys.YotoPublicIcons"/>.
 /// </summary>
 public class PublicIconCatalog(
     IYotoService yotoService,

@@ -1045,7 +1045,7 @@ public class YotoServiceTests
 
         var request = _handler.Requests.Single();
         request.Method.Should().Be(HttpMethod.Get);
-        request.Uri.Should().Be($"{ApiBase}/media/displayIcons/public");
+        request.Uri.Should().Be($"{ApiBase}/media/displayIcons/user/yoto");
         request.Authorization.Should().Be($"Bearer {Token}");
         icons.Should().BeEquivalentTo([new YotoPublicIcon("m1", "Star", ["shape", "night"], "https://i.example/1.png")]);
     }

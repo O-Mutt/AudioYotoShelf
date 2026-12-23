@@ -508,12 +508,11 @@ public class YotoService(
     public async Task<YotoPublicIcon[]> GetPublicIconsAsync(string accessToken, CancellationToken ct = default)
     {
         using var client = CreateApiClient(accessToken);
-        var response = await client.GetAsync("/media/displayIcons/public", ct);
+        var response = await client.GetAsync("/media/displayIcons/user/yoto", ct);
         response.EnsureSuccessStatusCode();
 
-        // The list has only ever been read as a bare array, never confirmed live, and Yoto's other icon
-        // responses wrap their payload (the upload nests it under "displayIcon"). Take either shape
-        // rather than finding out from a transfer.
+        // Documented as { "displayIcons": [...] } (https://yoto.dev/api/icons/getPublicIcons). A bare array
+        // is accepted too, because no real response has been read from this repository yet.
         var root = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var list = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("displayIcons", out var wrapped)
             ? wrapped
