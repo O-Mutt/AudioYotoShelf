@@ -1043,7 +1043,7 @@ public class TransferOrchestrator(
             await heartbeat.TransferProgressedAsync(mapping.CardTransferId, _lastStep);
 
             // A chapter that is only a number has nothing to draw, so it takes the book's icon.
-            var generic = ChapterIconTitles.IsGeneric(mapping.ChapterTitle);
+            var generic = ChapterIconTitles.IsGeneric(mapping.ChapterTitle, media.Metadata.Title);
             var subject = generic ? bookTitle : mapping.ChapterTitle;
             var prompt = generic
                 ? iconService.BuildBookIconPrompt(bookTitle, primaryGenre)

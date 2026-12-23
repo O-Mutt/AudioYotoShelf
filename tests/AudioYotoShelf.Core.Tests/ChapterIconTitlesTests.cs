@@ -66,6 +66,48 @@ public class ChapterIconTitlesTests
     public void IsGeneric_ATitleThatNamesSomething_IsNotGeneric(string title) =>
         ChapterIconTitles.IsGeneric(title).Should().BeFalse();
 
+    [Theory]
+    [InlineData("The Hobbit - 01", "The Hobbit")]
+    [InlineData("01 - The Hobbit", "The Hobbit")]
+    [InlineData("The Hobbit - Chapter 3", "The Hobbit")]
+    [InlineData("the hobbit: part 2 of 40", "The Hobbit")]
+    [InlineData("The Hobbit - 01.mp3", "The Hobbit")]
+    [InlineData("Дракон - 01", "Дракон")]
+    // A book whose title is a number or a label word still loses it only where it stands whole.
+    [InlineData("1984 - 01", "1984")]
+    [InlineData("Book 2 - Book", "Book")]
+    public void IsGeneric_ATrackNamedAfterTheBookPlusANumber_IsGeneric(string title, string bookTitle) =>
+        ChapterIconTitles.IsGeneric(title, bookTitle).Should().BeTrue();
+
+    [Theory]
+    [InlineData("The Hobbit - Riddles in the Dark", "The Hobbit")]
+    [InlineData("Riddles in the Dark - The Hobbit", "The Hobbit")]
+    // The book's words in the middle, or as part of a longer word, are not the book title.
+    [InlineData("Return of The Hobbit 3", "The Hobbit")]
+    [InlineData("The Hobbits - 01", "The Hobbit")]
+    [InlineData("The Hobbit of Doom", "The Hobbit")]
+    [InlineData("Book Thief", "Book")]
+    // The title is the book's name alone: a one-track book keeps its real title.
+    [InlineData("The Hobbit", "The Hobbit")]
+    [InlineData("The Hobbit.m4b", "The Hobbit")]
+    public void IsGeneric_ATrackThatKeepsAnotherWordAfterTheBookTitleIsRemoved_IsNotGeneric(string title, string bookTitle) =>
+        ChapterIconTitles.IsGeneric(title, bookTitle).Should().BeFalse();
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("---")]
+    public void IsGeneric_WithoutABookTitle_UsesTheTrackTitleAlone(string? bookTitle)
+    {
+        ChapterIconTitles.IsGeneric("The Hobbit - 01", bookTitle).Should().BeFalse();
+        ChapterIconTitles.IsGeneric("Chapter 7", bookTitle).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsGeneric_ABookTitledByANumber_StillTreatsItsOwnNameAloneAsANumber() =>
+        ChapterIconTitles.IsGeneric("1984", "1984").Should().BeTrue();
+
     [Fact]
     public void Keywords_DropStopWordsLabelsNumbersAndShortWords() =>
         ChapterIconTitles.Keywords("Chapter 7: The Dragon's Lair")

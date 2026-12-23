@@ -48,6 +48,13 @@ extension is ignored, because a file with no Audiobookshelf chapter is titled by
 | `Disc 1 - 03`, `Chapter 7 of 40`, `Chapter Twenty-One` | `Part of Your World`, `Book of Shadows` |
 | `03`, `One`, `Track 03.mp3`, `Kapitel 7`, `Opening Credits`, an empty title | `Prologue`, `Introduction`, `Track 3 - Intro` |
 
+A track titled with the book's own name and a number is judged by the number. `IsGeneric` is given
+the book title, and removes its words from the start or the end of the track title, but only when they
+stand there whole and in order. For "The Hobbit", `The Hobbit - 01`, `01 - The Hobbit` and
+`The Hobbit - Chapter 3` are generic; `The Hobbit - Riddles in the Dark` is not, and neither are
+`The Hobbits - 01` or `Return of The Hobbit 3`. A track titled with the book's name alone is judged as it
+stands, so a one-track book still gets one icon. A book with no title removes nothing.
+
 A generic chapter takes the **book's icon**. It is asked for from the book title and genre alone
 (`BuildBookIconPrompt`), so every generic chapter of a book hashes to the same stored icon. A book
 whose chapters are all "Chapter 1" to "Chapter 40" makes at most one Gemini call, and a repeat transfer

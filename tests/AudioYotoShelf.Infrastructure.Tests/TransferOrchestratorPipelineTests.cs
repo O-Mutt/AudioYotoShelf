@@ -506,6 +506,21 @@ public partial class TransferOrchestratorTests
     }
 
     [Fact]
+    public async Task GenerateIcons_TracksNamedAfterTheBookAndANumber_ShareTheBooksIcon()
+    {
+        var (user, transfer) = await SeedTransferAsync();
+        var media = TestData.CreateAbsMedia(TestData.CreateAbsMetadata("The Hobbit", genres: ["Fantasy"]));
+        var mappings = await SeedMappingsAsync(
+            transfer, "The Hobbit - 01", "01 - The Hobbit", "The Hobbit - Chapter 3", "The Hobbit - Riddles in the Dark");
+
+        await _sut.GenerateIconsAsync("token", user, media, mappings, CancellationToken.None);
+
+        VerifyGeminiCalls(chapter: Times.Once(), book: Times.Once());
+        _iconService.Verify(s => s.GenerateChapterIconAsync(
+            "The Hobbit - Riddles in the Dark", "The Hobbit", "Fantasy", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task GenerateIcons_NamedChaptersKeepTheirOwnIconsBesideTheBooksNumberedOnes()
     {
         var (user, transfer) = await SeedTransferAsync();
