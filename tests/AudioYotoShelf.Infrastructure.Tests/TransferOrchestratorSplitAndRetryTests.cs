@@ -86,7 +86,7 @@ public partial class TransferOrchestratorTests
         TrackUploads().Should().Be(2 + 3, "track 1 and the failed upload before, then two pieces and track 3");
         _chapterExtractor.Verify(c => c.SplitAtAsync(
             It.IsAny<string>(), It.Is<IReadOnlyList<double>>(p => p.SequenceEqual(new[] { FiftyFiveMinutes / 2 })), "m4a",
-            It.IsAny<CancellationToken>()), Times.Once());
+            It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Once());
         CardsSentToYoto().Single().Chapters.Select(c => c.Title).Should().Equal(
             "Pt(1)", "Pt(2) - Part 1 of 2", "Pt(2) - Part 2 of 2", "Pt(3)");
         result.FailedTrack.Should().BeNull();
@@ -170,7 +170,7 @@ public partial class TransferOrchestratorTests
         // The one pass that cuts the file at the chapter's real boundaries, not at four equal parts.
         _chapterExtractor.Verify(c => c.SplitAtAsync(
             It.IsAny<string>(), It.Is<IReadOnlyList<double>>(p => p.SequenceEqual(new[] { 3000.0, 6000.0, 7500.0 })), "m4a",
-            It.IsAny<CancellationToken>()), Times.Once());
+            It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Once());
         Layout(await StoredMappingsAsync(transferId)).Should().Equal(
             ("ino-a", 0.0, 600.0, null, null),
             ("ino-long", 0.0, 3000.0, 1, 4),
@@ -226,7 +226,7 @@ public partial class TransferOrchestratorTests
         result.Status.Should().Be(TransferStatus.Completed);
         _chapterExtractor.Verify(c => c.SplitAtAsync(
             It.IsAny<string>(), It.Is<IReadOnlyList<double>>(p => p.SequenceEqual(new[] { 1800.0 })), "m4a",
-            It.IsAny<CancellationToken>()), Times.Once());
+            It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Once());
         CardsSentToYoto().Single().Chapters.Select(c => c.Title).Should().Equal(
             "Prologue", "Long - Part 1 of 2", "Long - Part 2 of 2");
     }

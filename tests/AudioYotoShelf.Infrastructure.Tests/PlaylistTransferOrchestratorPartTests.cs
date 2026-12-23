@@ -1,6 +1,7 @@
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -21,8 +22,8 @@ public partial class PlaylistTransferOrchestratorTests
     {
         var extracted = new List<(double, double)>();
         _chapterExtractor.Setup(e => e.ExtractChapterAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, double start, double end, string _, CancellationToken _) =>
+                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, double start, double end, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
             {
                 extracted.Add((start, end));
                 var path = Path.Combine(_tempDir, $"chapter_{start}_{end}.m4a");

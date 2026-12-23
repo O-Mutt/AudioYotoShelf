@@ -23,7 +23,7 @@ public class TrackSplitter(
     }
 
     public async Task<IReadOnlyList<SplitPiece>> SplitIfNeededAsync(
-        string path, double durationSeconds, string title, Action? splitting = null, CancellationToken ct = default)
+        string path, double durationSeconds, string title, Action? splitting = null, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         // Audiobookshelf reports 0 for a file it hasn't scanned, and a split needs a length to divide.
         // The file is on disk now, so read its real length; if that fails, keep it whole rather than guess.
@@ -42,28 +42,28 @@ public class TrackSplitter(
         if (count == 1) return [new SplitPiece(path, durationSeconds, title)];
 
         splitting?.Invoke();
-        return await SplitAsync(path, durationSeconds, title, count, ct);
+        return await SplitAsync(path, durationSeconds, title, count, progress, ct);
     }
 
     public async Task<IReadOnlyList<SplitPiece>> SplitAsync(
-        string path, double durationSeconds, string title, int pieces, CancellationToken ct = default)
+        string path, double durationSeconds, string title, int pieces, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pieces, 1);
         if (pieces == 1) return [new SplitPiece(path, durationSeconds, title)];
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(durationSeconds);
 
-        return await SplitAtSpansAsync(path, TrackPieces.Spans(0, durationSeconds, pieces), title, ct);
+        return await SplitAtSpansAsync(path, TrackPieces.Spans(0, durationSeconds, pieces), title, progress, ct);
     }
 
     public async Task<IReadOnlyList<SplitPiece>> SplitAtSpansAsync(
-        string path, IReadOnlyList<TrackPieceSpan> spans, string title, CancellationToken ct = default)
+        string path, IReadOnlyList<TrackPieceSpan> spans, string title, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfZero(spans.Count);
         if (spans.Count == 1) return [new SplitPiece(path, spans[0].End - spans[0].Start, title)];
 
         var durationSeconds = spans[^1].End;
         var pieces = spans.Count;
-        var paths = await chapterExtractor.SplitAtAsync(path, spans.Skip(1).Select(s => s.Start).ToList(), PieceFormat, ct);
+        var paths = await chapterExtractor.SplitAtAsync(path, spans.Skip(1).Select(s => s.Start).ToList(), PieceFormat, progress, ct);
         if (paths.Count != pieces)
         {
             // Fewer segments means the file is shorter than its reported length. The pieces' titles and
@@ -81,12 +81,12 @@ public class TrackSplitter(
     }
 
     public Task<IReadOnlyList<SplitPiece>> SplitByMaxDurationAsync(
-        string path, double durationSeconds, string title, double maxPieceSeconds, CancellationToken ct = default)
+        string path, double durationSeconds, string title, double maxPieceSeconds, IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(durationSeconds);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPieceSeconds);
         var pieces = Math.Max(1, (int)Math.Ceiling(durationSeconds / maxPieceSeconds));
-        return SplitAsync(path, durationSeconds, title, pieces, ct);
+        return SplitAsync(path, durationSeconds, title, pieces, progress, ct);
     }
 
     private void DeleteAll(IEnumerable<string> paths)

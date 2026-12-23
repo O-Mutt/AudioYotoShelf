@@ -53,3 +53,11 @@ A re-encode runs at tens of times real time on a small server, not the thousands
 it gets `Transfer:FfmpegReencodeTimeoutPerAudioHour` (default 10 minutes) per hour of audio instead
 of `Transfer:FfmpegTimeoutPerAudioHour` (1 minute), never less than the floor. See
 [transfer-hang-guards.md](transfer-hang-guards.md).
+
+## 5. Progress
+
+Every command also gets `-progress pipe:1 -nostats`, so ffmpeg prints its output time on standard
+output while it runs, and the extractor reports it with whether the run re-encodes. The length that
+turns the time into a percent is the chapter's length for a cut, the length ffprobe reads from the
+input for a split, and the sum of the inputs' lengths for a merge. See
+[transfer-hang-guards.md](transfer-hang-guards.md).

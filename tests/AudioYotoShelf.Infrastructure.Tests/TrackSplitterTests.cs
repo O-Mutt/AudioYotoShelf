@@ -1,3 +1,4 @@
+using AudioYotoShelf.Core;
 using AudioYotoShelf.Core.Configuration;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Services;
@@ -35,8 +36,8 @@ public class TrackSplitterTests : IDisposable
     private List<IReadOnlyList<double>> FfmpegSplits(int? segments = null)
     {
         var calls = new List<IReadOnlyList<double>>();
-        _extractor.Setup(e => e.SplitAtAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, CancellationToken _) =>
+        _extractor.Setup(e => e.SplitAtAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
             {
                 calls.Add(points);
                 return Enumerable.Range(0, segments ?? points.Count + 1).Select(_ => NewFile()).ToList();
@@ -126,6 +127,38 @@ public class TrackSplitterTests : IDisposable
         pieces.Select(p => (p.Title, p.DurationSeconds)).Should().Equal(
             ("Chapter 7 - Part 1 of 4", 3000.0), ("Chapter 7 - Part 2 of 4", 3000.0),
             ("Chapter 7 - Part 3 of 4", 1500.0), ("Chapter 7 - Part 4 of 4", 1500.0));
+    }
+
+    [Fact]
+    public async Task SplitAtSpansAsync_LetsTheCallerHearFfmpegsProgress()
+    {
+        _extractor.Setup(e => e.SplitAtAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, IProgress<FfmpegProgress> progress, CancellationToken _) =>
+            {
+                progress.Report(new FfmpegProgress(0.4, false));
+                return Enumerable.Range(0, points.Count + 1).Select(_ => NewFile()).ToList();
+            });
+        var heard = new List<FfmpegProgress>();
+
+        await _sut.SplitAtSpansAsync(NewFile(), TrackPieces.Spans(0, 9000, 3), "Chapter 7", new InlineProgress<FfmpegProgress>(heard.Add));
+
+        heard.Should().Equal(new FfmpegProgress(0.4, false));
+    }
+
+    [Fact]
+    public async Task SplitIfNeededAsync_LetsTheCallerHearFfmpegsProgress()
+    {
+        _extractor.Setup(e => e.SplitAtAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), "m4a", It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IReadOnlyList<double> points, string _, IProgress<FfmpegProgress> progress, CancellationToken _) =>
+            {
+                progress.Report(new FfmpegProgress(null, true));
+                return Enumerable.Range(0, points.Count + 1).Select(_ => NewFile()).ToList();
+            });
+        var heard = new List<FfmpegProgress>();
+
+        await _sut.SplitIfNeededAsync(NewFile(), 7200, "Long", progress: new InlineProgress<FfmpegProgress>(heard.Add));
+
+        heard.Should().Equal(new FfmpegProgress(null, true));
     }
 
     [Fact]

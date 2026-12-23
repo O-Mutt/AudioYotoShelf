@@ -98,6 +98,69 @@ public class SystemProcessRunnerTests : IDisposable
     }
 
     [UnixFact]
+    public async Task RunAsync_WithALineCallback_HandsOverEachLineWhileTheProcessIsStillRunning()
+    {
+        // ffmpeg prints its progress for the whole run; a runner that returned the output at the end could not
+        // tell a live run from a hung one. The child waits for a file that only the first line's handler makes,
+        // so it can finish only if the line arrived before it exited.
+        var gate = Path.Combine(Path.GetTempPath(), $"runner_{Guid.NewGuid():N}.gate");
+        var lines = new List<string>();
+        try
+        {
+            var result = await _sut.RunAsync(
+                "sh", $"-c \"echo first; while [ ! -f '{gate}' ]; do sleep 0.02; done; echo second\"",
+                captureStandardError: true, Deadline, default,
+                line =>
+                {
+                    lines.Add(line);
+                    if (line == "first") File.WriteAllText(gate, "");
+                });
+
+            lines.Should().Equal("first", "second");
+            result.Should().Be(new ProcessResult(0, ""));
+        }
+        finally
+        {
+            File.Delete(gate);
+        }
+    }
+
+    [UnixFact]
+    public async Task RunAsync_WithALineCallback_StillReadsStandardErrorWhileItReadsTheLines()
+    {
+        // 1 MiB of standard error beside the lines: unread, it would block the child on a full pipe.
+        const string args = "-c \"echo before; head -c 1048576 /dev/zero >&2; echo after\"";
+        using var deadline = new CancellationTokenSource(Deadline);
+        var lines = new List<string>();
+
+        var result = await _sut.RunAsync("sh", args, captureStandardError: true, Deadline, deadline.Token, lines.Add);
+
+        lines.Should().Equal("before", "after");
+        result.ExitCode.Should().Be(0);
+        result.StandardError.Length.Should().Be(1048576);
+    }
+
+    [UnixFact]
+    public async Task RunAsync_WithALineCallback_AHungProcessStillEndsAtItsTimeout()
+    {
+        var clock = new FakeTimeProvider();
+        var sut = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance, clock);
+        var lines = new List<string>();
+        var run = sut.RunAsync(
+            "sh", $"-c \"echo out_time_us=1; sleep 30 & echo $$ $! > '{_pidFile}'; wait\"", false, TimeSpan.FromMinutes(5),
+            CancellationToken.None, lines.Add);
+        var pids = await ReadPidsAsync();
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        var act = () => run;
+        await act.Should().ThrowAsync<TimeoutException>();
+        lines.Should().Equal("out_time_us=1");
+        foreach (var pid in pids)
+            (await IsGoneAsync(pid)).Should().BeTrue($"process {pid} should have been killed");
+    }
+
+    [UnixFact]
     public async Task RunAsync_FinishingBeforeItsTimeout_ReturnsNormally()
     {
         var clock = new FakeTimeProvider();

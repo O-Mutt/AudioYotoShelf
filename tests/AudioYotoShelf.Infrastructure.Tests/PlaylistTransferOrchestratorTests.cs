@@ -301,10 +301,10 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
             return path;
         }
         _chapterExtractor.Setup(e => e.ConcatenateAsync(
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => WriteTempFile("merged.m4a"));
         _chapterExtractor.Setup(e => e.SplitAtAsync(
-                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => (IReadOnlyList<string>)[WriteTempFile("segment_000.m4a"), WriteTempFile("segment_001.m4a")]);
 
         string[]? onDiskWhenBook2Starts = null;
@@ -338,9 +338,9 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
         await _sut.TransferPlaylistAsync(playlistId);
 
         _chapterExtractor.Verify(e => e.ConcatenateAsync(
-            It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Once);
         _chapterExtractor.Verify(e => e.SplitAtAsync(
-            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Once);
         onDiskWhenBook2Starts.Should().NotBeNull().And.BeEmpty();
         Directory.GetFiles(_tempDir).Should().BeEmpty();
     }

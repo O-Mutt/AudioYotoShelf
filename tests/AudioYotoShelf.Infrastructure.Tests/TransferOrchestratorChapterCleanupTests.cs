@@ -1,4 +1,5 @@
 using AudioYotoShelf.Core.DTOs.Yoto;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
@@ -19,7 +20,7 @@ public partial class TransferOrchestratorTests
     {
         var extracted = new List<string>();
         _chapterExtractor.Setup(c => c.ExtractChapterAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 if (extracted.Count + 1 == failOnCall) throw new InvalidOperationException("ffmpeg failed");

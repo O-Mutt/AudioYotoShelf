@@ -10,7 +10,8 @@ public sealed class SystemProcessRunner(ILogger<SystemProcessRunner> logger, Tim
     private static readonly TimeSpan ExitWaitAfterKill = TimeSpan.FromSeconds(5);
 
     public async Task<ProcessResult> RunAsync(
-        string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct)
+        string fileName, string arguments, bool captureStandardError, TimeSpan timeout, CancellationToken ct,
+        Action<string>? onStandardOutputLine = null)
     {
         // Started before the process, so the limit covers all of it; a hung ffmpeg held a transfer for good (#184).
         using var deadline = new CancellationTokenSource(timeout, clock);
@@ -34,7 +35,9 @@ public sealed class SystemProcessRunner(ILogger<SystemProcessRunner> logger, Tim
         try
         {
             // Both pipes are drained even when unused: a child that fills a pipe nobody reads blocks forever.
-            var stdout = process.StandardOutput.ReadToEndAsync(run.Token);
+            var stdout = onStandardOutputLine is null
+                ? process.StandardOutput.ReadToEndAsync(run.Token)
+                : ReadLinesAsync(process.StandardOutput, onStandardOutputLine, run.Token);
             var stderr = process.StandardError.ReadToEndAsync(run.Token);
             await process.WaitForExitAsync(run.Token);
             var standardOutput = await stdout;
@@ -54,6 +57,13 @@ public sealed class SystemProcessRunner(ILogger<SystemProcessRunner> logger, Tim
             await StopAsync(process, fileName);
             throw;
         }
+    }
+
+    private static async Task<string> ReadLinesAsync(StreamReader reader, Action<string> onLine, CancellationToken ct)
+    {
+        while (await reader.ReadLineAsync(ct) is { } line)
+            onLine(line);
+        return "";
     }
 
     private async Task StopAsync(Process process, string fileName)

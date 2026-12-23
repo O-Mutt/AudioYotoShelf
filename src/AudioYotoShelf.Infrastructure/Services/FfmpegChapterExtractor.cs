@@ -21,14 +21,14 @@ public class FfmpegChapterExtractor(
     private const string StereoAac = "-c:a aac -b:a 128k";
 
     /// <summary>The ffmpeg codec options for one input, and whether they re-encode, which is far slower than a copy.</summary>
-    private sealed record AudioCodecOptions(string Arguments, bool Reencodes);
+    private sealed record AudioCodecOptions(string Arguments, bool Reencodes, double? DurationSeconds = null);
 
     /// <summary>What ffprobe reports about a file: its length and its first audio stream.</summary>
     private sealed record AudioProbe(double? DurationSeconds, string? Codec, int? Channels);
 
     public async Task<string> ExtractChapterAsync(
         string inputFilePath, double startSeconds, double endSeconds,
-        string outputFormat = "m4a", CancellationToken ct = default)
+        string outputFormat = "m4a", IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(inputFilePath, nameof(inputFilePath));
         if (!File.Exists(inputFilePath))
@@ -57,7 +57,7 @@ public class FfmpegChapterExtractor(
                endSeconds);
 
         await RunFfmpegAsync(args, "chapter extraction", timeouts.FfmpegTimeoutFor(audioRead, codec.Reencodes),
-            () => [outputPath], ct);
+            () => [outputPath], new RunProgress(progress, endSeconds - startSeconds, codec.Reencodes), ct);
 
         logger.LogInformation("Chapter extracted to {OutputPath} ({Size} bytes)",
             outputPath, new FileInfo(outputPath).Length);
@@ -66,7 +66,8 @@ public class FfmpegChapterExtractor(
     }
 
     public async Task<string> ConcatenateAsync(
-        IReadOnlyList<string> inputFilePaths, string outputFormat = "m4a", CancellationToken ct = default)
+        IReadOnlyList<string> inputFilePaths, string outputFormat = "m4a",
+        IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfZero(inputFilePaths.Count, nameof(inputFilePaths));
         foreach (var path in inputFilePaths)
@@ -92,7 +93,11 @@ public class FfmpegChapterExtractor(
             // The concat demuxer needs every input in the same codec, so the first one stands for all.
             var codec = await CodecOptionsAsync(inputFilePaths[0], outputFormat, ct);
             var args = $"-f concat -safe 0 -i \"{listPath}\" {codec.Arguments} -y \"{outputPath}\"";
-            await RunFfmpegAsync(args, "concatenation", TimeoutForFiles(inputFilePaths, codec.Reencodes), () => [outputPath], ct);
+            // The output is as long as the inputs together. Probing them costs one short ffprobe each, so only a
+            // caller that listens pays for it.
+            var total = progress is null ? null : await SumDurationsAsync(inputFilePaths, ct);
+            await RunFfmpegAsync(args, "concatenation", TimeoutForFiles(inputFilePaths, codec.Reencodes), () => [outputPath],
+                new RunProgress(progress, total, codec.Reencodes), ct);
             return outputPath;
         }
         finally
@@ -102,7 +107,8 @@ public class FfmpegChapterExtractor(
     }
 
     public async Task<IReadOnlyList<string>> SplitAtAsync(
-        string inputFilePath, IReadOnlyList<double> splitPoints, string outputFormat = "m4a", CancellationToken ct = default)
+        string inputFilePath, IReadOnlyList<double> splitPoints, string outputFormat = "m4a",
+        IProgress<FfmpegProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(inputFilePath, nameof(inputFilePath));
         if (!File.Exists(inputFilePath))
@@ -124,7 +130,8 @@ public class FfmpegChapterExtractor(
         var args = $"-i \"{inputFilePath}\" {codec.Arguments} -f segment -segment_times {times} " +
                    $"-reset_timestamps 1 -y \"{pattern}\"";
         await RunFfmpegAsync(args, "split", TimeoutForFiles([inputFilePath], codec.Reencodes),
-            () => Directory.GetFiles(Path.GetTempPath(), $"segment_{token}_*"), ct);
+            () => Directory.GetFiles(Path.GetTempPath(), $"segment_{token}_*"),
+            new RunProgress(progress, codec.DurationSeconds, codec.Reencodes), ct);
 
         var segments = Directory
             .GetFiles(Path.GetTempPath(), $"segment_{token}_*.{outputFormat}")
@@ -156,21 +163,33 @@ public class FfmpegChapterExtractor(
 
         var probe = await ProbeAsync(inputFilePath, ct);
         if (probe?.Codec is "aac" or "alac")
-            return new AudioCodecOptions("-map 0:a:0 -c copy", Reencodes: false);
+            return new AudioCodecOptions("-map 0:a:0 -c copy", Reencodes: false, probe.DurationSeconds);
 
         logger.LogInformation("Re-encoding {File} to stereo AAC: .{Format} can't hold its {Codec} audio",
             inputFilePath, outputFormat, probe?.Codec ?? "unknown");
         // Mono stays mono; only more channels than the players have are folded down.
         var downmix = probe?.Channels is null or > 2 ? " -ac 2" : "";
-        return new AudioCodecOptions($"-map 0:a:0 {StereoAac}{downmix}", Reencodes: true);
+        return new AudioCodecOptions($"-map 0:a:0 {StereoAac}{downmix}", Reencodes: true, probe?.DurationSeconds);
+    }
+
+    private async Task<double?> SumDurationsAsync(IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        var total = 0.0;
+        foreach (var path in paths)
+        {
+            if ((await ProbeAsync(path, ct))?.DurationSeconds is not { } seconds) return null;
+            total += seconds;
+        }
+        return total;
     }
 
     private async Task RunFfmpegAsync(
-        string args, string operation, TimeSpan timeout, Func<IEnumerable<string>> outputFiles, CancellationToken ct)
+        string args, string operation, TimeSpan timeout, Func<IEnumerable<string>> outputFiles, RunProgress progress,
+        CancellationToken ct)
     {
         try
         {
-            await RunFfmpegAsync(args, operation, timeout, ct);
+            await RunFfmpegAsync(args, operation, timeout, progress, ct);
         }
         catch
         {
@@ -207,11 +226,21 @@ public class FfmpegChapterExtractor(
         }
     }
 
-    private async Task RunFfmpegAsync(string args, string operation, TimeSpan timeout, CancellationToken ct)
+    /// <summary>Who hears about a run, the length its output will have when known, and whether it re-encodes.</summary>
+    private sealed record RunProgress(IProgress<FfmpegProgress>? Listener, double? TotalSeconds, bool Reencodes);
+
+    private async Task RunFfmpegAsync(string args, string operation, TimeSpan timeout, RunProgress progress, CancellationToken ct)
     {
+        // -progress is a global option and -nostats stops the stats line that would fill stderr, which only
+        // carries what a failed run reports.
+        args = $"-progress pipe:1 -nostats {args}";
         logger.LogInformation("ffmpeg {Operation} (limit {Timeout}): {Args}", operation, timeout, args);
 
-        var result = await processRunner.RunAsync("ffmpeg", args, captureStandardError: true, timeout, ct);
+        // The output time ffmpeg last reported. Only a later time is progress: a hung ffmpeg that keeps
+        // printing the same one must not look alive to the watchdog.
+        var reached = 0.0;
+        var result = await processRunner.RunAsync("ffmpeg", args, captureStandardError: true, timeout, ct,
+            progress.Listener is null ? null : line => ReportOutputTime(line, progress, ref reached));
 
         if (result.ExitCode != 0)
         {
@@ -219,6 +248,40 @@ public class FfmpegChapterExtractor(
                 operation, result.ExitCode, result.StandardError);
             throw new InvalidOperationException($"FFmpeg {operation} failed: {result.StandardError}");
         }
+    }
+
+    private void ReportOutputTime(string line, RunProgress progress, ref double reached)
+    {
+        if (!TryParseOutputSeconds(line, out var seconds) || seconds <= reached) return;
+        reached = seconds;
+
+        double? fraction = progress.TotalSeconds is > 0 ? Math.Min(1, seconds / progress.TotalSeconds.Value) : null;
+        try
+        {
+            progress.Listener!.Report(new FfmpegProgress(fraction, progress.Reencodes));
+        }
+        catch (Exception ex)
+        {
+            // A listener that fails must not stop the reader: ffmpeg would block on a full pipe.
+            logger.LogWarning(ex, "A listener of ffmpeg's progress failed");
+        }
+    }
+
+    /// <summary>
+    /// ffmpeg's <c>-progress</c> output is lines of <c>key=value</c>. <c>out_time_ms</c> is in microseconds
+    /// despite its name, like <c>out_time_us</c>; either is "N/A" before the first frame is written.
+    /// </summary>
+    private static bool TryParseOutputSeconds(string line, out double seconds)
+    {
+        seconds = 0;
+        var value = line.StartsWith("out_time_us=", StringComparison.Ordinal) ? line["out_time_us=".Length..]
+            : line.StartsWith("out_time_ms=", StringComparison.Ordinal) ? line["out_time_ms=".Length..]
+            : null;
+        if (value is null || !long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var microseconds))
+            return false;
+
+        seconds = microseconds / 1_000_000.0;
+        return true;
     }
 
     public async Task<double?> ProbeDurationAsync(string filePath, CancellationToken ct = default)

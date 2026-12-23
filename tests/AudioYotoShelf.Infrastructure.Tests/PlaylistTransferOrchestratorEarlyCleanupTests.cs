@@ -1,5 +1,6 @@
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Tests.Helpers;
 using FluentAssertions;
 using Moq;
@@ -38,8 +39,8 @@ public partial class PlaylistTransferOrchestratorTests
     {
         var inputs = new List<string>();
         _chapterExtractor.Setup(e => e.ExtractChapterAsync(
-                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string input, double start, double _, string _, CancellationToken _) =>
+                It.IsAny<string>(), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string input, double start, double _, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
             {
                 inputs.Add(input);
                 return MakeTempFile($"chapter_{start}.m4a", 50);
@@ -53,15 +54,15 @@ public partial class PlaylistTransferOrchestratorTests
         CaptureCard();
         var parts = new List<string>();
         _chapterExtractor.Setup(e => e.ConcatenateAsync(
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<string> inputs, string _, CancellationToken _) =>
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string> inputs, string _, IProgress<FfmpegProgress> _, CancellationToken _) =>
             {
                 parts.AddRange(inputs);
                 return MakeTempFile("merged.m4a", 200);
             });
         string[]? onDiskAtSplit = null;
         _chapterExtractor.Setup(e => e.SplitAtAsync(
-                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 onDiskAtSplit = Directory.GetFiles(_tempDir);
@@ -139,7 +140,7 @@ public partial class PlaylistTransferOrchestratorTests
         CaptureCard();
         var inputs = RecordExtractionInputs();
         _chapterExtractor.Setup(e => e.ConcatenateAsync(
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => MakeTempFile("merged.m4a", 100));
         var atUpload = RecordDiskAtFirstUpload();
         SetupBook("big", TestData.CreateAbsMedia(
@@ -167,7 +168,7 @@ public partial class PlaylistTransferOrchestratorTests
     {
         CaptureCard();
         _chapterExtractor.Setup(e => e.ConcatenateAsync(
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => MakeTempFile("merged.m4a", 100));
         var atUpload = RecordDiskAtFirstUpload();
         var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.SingleTrack,
@@ -181,7 +182,7 @@ public partial class PlaylistTransferOrchestratorTests
         await _sut.TransferPlaylistAsync(playlistId);
 
         _chapterExtractor.Verify(e => e.SplitAtAsync(
-            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<string>(), It.IsAny<IReadOnlyList<double>>(), It.IsAny<string>(), It.IsAny<IProgress<FfmpegProgress>>(), It.IsAny<CancellationToken>()), Times.Never);
         atUpload.Uploaded.Should().Be(Path.Combine(_tempDir, "merged.m4a"));
         atUpload.Files.Should().Equal(Path.Combine(_tempDir, "merged.m4a"));
         TempDirShouldBeEmpty();
