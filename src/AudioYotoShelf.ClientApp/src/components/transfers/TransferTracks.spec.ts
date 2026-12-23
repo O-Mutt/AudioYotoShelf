@@ -171,4 +171,103 @@ describe('TransferTracks', () => {
 
     expect(toggle(wrapper).exists()).toBe(false)
   })
+
+  describe('icons', () => {
+    const withIcon = (
+      index: number,
+      source: string,
+      url = `https://icons.example/${index}.png`,
+    ) => ({
+      ...track(index, true),
+      iconUrl: url,
+      iconSource: source,
+    })
+    const open = async (wrapper: ReturnType<typeof mountTracks>) => {
+      await toggle(wrapper).trigger('click')
+      return rows(wrapper)
+    }
+
+    it('shows each track icon as 24px pixel art with its source in words', async () => {
+      const wrapper = mountTracks('Completed', [
+        withIcon(0, 'GeminiGenerated'),
+        withIcon(1, 'YotoPublicLibrary'),
+        withIcon(2, 'BookIcon'),
+      ])
+
+      const list = await open(wrapper)
+
+      const image = list[0].get('img')
+      expect(image.attributes('src')).toBe('https://icons.example/0.png')
+      expect(image.attributes('alt')).toBe('')
+      expect(image.classes()).toEqual(expect.arrayContaining(['w-6', 'h-6', 'image-pixelated']))
+      expect(list.map((row) => row.get('[data-test="track-icon-source"]').text())).toEqual([
+        'Icon: Generated',
+        'Icon: Yoto library',
+        'Icon: Book icon',
+      ])
+    })
+
+    it('shows a "No icon" state, not an image, for a track with no icon', async () => {
+      const wrapper = mountTracks('Completed', [track(0, true)])
+
+      const [row] = await open(wrapper)
+
+      expect(row.find('img').exists()).toBe(false)
+      expect(row.get('[data-test="track-icon-source"]').text()).toBe('No icon')
+    })
+
+    it('says "No icon yet" while the transfer is still running', async () => {
+      const wrapper = mountTracks('UploadingToYoto', [track(0)])
+
+      const [row] = await open(wrapper)
+
+      expect(row.get('[data-test="track-icon-source"]').text()).toBe('No icon yet')
+    })
+
+    it('falls back to the "No icon" state when the picture does not load', async () => {
+      const wrapper = mountTracks('Completed', [withIcon(0, 'GeminiGenerated')])
+      const [row] = await open(wrapper)
+
+      await row.get('img').trigger('error')
+
+      expect(row.find('img').exists()).toBe(false)
+      expect(row.get('[data-test="track-icon-source"]').text()).toBe('No icon')
+    })
+
+    it('keeps the placeholder out of the accessibility tree and gives the state in text', async () => {
+      const wrapper = mountTracks('Completed', [track(0, true)])
+
+      const [row] = await open(wrapper)
+
+      expect(row.get('[data-test="track-icon-placeholder"]').attributes('aria-hidden')).toBe('true')
+    })
+
+    it('says so, without opening the list, when the tracks share one icon', () => {
+      const wrapper = mountTracks('Completed', [
+        withIcon(0, 'BookIcon', 'same.png'),
+        withIcon(1, 'BookIcon', 'same.png'),
+        withIcon(2, 'BookIcon', 'same.png'),
+      ])
+
+      expect(wrapper.get('[data-test="shared-icon"]').text()).toBe('3 tracks share one icon.')
+    })
+
+    it('says nothing about sharing when the icons differ', () => {
+      const wrapper = mountTracks('Completed', [
+        withIcon(0, 'GeminiGenerated'),
+        withIcon(1, 'GeminiGenerated'),
+      ])
+
+      expect(wrapper.find('[data-test="shared-icon"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="icons-not-made"]').exists()).toBe(false)
+    })
+
+    it('says only that Gemini did not make an icon, never why', () => {
+      const wrapper = mountTracks('Completed', [withIcon(0, 'GeminiGenerated'), track(1, true)])
+
+      const note = wrapper.get('[data-test="icons-not-made"]').text()
+      expect(note).toBe('Gemini did not make an icon for 1 track: it has none.')
+      expect(note).not.toMatch(/limit|fail/i)
+    })
+  })
 })

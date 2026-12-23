@@ -484,6 +484,7 @@ public class TransfersControllerTests : IDisposable
             Prompt = "p",
             ContextTitle = "c",
             Source = IconSource.YotoPublicLibrary,
+            ContentHash = "strict-match",
             YotoIconUrl = "https://icons.example/1.png",
         };
         _db.TrackMappings.Add(new TrackMapping

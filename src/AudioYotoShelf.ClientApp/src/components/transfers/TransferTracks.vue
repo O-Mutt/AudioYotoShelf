@@ -7,6 +7,7 @@ import {
   type TrackRow,
   type TrackRowState,
 } from '@/utils/trackStates'
+import { iconSourceLabel, sharedIconText, summariseIcons } from '@/utils/trackIcons'
 
 const props = defineProps<{
   status: TransferStatus
@@ -57,6 +58,29 @@ const listElement = ref<HTMLElement | null>(null)
 
 const rows = computed(() => deriveTrackRows(props.status, props.tracks, props.live))
 const summary = computed(() => summariseTrackRows(rows.value))
+const iconSummary = computed(() => summariseIcons(props.tracks, props.status))
+const sharedIcon = computed(() =>
+  sharedIconText(iconSummary.value.tracksWithIcon, iconSummary.value.distinctIcons),
+)
+
+// Icons are made after the audio is uploaded, so while a transfer runs a missing one is not final.
+const noIconText = computed(() =>
+  ['Completed', 'Failed', 'Cancelled'].includes(props.status) ? 'No icon' : 'No icon yet',
+)
+
+const tracksById = computed(() => new Map(props.tracks.map((t) => [t.id, t])))
+// An icon URL can be stored and still fail to load, so a broken picture shows the same "No icon" state.
+const brokenIcons = ref(new Set<string>())
+
+function iconOf(row: TrackRow): { url: string; label: string } | null {
+  const track = tracksById.value.get(row.id)
+  if (!track?.iconUrl || brokenIcons.value.has(row.id)) return null
+  return { url: track.iconUrl, label: iconSourceLabel(track.iconSource) }
+}
+
+function markBroken(row: TrackRow) {
+  brokenIcons.value = new Set(brokenIcons.value).add(row.id)
+}
 
 function labelFor(row: TrackRow): string {
   if (row.state === 'transcoding' && row.percent !== null) {
@@ -77,6 +101,10 @@ async function toggle() {
 <template>
   <!-- Capped so a wide desktop card does not stretch each track's bar across the whole screen. -->
   <div v-if="rows.length > 0" class="max-w-2xl">
+    <p v-if="sharedIcon" data-test="shared-icon" class="text-xs text-gray-600">{{ sharedIcon }}</p>
+    <p v-if="iconSummary.notMade" data-test="icons-not-made" class="text-xs text-gray-600">
+      {{ iconSummary.notMade }}
+    </p>
     <button
       type="button"
       data-test="tracks-toggle"
@@ -159,12 +187,31 @@ async function toggle() {
           </svg>
         </span>
 
+        <!-- The same 16px pixel art as the Cards page, scaled to 24px so it stays crisp. -->
+        <img
+          v-if="iconOf(row)"
+          :src="iconOf(row)!.url"
+          data-test="track-icon"
+          class="h-6 w-6 flex-shrink-0 image-pixelated"
+          alt=""
+          @error="markBroken(row)"
+        />
+        <span
+          v-else
+          data-test="track-icon-placeholder"
+          class="h-6 w-6 flex-shrink-0 rounded border border-dashed border-gray-400"
+          aria-hidden="true"
+        />
+
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm text-gray-900">
             <span class="tabular-nums text-gray-500">{{ row.number }}</span>
             {{ row.title }}
           </p>
           <p class="text-xs" :class="TONE_TEXT[STATE_TONE[row.state]]">{{ labelFor(row) }}</p>
+          <p data-test="track-icon-source" class="text-xs text-gray-600">
+            {{ iconOf(row) ? `Icon: ${iconOf(row)!.label}` : noIconText }}
+          </p>
           <div
             v-if="row.state === 'transcoding' && row.percent !== null"
             role="progressbar"
@@ -184,3 +231,9 @@ async function toggle() {
     </ol>
   </div>
 </template>
+
+<style scoped>
+.image-pixelated {
+  image-rendering: pixelated;
+}
+</style>

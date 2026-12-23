@@ -244,6 +244,12 @@ export interface TrackMappingResponse {
   duration: number
   isUploaded: boolean
   iconUrl: string | null
+  /**
+   * Where the icon came from: GeminiGenerated, YotoPublicLibrary, AudiobookshelfCover, UserUploaded,
+   * or BookIcon (made for the book title) and YotoLibraryLoose (the nearest library icon, used when
+   * none could be made). Null with no icon.
+   */
+  iconSource?: string | null
   /** The person chose to finish the card without this track. */
   skipped?: boolean
   /** Yoto did not finish transcoding this track, which failed the transfer. */
@@ -308,6 +314,8 @@ export interface BookDetailResponse {
     status: TransferStatus
     yotoCardId: string | null
     completedAt: string | null
+    /** Tracks left on the card, counted by their stored icon. */
+    icons: { tracksWithIcon: number; distinctIcons: number }
   } | null
 }
 
