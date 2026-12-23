@@ -430,13 +430,14 @@ public class PlaylistTransferOrchestrator(
         return path;
     }
 
+    /// <summary>The words for an ffmpeg run, told to <see cref="ReportStep"/> each time its output time advances (#241).</summary>
+    private InlineProgress<FfmpegProgress> FfmpegSteps(string copying, string reencoding) =>
+        new(progress => ReportStep(FfmpegStepText.Describe(copying, reencoding, progress)));
+
     /// <summary>
     /// Says what the card send is doing: stored with the heartbeat, and pushed to the card's set on
     /// the Transfers page when the words change. Best effort, like the book transfer's live messages.
     /// </summary>
-    private InlineProgress<FfmpegProgress> FfmpegSteps(string copying, string reencoding) =>
-        new(progress => ReportStep(FfmpegStepText.Describe(copying, reencoding, progress)));
-
     private void ReportStep(string what)
     {
         var step = _bookPrefix.Length > 0 ? _bookPrefix + what : char.ToUpperInvariant(what[0]) + what[1..];
