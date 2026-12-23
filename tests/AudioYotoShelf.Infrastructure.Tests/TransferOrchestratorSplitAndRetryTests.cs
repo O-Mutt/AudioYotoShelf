@@ -245,8 +245,10 @@ public partial class TransferOrchestratorTests
             row.Status = TransferStatus.Cancelled;
             other.SaveChanges();
         });
+        var db = _dbFixture.NewContext();
         var sut = new TransferOrchestrator(
-            _dbFixture.NewContext(), _absService.Object, _yotoService.Object, _iconService.Object, _publicIcons.Object,
+            db, _absService.Object, _yotoService.Object,
+            new IconLookup(db, _iconService.Object, _yotoService.Object, _publicIcons.Object, Mock.Of<ILogger<IconLookup>>()),
             _ageService.Object,
             _chapterExtractor.Object,
             new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),

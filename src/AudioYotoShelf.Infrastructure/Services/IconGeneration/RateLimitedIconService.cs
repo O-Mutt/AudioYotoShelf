@@ -1,4 +1,3 @@
-using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Interfaces;
 using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Infrastructure.Caching;
@@ -62,9 +61,6 @@ public class RateLimitedIconService(
 
     public Task<byte[]> ConvertCoverToIconAsync(Stream coverImage, CancellationToken ct = default)
         => inner.ConvertCoverToIconAsync(coverImage, ct);
-
-    public Task<YotoPublicIcon[]> SearchPublicIconsAsync(string query, int maxResults = 10, CancellationToken ct = default)
-        => inner.SearchPublicIconsAsync(query, maxResults, ct);
 
     public string BuildChapterIconPrompt(string chapterTitle, string bookTitle, string? genre)
         => inner.BuildChapterIconPrompt(chapterTitle, bookTitle, genre);

@@ -35,7 +35,8 @@ public class TransferCancellationTests : IDisposable
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Transfer:TempDirectory"] = _tempDirectory })
             .Build();
         _sut = new TransferOrchestrator(
-            _dbFixture.DbContext, _abs.Object, _yoto.Object, Mock.Of<IIconGenerationService>(), Mock.Of<IPublicIconCatalog>(),
+            _dbFixture.DbContext, _abs.Object, _yoto.Object,
+            new IconLookup(_dbFixture.DbContext, Mock.Of<IIconGenerationService>(), _yoto.Object, Mock.Of<IPublicIconCatalog>(), Mock.Of<ILogger<IconLookup>>()),
             Mock.Of<IAgeSuggestionService>(), Mock.Of<IChapterExtractor>(), Mock.Of<ITrackSplitter>(),
             new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ITransferProgressNotifier>(), configuration,
             new TransferMetrics(), new TransferRuns(), Mock.Of<IProgressHeartbeat>(), new TransferTimeouts(),

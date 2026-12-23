@@ -3,6 +3,7 @@ using AudioYotoShelf.Core.DTOs.Audiobookshelf;
 using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
 using FluentAssertions;
@@ -516,10 +517,10 @@ public partial class PlaylistTransferOrchestratorTests
 
         await _sut.TransferPlaylistAsync(playlistId);
 
-        _iconService.Verify(s => s.GenerateChapterIconAsync(
-            "A Very Long Playlist Book Title", "A Very Long Playlist Book Title", "Fantasy", It.IsAny<CancellationToken>()), Times.Once);
+        _iconService.Verify(s => s.GenerateBookIconAsync(
+            "A Very Long Playlist Book Title", "Fantasy", It.IsAny<CancellationToken>()), Times.Once);
         _yotoService.Verify(s => s.UploadCustomIconAsync(
-            It.IsAny<string>(), It.IsAny<byte[]>(), "A Very Long Playlist.png", It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<string>(), It.IsAny<byte[]>(), "book_A Very Long Playlist.png", It.IsAny<CancellationToken>()), Times.Once);
         var chapter = card.Content!.Chapters.Single();
         var expectedIcon = $"yoto:#{TestData.CreateYotoIconUpload().MediaId}";
         chapter.Display!.Icon16X16.Should().Be(expectedIcon);
@@ -537,7 +538,7 @@ public partial class PlaylistTransferOrchestratorTests
         await _sut.TransferPlaylistAsync(playlistId);
 
         _yotoService.Verify(s => s.UploadCustomIconAsync(
-            It.IsAny<string>(), It.IsAny<byte[]>(), "Tiny.png", It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<string>(), It.IsAny<byte[]>(), "book_Tiny.png", It.IsAny<CancellationToken>()), Times.Once);
         TempDirShouldBeEmpty();
     }
 
@@ -552,8 +553,8 @@ public partial class PlaylistTransferOrchestratorTests
 
         await _sut.TransferPlaylistAsync(playlistId);
 
-        _iconService.Verify(s => s.GenerateChapterIconAsync(
-            "Plain", "Plain", null, It.IsAny<CancellationToken>()), Times.Once);
+        _iconService.Verify(s => s.GenerateBookIconAsync(
+            "Plain", null, It.IsAny<CancellationToken>()), Times.Once);
         TempDirShouldBeEmpty();
     }
 
@@ -561,8 +562,8 @@ public partial class PlaylistTransferOrchestratorTests
     public async Task TransferPlaylist_WhenIconGenerationFails_StillBuildsTheCardWithoutIcons()
     {
         var card = CaptureCard();
-        _iconService.Setup(s => s.GenerateChapterIconAsync(
-                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        _iconService.Setup(s => s.GenerateBookIconAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("quota"));
         var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.Chapters,
             items: [Item("book-1", 0, "No Icons", [60])]);
@@ -573,6 +574,168 @@ public partial class PlaylistTransferOrchestratorTests
         var chapter = card.Content!.Chapters.Single();
         (chapter.Display, chapter.Tracks.Single().Display).Should().Be((null, null));
         TempDirShouldBeEmpty();
+    }
+
+    // --- Book icon lookup (#252)
+
+    private async Task<Guid> SendOneBookAsync(string title)
+    {
+        var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.Chapters,
+            items: [Item("book-1", 0, title, [60])]);
+        SetupBook("book-1", TestData.CreateAbsMedia(audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", 60)], chapters: []));
+        return playlistId;
+    }
+
+    private void VerifyGeminiBookCalls(Times times) =>
+        _iconService.Verify(s => s.GenerateBookIconAsync(
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), times);
+
+    [Fact]
+    public async Task TransferPlaylist_SentAgain_MakesNoGeminiCallAndReusesTheStoredIcon()
+    {
+        var card = CaptureCard();
+        var playlistId = await SendOneBookAsync("Repeat Book");
+        await _sut.TransferPlaylistAsync(playlistId);
+        _iconService.Invocations.Clear();
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        VerifyGeminiBookCalls(Times.Never());
+        var stored = await _fixture.DbContext.GeneratedIcons.SingleAsync();
+        (stored.ContextTitle, stored.TimesUsed).Should().Be(("Repeat Book", 2));
+        card.Content!.Chapters.Single().Display!.Icon16X16.Should().Be($"yoto:#{stored.YotoMediaId}");
+        TempDirShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_BookWithAStoredBookIcon_MakesNoGeminiCall()
+    {
+        var card = CaptureCard();
+        var playlistId = await SendOneBookAsync("Stored Book");
+        var user = await _fixture.DbContext.UserConnections.SingleAsync();
+        // The icon a single-book transfer stores: keyed by the book prompt's hash.
+        _fixture.DbContext.GeneratedIcons.Add(new GeneratedIcon
+        {
+            UserConnectionId = user.Id,
+            Prompt = "book prompt: Stored Book",
+            ContextTitle = "Stored Book",
+            Source = IconSource.GeminiGenerated,
+            YotoMediaId = "stored-media-id",
+            ContentHash = IconLookup.ComputeContentHash("book prompt: Stored Book"),
+            TimesUsed = 1,
+        });
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        VerifyGeminiBookCalls(Times.Never());
+        card.Content!.Chapters.Single().Display!.Icon16X16.Should().Be("yoto:#stored-media-id");
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_BookWithAGoodPublicMatch_UsesItWithoutGeminiOrAnUpload()
+    {
+        var card = CaptureCard();
+        var publicId = new string('p', 43);
+        _publicIcons.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new YotoPublicIcon(publicId, "Dragon", ["fantasy"], "https://icons/dragon.png")]);
+        var playlistId = await SendOneBookAsync("Dragon");
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        VerifyGeminiBookCalls(Times.Never());
+        _yotoService.Verify(s => s.UploadCustomIconAsync(
+            It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        card.Content!.Chapters.Single().Display!.Icon16X16.Should().Be($"yoto:#{publicId}");
+        var stored = await _fixture.DbContext.GeneratedIcons.SingleAsync();
+        (stored.Source, stored.PublicIconId, stored.ContentHash).Should().Be(
+            (IconSource.YotoPublicLibrary, publicId, IconLookup.ComputeContentHash("book prompt: Dragon")));
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_OverTheDailyLimit_TakesALoosePublicIconStoredWithoutAHash()
+    {
+        var card = CaptureCard();
+        var publicId = new string('q', 43);
+        _publicIcons.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new YotoPublicIcon(publicId, "Dragon Lair Cave Treasure", [], "https://icons/lair.png")]);
+        _iconService.Setup(s => s.GenerateBookIconAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IconQuotaExceededException("daily limit"));
+        var playlistId = await SendOneBookAsync("Dragon Tales");
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        (await _fixture.DbContext.Playlists.SingleAsync()).Status.Should().Be(PlaylistStatus.Transferred);
+        card.Content!.Chapters.Single().Display!.Icon16X16.Should().Be($"yoto:#{publicId}");
+        (await _fixture.DbContext.GeneratedIcons.SingleAsync()).ContentHash.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_OverTheDailyLimitWithNothingToFallBackOn_StillSendsTheCardWithoutAnIcon()
+    {
+        var card = CaptureCard();
+        _iconService.Setup(s => s.GenerateBookIconAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IconQuotaExceededException("daily limit"));
+        var playlistId = await SendOneBookAsync("Nothing Matches");
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        (await _fixture.DbContext.Playlists.SingleAsync()).Status.Should().Be(PlaylistStatus.Transferred);
+        card.Content!.Chapters.Single().Display.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_AfterTheDailyLimit_LaterBooksDoNotAskGeminiAgain()
+    {
+        CaptureCard();
+        _iconService.Setup(s => s.GenerateBookIconAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IconQuotaExceededException("daily limit"));
+        var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.Chapters,
+            items: [Item("book-1", 0, "First Book", [60]), Item("book-2", 1, "Second Book", [60])]);
+        SetupBook("book-1", TestData.CreateAbsMedia(audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", 60)], chapters: []));
+        SetupBook("book-2", TestData.CreateAbsMedia(audioFiles: [TestData.CreateAbsAudioFile(0, "ino-2", 60)], chapters: []));
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        VerifyGeminiBookCalls(Times.Once());
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_CancelledWhileMakingTheIcon_StopsTheSend()
+    {
+        using var cts = new CancellationTokenSource();
+        _iconService.Setup(s => s.GenerateBookIconAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+        var playlistId = await SendOneBookAsync("Cancelled Book");
+
+        var act = () => _sut.TransferPlaylistAsync(playlistId, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _yotoService.Verify(s => s.CreateOrUpdateCardAsync(
+            It.IsAny<string>(), It.IsAny<YotoCardContent>(), It.IsAny<YotoCardMetadata>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TransferPlaylist_APartOfALongBook_ShareTheBooksIconWithItsOtherParts()
+    {
+        CaptureCard();
+        var playlistId = await SeedPlaylistAsync(grouping: TrackGrouping.Chapters,
+            items: [Item("book-1", 0, "Same Book", [60]), Item("book-1", 1, "Same Book", [60])]);
+        SetupBook("book-1", TestData.CreateAbsMedia(audioFiles: [TestData.CreateAbsAudioFile(0, "ino-1", 60)], chapters: []));
+
+        await _sut.TransferPlaylistAsync(playlistId);
+
+        VerifyGeminiBookCalls(Times.Once());
+        (await _fixture.DbContext.GeneratedIcons.SingleAsync()).TimesUsed.Should().Be(2);
     }
 
     // --- Temp directory and connections
