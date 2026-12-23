@@ -1196,6 +1196,39 @@ describe('TransfersView failed track', () => {
     expect(wrapper.find('[data-test="failed-track-split"]').text()).toBe('Split and retry')
   })
 
+  it('says what Split and retry does, and ties the sentence to its button', async () => {
+    const wrapper = await mountWith(failedOnTrack(['Skip', 'Split']))
+
+    const help = wrapper.find('[data-test="failed-track-help"]')
+    expect(help.text()).toContain('cuts this track into shorter pieces')
+    expect(wrapper.find('[data-test="failed-track-split"]').attributes('aria-describedby')).toBe(
+      help.attributes('id'),
+    )
+    expect(wrapper.find('[data-test="failed-track-skip"]').attributes('aria-describedby')).toBe(
+      undefined,
+    )
+  })
+
+  it('shows no description when Split is not offered', async () => {
+    const wrapper = await mountWith(failedOnTrack(['Skip']))
+
+    expect(wrapper.find('[data-test="failed-track-help"]').exists()).toBe(false)
+  })
+
+  it('sends Split and shows the transfer queued again', async () => {
+    vi.mocked(transferApi.resolveFailedTrack).mockResolvedValue({ data: {} } as never)
+    const wrapper = await mountWith(failedOnTrack(['Skip', 'Split']))
+
+    await wrapper.find('[data-test="failed-track-split"]').trigger('click')
+    await flushPromises()
+
+    expect(transferApi.resolveFailedTrack).toHaveBeenCalledWith(TRANSFER_ID, 'Split')
+    expect(wrapper.find('[data-test="failed-track-split"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="failed-track-help"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="transfer-error"]').exists()).toBe(false)
+    expect(signalR.joinTransfer).toHaveBeenCalledWith(TRANSFER_ID)
+  })
+
   it('shows no track actions on a transfer that failed for another reason', async () => {
     const wrapper = await mountWith({ ...transfer('Failed'), failedTrack: null })
 

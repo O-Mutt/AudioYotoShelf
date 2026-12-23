@@ -52,7 +52,17 @@ public class TrackSplitter(
         if (pieces == 1) return [new SplitPiece(path, durationSeconds, title)];
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(durationSeconds);
 
-        var spans = TrackPieces.Spans(0, durationSeconds, pieces);
+        return await SplitAtSpansAsync(path, TrackPieces.Spans(0, durationSeconds, pieces), title, ct);
+    }
+
+    public async Task<IReadOnlyList<SplitPiece>> SplitAtSpansAsync(
+        string path, IReadOnlyList<TrackPieceSpan> spans, string title, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(spans.Count);
+        if (spans.Count == 1) return [new SplitPiece(path, spans[0].End - spans[0].Start, title)];
+
+        var durationSeconds = spans[^1].End;
+        var pieces = spans.Count;
         var paths = await chapterExtractor.SplitAtAsync(path, spans.Skip(1).Select(s => s.Start).ToList(), PieceFormat, ct);
         if (paths.Count != pieces)
         {

@@ -1,3 +1,4 @@
+using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
 using AudioYotoShelf.Core.Tests.Helpers;
 using AudioYotoShelf.Infrastructure.Services;
@@ -67,7 +68,7 @@ public class FailedTracksTests
         var failed = FailedTracks.Describe(transfer);
 
         (failed!.TrackNumber, failed.Title).Should().Be((2, "Long - Part 2 of 3"));
-        FailedTracks.TranscodeTimeoutMessage(2, secondPiece, TimeSpan.FromMinutes(30), canSkip: true)
+        FailedTracks.TranscodeTimeoutMessage(2, secondPiece, TimeSpan.FromMinutes(30), [FailedTrackAction.Skip])
             .Should().StartWith("Yoto did not transcode track 2 'Long - Part 2 of 3'");
     }
 
@@ -83,5 +84,60 @@ public class FailedTracksTests
         transfer.TrackMappings.Add(failedTrack);
 
         FailedTracks.Describe(transfer)!.Actions.Should().BeEmpty();
+    }
+
+    private static CardTransfer FailedTransferWith(double failedSeconds, bool another = true)
+    {
+        var transfer = TestData.CreateCardTransfer(status: TransferStatus.Failed);
+        if (another) transfer.TrackMappings.Add(TestData.CreateTrackMapping(transfer.Id, "ino-1", "One", index: 0));
+        var failed = TestData.CreateTrackMapping(transfer.Id, "ino-2", "Two", index: 1);
+        (failed.StartTime, failed.EndTime) = (0, failedSeconds);
+        failed.TranscodeFailed = true;
+        transfer.TrackMappings.Add(failed);
+        return transfer;
+    }
+
+    [Theory]
+    [InlineData(1200, true)]
+    [InlineData(600, true)]
+    [InlineData(599, false)]
+    [InlineData(300, false)]
+    [InlineData(0, false)]
+    public void Describe_OffersSplitOnlyWhenEveryPieceStaysAtLeastTheMinimumLength(double seconds, bool offered)
+    {
+        FailedTracks.Describe(FailedTransferWith(seconds))!.Actions.Contains(FailedTrackAction.Split).Should().Be(offered);
+    }
+
+    [Fact]
+    public void Describe_TheOnlyTrack_OffersSplitButNotSkip()
+    {
+        FailedTracks.Describe(FailedTransferWith(3000, another: false))!.Actions.Should().Equal(FailedTrackAction.Split);
+    }
+
+    [Fact]
+    public void Describe_ASplitTrackThatFailedAgain_OffersSplitWhileItsPieceIsLongEnough()
+    {
+        var transfer = FailedTransferWith(1500);
+        var failed = transfer.TrackMappings.Single(tm => tm.TranscodeFailed);
+        (failed.PartNumber, failed.PartCount) = (2, 3);
+
+        FailedTracks.Describe(transfer)!.Actions.Should().Equal(FailedTrackAction.Skip, FailedTrackAction.Split);
+        (failed.StartTime, failed.EndTime) = (0, 500);
+        FailedTracks.Describe(transfer)!.Actions.Should().Equal(FailedTrackAction.Skip);
+    }
+
+    [Theory]
+    [InlineData(true, true, "Split and retry to cut it into shorter pieces, or skip this track to finish the card without it. Tracks already on Yoto are kept.")]
+    [InlineData(false, true, "Split and retry to cut it into shorter pieces.")]
+    [InlineData(true, false, "Skip this track to finish the card without it, or split the file into shorter parts in Audiobookshelf and send the book again. Tracks already on Yoto are kept.")]
+    [InlineData(false, false, "Split the file into shorter parts in Audiobookshelf and send the book again.")]
+    public void TranscodeTimeoutMessage_OnlyNamesTheWaysForwardThatAreOffered(bool skip, bool split, string ending)
+    {
+        var actions = new List<FailedTrackAction>();
+        if (skip) actions.Add(FailedTrackAction.Skip);
+        if (split) actions.Add(FailedTrackAction.Split);
+
+        FailedTracks.TranscodeTimeoutMessage(2, TestData.CreateTrackMapping(), TimeSpan.FromMinutes(30), actions.ToArray())
+            .Should().EndWith($"within 30 min. {ending}");
     }
 }

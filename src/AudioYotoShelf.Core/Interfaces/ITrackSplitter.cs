@@ -36,6 +36,14 @@ public interface ITrackSplitter
     Task<IReadOnlyList<SplitPiece>> SplitAsync(
         string path, double durationSeconds, string title, int pieces, CancellationToken ct = default);
 
+    /// <summary>
+    /// Splits the file at the boundaries of <paramref name="spans"/>, which are seconds from the start of this
+    /// file and meet end to start, so the pieces need not be equal (a piece that was split again leaves its
+    /// neighbours as they were). One span returns the file itself. The input is left in place.
+    /// </summary>
+    Task<IReadOnlyList<SplitPiece>> SplitAtSpansAsync(
+        string path, IReadOnlyList<TrackPieceSpan> spans, string title, CancellationToken ct = default);
+
     /// <summary>Splits the file into as few equal pieces as keep each at or under <paramref name="maxPieceSeconds"/>.</summary>
     Task<IReadOnlyList<SplitPiece>> SplitByMaxDurationAsync(
         string path, double durationSeconds, string title, double maxPieceSeconds, CancellationToken ct = default);

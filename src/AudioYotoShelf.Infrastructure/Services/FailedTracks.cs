@@ -2,6 +2,7 @@ using System.Globalization;
 using AudioYotoShelf.Core.DTOs.Transfer;
 using AudioYotoShelf.Core.Entities;
 using AudioYotoShelf.Core.Enums;
+using AudioYotoShelf.Core.Services;
 
 namespace AudioYotoShelf.Infrastructure.Services;
 
@@ -28,14 +29,17 @@ public static class FailedTracks
     }
 
     /// <summary>
-    /// Skip needs another track to put on the card. Split is offered once the track splitter from #232
-    /// can cut this track; until then it is never offered, so the endpoint refuses it.
+    /// Skip needs another track to put on the card. Split needs a length to divide into pieces of at least
+    /// <see cref="TrackPieces.MinimumRetryPieceSeconds"/>: a track that is already that short, or whose length
+    /// Audiobookshelf never scanned (#240), gets no Split, because the retry could not cut it.
     /// </summary>
-    private static FailedTrackAction[] ActionsFor(TrackMapping failed, List<TrackMapping> tracks)
+    internal static FailedTrackAction[] ActionsFor(TrackMapping failed, IReadOnlyCollection<TrackMapping> tracks)
     {
         var actions = new List<FailedTrackAction>();
         if (tracks.Any(tm => tm.Id != failed.Id && !tm.Skipped))
             actions.Add(FailedTrackAction.Skip);
+        if (TrackPieces.CanSplitFurther(failed.EndTime - failed.StartTime))
+            actions.Add(FailedTrackAction.Split);
         return actions.ToArray();
     }
 
@@ -47,15 +51,23 @@ public static class FailedTracks
     /// "Yoto did not transcode track 2 'Pt(2)' (29 h, 1.69 GB) within 2 h. ..." with what the person
     /// can do next.
     /// </summary>
-    public static string TranscodeTimeoutMessage(int trackNumber, TrackMapping track, TimeSpan waited, bool canSkip)
+    public static string TranscodeTimeoutMessage(
+        int trackNumber, TrackMapping track, TimeSpan waited, FailedTrackAction[] actions)
     {
         var length = DurationText.Short(TimeSpan.FromSeconds(Math.Max(0, track.EndTime - track.StartTime)));
         var what = $"Yoto did not transcode track {trackNumber} '{track.DisplayTitle}' " +
                    $"({length}, {SizeText(track.FileSizeBytes)}) within {DurationText.Short(waited)}.";
-        var next = canSkip
-            ? " Skip this track to finish the card without it, or split the file into shorter parts in " +
-              "Audiobookshelf and send the book again. Tracks already on Yoto are kept."
-            : " Split the file into shorter parts in Audiobookshelf and send the book again.";
+        var canSkip = actions.Contains(FailedTrackAction.Skip);
+        var canSplit = actions.Contains(FailedTrackAction.Split);
+        var next = (canSkip, canSplit) switch
+        {
+            (true, true) => " Split and retry to cut it into shorter pieces, or skip this track to finish the card " +
+                            "without it. Tracks already on Yoto are kept.",
+            (false, true) => " Split and retry to cut it into shorter pieces.",
+            (true, false) => " Skip this track to finish the card without it, or split the file into shorter parts in " +
+                             "Audiobookshelf and send the book again. Tracks already on Yoto are kept.",
+            _ => " Split the file into shorter parts in Audiobookshelf and send the book again."
+        };
         return what + next;
     }
 

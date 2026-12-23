@@ -382,12 +382,52 @@ public class TransferOrchestrator(
                 track.Skipped = true;
                 track.TranscodeFailed = false;
                 break;
+            case FailedTrackAction.Split:
+                SplitFailedTrack(transfer, track);
+                break;
             default:
                 return FailedTrackOutcome.NotOffered;
         }
 
         Reopen(transfer);
         return await SaveIfStatusUnchangedAsync(ct) ? FailedTrackOutcome.Reopened : FailedTrackOutcome.NoFailedTrack;
+    }
+
+    /// <summary>
+    /// Replaces the failed track with one row per shorter piece. A track that was already a piece of a
+    /// split chapter is cut again inside its own span, and the chapter's pieces are numbered 1..N again,
+    /// so "Part k of N" stays true for the whole chapter. Siblings keep their spans (which is how a retry
+    /// matches what is already on Yoto) and everything else about them.
+    /// </summary>
+    private void SplitFailedTrack(CardTransfer transfer, TrackMapping failed)
+    {
+        // The limits still decide when they ask for more pieces than a halving gives, as for a track
+        // saved before the splitter existed.
+        var count = Math.Max(2, splitter.Plan(failed.StartTime, failed.EndTime).Count);
+        var pieces = TrackPieces.Spans(failed.StartTime, failed.EndTime, count)
+            .Select(span => new TrackMapping
+            {
+                CardTransferId = failed.CardTransferId,
+                AbsFileIno = failed.AbsFileIno,
+                ChapterTitle = failed.ChapterTitle,
+                ChapterIndex = failed.ChapterIndex,
+                StartTime = span.Start,
+                EndTime = span.End,
+                FileSizeBytes = failed.FileSizeBytes / count
+            })
+            .ToList();
+
+        var siblings = failed.PartNumber is null
+            ? []
+            : transfer.TrackMappings.Where(tm =>
+                tm != failed && tm.PartNumber is not null &&
+                tm.AbsFileIno == failed.AbsFileIno && tm.ChapterIndex == failed.ChapterIndex).ToList();
+        var chapter = siblings.Concat(pieces).OrderBy(tm => tm.StartTime).ToList();
+        for (var k = 0; k < chapter.Count; k++)
+            (chapter[k].PartNumber, chapter[k].PartCount) = (k + 1, chapter.Count);
+
+        db.TrackMappings.Remove(failed);
+        db.TrackMappings.AddRange(pieces);
     }
 
     /// <summary>Back to Pending for a run the person asked for.</summary>
@@ -542,14 +582,33 @@ public class TransferOrchestrator(
             earlier.ChapterTitle = fresh.ChapterTitle;
             earlier.ChapterIndex = fresh.ChapterIndex;
             earlier.FileSizeBytes = fresh.FileSizeBytes;
+            (earlier.PartNumber, earlier.PartCount) = (fresh.PartNumber, fresh.PartCount);
             return earlier;
+        }
+
+        // The pieces a track is cut into. A person's Split and retry can leave a track in more, unequal
+        // pieces than the limits ask for; the earlier attempt's rows are that choice, so they win when
+        // they cover the track exactly, and the plan applies otherwise.
+        IReadOnlyList<TrackPieceSpan> PieceSpans(TrackMapping whole)
+        {
+            var planned = splitter.Plan(whole.StartTime, whole.EndTime);
+            var earlierPieces = earlierAttempt
+                .Where(tm => tm.PartNumber is not null && tm.AbsFileIno == whole.AbsFileIno && tm.ChapterIndex == whole.ChapterIndex)
+                .OrderBy(tm => tm.StartTime)
+                .ToList();
+            var coversTrack = earlierPieces.Count > planned.Count &&
+                earlierPieces[0].StartTime == whole.StartTime && earlierPieces[^1].EndTime == whole.EndTime &&
+                earlierPieces.Zip(earlierPieces.Skip(1)).All(pair => pair.First.EndTime == pair.Second.StartTime);
+            return coversTrack
+                ? earlierPieces.Select((tm, k) => new TrackPieceSpan(k + 1, earlierPieces.Count, tm.StartTime, tm.EndTime)).ToList()
+                : planned;
         }
 
         // A track over the per-track limits becomes one mapping per piece now, before anything is
         // downloaded, so each piece that reaches Yoto is saved as it goes and a retry skips it.
         List<TrackMapping> Pieces(TrackMapping whole)
         {
-            var spans = splitter.Plan(whole.StartTime, whole.EndTime);
+            var spans = PieceSpans(whole);
             if (spans.Count == 1) return [whole];
             return spans.Select(span => new TrackMapping
             {
@@ -609,10 +668,12 @@ public class TransferOrchestrator(
                     EndTime = chapter.End
                 });
                 var finished = planned.Select(p => FinishedEarlier(p.AbsFileIno, p.StartTime, p.EndTime)).ToList();
-                foreach (var done in finished.OfType<TrackMapping>())
+                for (var k = 0; k < planned.Count; k++)
                 {
+                    if (finished[k] is not { } done) continue;
                     done.ChapterTitle = chapter.Title;
                     done.ChapterIndex = i;
+                    (done.PartNumber, done.PartCount) = (planned[k].PartNumber, planned[k].PartCount);
                 }
                 if (finished.All(f => f is not null))
                 {
@@ -726,10 +787,16 @@ public class TransferOrchestrator(
                     await DownloadToFileAsync(user!, transfer.AbsLibraryItemId, mapping.AbsFileIno, source, transfer, null, ct);
                 }
 
-                var siblings = mappings.Where(m => (m.AbsFileIno, m.ChapterIndex) == key && m.PartCount == mapping.PartCount).ToList();
-                var duration = siblings.Max(m => m.EndTime) - siblings.Min(m => m.StartTime);
+                // Siblings need not be equal: a piece split again leaves its neighbours as they were.
+                var siblings = mappings
+                    .Where(m => (m.AbsFileIno, m.ChapterIndex) == key && m.PartCount == mapping.PartCount)
+                    .OrderBy(m => m.PartNumber).ToList();
+                var origin = siblings.Min(m => m.StartTime);
+                var spans = siblings
+                    .Select(m => new TrackPieceSpan(m.PartNumber!.Value, m.PartCount!.Value, m.StartTime - origin, m.EndTime - origin))
+                    .ToList();
                 ReportTrack(TrackPhase.Downloading, null, $"Splitting track {index + 1}/{mappings.Count} into {mapping.PartCount} parts…");
-                var split = await splitter.SplitAsync(source, duration, mapping.ChapterTitle, mapping.PartCount!.Value, ct);
+                var split = await splitter.SplitAtSpansAsync(source, spans, mapping.ChapterTitle, ct);
                 pieces = split.Select(p => p.Path).ToList();
                 pieceFiles[key] = pieces;
                 DeleteFiles([source]);
@@ -844,9 +911,9 @@ public class TransferOrchestrator(
                 catch (YotoTranscodeTimeoutException ex)
                 {
                     mapping.TranscodeFailed = true;
-                    var canSkip = mappings.Any(tm => tm != mapping && !tm.Skipped);
                     throw new TrackTranscodeFailedException(
-                        FailedTracks.TranscodeTimeoutMessage(i + 1, mapping, ex.Waited, canSkip), ex);
+                        FailedTracks.TranscodeTimeoutMessage(
+                            i + 1, mapping, ex.Waited, FailedTracks.ActionsFor(mapping, mappings)), ex);
                 }
 
                 mapping.YotoTranscodedSha256 = result.Sha256;
