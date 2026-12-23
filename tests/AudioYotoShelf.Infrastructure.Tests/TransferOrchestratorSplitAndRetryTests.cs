@@ -98,16 +98,14 @@ public partial class TransferOrchestratorTests
         var user = await SeedUserAsync();
         var transferId = await FailTheSecondTrackAsync(user);
         await ResolveAsync(transferId, FailedTrackAction.Split);
-        var pieces = (await ReadTransferAsync(transferId)).TrackMappings.Where(m => m.AbsFileIno == "ino-2").Select(m => m.Id).ToList();
 
-        // The page's plain Retry rebuilds the track list; the person's choice must survive it.
-        await CreateSut(_configuration, _dbFixture.NewContext()).PrepareRetryAsync(transferId);
+        // Every run rebuilds the track list from Audiobookshelf; the person's choice must survive it.
         YotoNeverTranscodesUpload(failingUpload: 99);
         await CreateSut(_configuration, _dbFixture.NewContext()).RetryTransferAsync(transferId);
 
-        (await StoredMappingsAsync(transferId)).Where(m => m.AbsFileIno == "ino-2").Select(m => (m.PartNumber, m.PartCount))
-            .Should().Equal((1, 2), (2, 2));
-        pieces.Should().HaveCount(2);
+        (await StoredMappingsAsync(transferId)).Where(m => m.AbsFileIno == "ino-2")
+            .OrderBy(m => m.StartTime).Select(m => (m.StartTime, m.EndTime, m.PartNumber, m.PartCount))
+            .Should().Equal((0.0, FiftyFiveMinutes / 2, 1, 2), (FiftyFiveMinutes / 2, FiftyFiveMinutes, 2, 2));
     }
 
     [Fact]
@@ -185,6 +183,32 @@ public partial class TransferOrchestratorTests
             "chapter1.mp3 - Part 3 of 4", "chapter1.mp3 - Part 4 of 4", "chapter2.mp3");
         cards.Single().Chapters.SelectMany(c => c.Tracks).Select(t => t.TrackUrl).Should().Equal(
             "yoto:#sha-a", "yoto:#sha-piece-1", "yoto:#sha-piece-2", "yoto:#sha-1", "yoto:#sha-2", "yoto:#sha-3");
+        VerifyIconGenerations("chapter1.mp3", Times.Once());   // the four pieces share the chapter's icon
+    }
+
+    [Fact]
+    public async Task ResolveFailedTrackAsync_Split_ThenTheFileChangesLength_TheRetryPlansTheTrackAgain()
+    {
+        // Rescanned in Audiobookshelf since the split: the pieces no longer cover the file, so they are not the layout.
+        var user = await SeedUserAsync();
+        var transferId = await FailTheSecondTrackAsync(user);
+        await ResolveAsync(transferId, FailedTrackAction.Split);
+        const double rescanned = FiftyFiveMinutes + 60;
+        ServeItemWith(TestData.CreateAbsLibraryItem(media: TestData.CreateAbsMedia(
+            audioFiles:
+            [
+                TestData.CreateAbsAudioFile(1, "ino-1", duration: 1320, size: 20_000_000),
+                TestData.CreateAbsAudioFile(2, "ino-2", duration: rescanned, size: 1_690_000_000),
+                TestData.CreateAbsAudioFile(3, "ino-3", duration: 1200, size: 18_000_000),
+            ],
+            chapters: [])));
+        YotoNeverTranscodesUpload(failingUpload: 99);
+
+        await CreateSut(_configuration, _dbFixture.NewContext()).RetryTransferAsync(transferId);
+
+        (await StoredMappingsAsync(transferId)).Where(m => m.AbsFileIno == "ino-2")
+            .Select(m => (m.StartTime, m.EndTime, m.PartNumber, m.PartCount))
+            .Should().Equal((0.0, rescanned, (int?)null, (int?)null));
     }
 
     [Fact]
