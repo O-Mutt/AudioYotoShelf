@@ -58,6 +58,9 @@ process tree and throws `TimeoutException`, and the transfer fails with that mes
   at 32 kbps.
 - ffprobe and the startup `ffmpeg -version` check get the floor.
 
+A run longer than `StalledAfter` is not failed as stalled while it makes progress (section 6), and a
+hung one still ends at this limit.
+
 ## 5. Cancel
 
 `TransferRuns` (one per process) holds a `CancellationTokenSource` for each running transfer and
@@ -85,10 +88,9 @@ end the same way: a status someone else wrote first stands (see
 `CardTransfer.LastProgressAt` and `Playlist.LastProgressAt` record the last progress of a run. The
 run sets it when it starts. `ProgressHeartbeat` then writes it, at most once per
 `ProgressWriteInterval`, through a database context of its own, because progress also arrives from
-upload callbacks that are not awaited. A transfer writes it on every live message, each chapter cut,
-each icon, each downloaded chunk and each transcode status poll Yoto answers, with or without a
-percentage. A card send writes it on each downloaded chunk, chapter cut,
-upload progress report and finished book. The same write stores the run's current step for the
+upload callbacks that are not awaited. A transfer writes it on every live message, each icon, each
+downloaded chunk and each transcode status poll Yoto answers, with or without a percentage. A card
+send writes it on each downloaded chunk, upload progress report and finished book. The same write stores the run's current step for the
 Transfers page (see [transfer-progress.md](transfer-progress.md)).
 
 `TransferWatchdog.FailStalledAsync` marks as Failed, with "No progress for 30 minutes":
@@ -108,6 +110,21 @@ It runs:
 - every 5 minutes as the recurring job `transfer-watchdog`, on the `maintenance` queue. A second
   Hangfire server with one worker works only that queue, because hung transfers can hold both
   transfer workers.
+
+### ffmpeg progress
+
+Every ffmpeg run that cuts, merges, splits or re-encodes starts with `-progress pipe:1 -nostats`, and
+`SystemProcessRunner` hands each line of standard output to the extractor while it reads standard
+error in the same time. The extractor reads `out_time_us` (or `out_time_ms`, which is also in
+microseconds) and tells the caller only when that output time is later than the last one it
+reported. A line with no time ("N/A"), a time that did not move, and a time that went back are not
+progress: a hung ffmpeg that keeps printing its block records nothing, and the watchdog fails the run
+after `StalledAfter` as before. The runner's own time limit (section 4) still kills it.
+
+Both orchestrators turn each report into a step (see [transfer-progress.md](transfer-progress.md)) and
+write it through `ProgressHeartbeat`, so a database write happens at most once per
+`ProgressWriteInterval` however many lines ffmpeg prints. A chapter cut, a merge and a split are
+covered, for a book transfer, a card send and a card set part. ffprobe runs are short and report nothing.
 
 ## 7. Server shutdown and restart
 

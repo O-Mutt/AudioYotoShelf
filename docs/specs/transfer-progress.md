@@ -32,11 +32,18 @@ and when it completes.
 | --- | --- | --- |
 | Whole-file download of a single-file book | 5% to 12% by bytes | "Downloading audio from Audiobookshelf… 45%" |
 | Download with no announced size | stays at 5% | "Downloading audio from Audiobookshelf… 120 MB" (in tens of MB) |
-| Chapter cut | 12% to 20% by chapter | "Cutting chapter 12 of 39" |
+| Chapter cut | 12% to 20% by chapter | "Cutting chapter 12 of 39 (35%)", or "Re-encoding chapter 12 of 39 (35%)" when the audio is re-encoded |
+| Split of a long track | unchanged | "Splitting track 2/23 into 3 parts (35%)", or "Re-encoding track 2/23 into 3 parts (35%)" |
 | Upload | 20% to 70% by track | unchanged: "Transcoding track 3/39 on Yoto… 45%" |
 | Transcode with no percentage from Yoto | unchanged | "Waiting for Yoto to transcode track 3/39 (12 min)", see [transcode-stall-recovery.md](transcode-stall-recovery.md) |
 
 A live message goes out only when the words change, so a download sends at most about 100.
+
+While ffmpeg runs, the percent is how far its output time is through the length the output will have,
+in steps of 5, so one run sends at most about 20 live messages. It is left out when the length is not
+known: a merge or split of a file ffprobe can't time. Each report is also a heartbeat, so the stored
+step follows the run too. ffmpeg's output time must advance for a report to exist, so a stuck ffmpeg
+shows the same words, no new "Last progress" time and, after 10 minutes, the warning (section 5).
 
 ## 4. Card send steps
 
@@ -46,6 +53,10 @@ its step changes: "Book 2 of 3: downloading from Audiobookshelf", "cutting chapt
 for a split track), "transcoding track 4 of 9 on Yoto… 45%", and "Creating the Yoto card". A card
 with one book has no "Book 1 of 1:" in front. A card outside a set stores its step and pushes
 nothing.
+
+While ffmpeg runs, the cut, join and split steps end with its progress in the same way as a book
+transfer's: "cutting chapter 4 of 12 (35%)", "re-encoding the audio files (35%)", "splitting a long
+track (35%)".
 
 A step push can arrive after the push that the card is on Yoto. Pages therefore never take a
 status from a step push: the Transfers page moves only a Queued card to Transferring on one, and
