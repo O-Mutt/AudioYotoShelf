@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockBackend, SAMPLE_BOOKS } from './helpers'
+import { bookDetailResponse, mockBackend } from './helpers'
 
 // #223: these text links used the browser's own focus ring while every other control drew the
 // yoto-blue outline.
@@ -33,17 +33,15 @@ test('Book detail: Back and Reset to suggested show the yoto-blue outline', asyn
     (url) => url.pathname === '/api/libraries/items/b1',
     (route) =>
       route.fulfill({
-        json: {
-          item: SAMPLE_BOOKS[0],
+        json: bookDetailResponse({
           ageSuggestion: {
             suggestedMinAge: 8,
             suggestedMaxAge: 12,
             reason: 'Middle grade',
+            source: 'heuristic',
             signals: [],
           },
-          trackSplits: [],
-          existingTransfer: null,
-        },
+        }),
       }),
   )
   await page.goto('/book/b1')

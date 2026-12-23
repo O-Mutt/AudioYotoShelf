@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import type { AbsLibraryItem, BookDetailResponse } from '../src/types'
 
 interface MockOptions {
   isAdmin?: boolean
@@ -38,6 +39,19 @@ export const SAMPLE_BOOKS = [
     },
   },
 ]
+
+/** A GET /api/libraries/items/:id body, typed against the client so a new required field fails type-check, not a browser test. */
+export function bookDetailResponse(
+  overrides: Partial<BookDetailResponse> = {},
+): BookDetailResponse {
+  return {
+    item: SAMPLE_BOOKS[0] as unknown as AbsLibraryItem,
+    ageSuggestion: null,
+    trackSplits: [],
+    existingTransfer: null,
+    ...overrides,
+  }
+}
 
 export const SAMPLE_SERIES = [
   {
@@ -133,13 +147,7 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
           page: 0,
         })
       if (path === '/api/libraries/series/s1') return json(200, SAMPLE_SERIES[0])
-      if (path === '/api/libraries/items/b1')
-        return json(200, {
-          item: SAMPLE_BOOKS[0],
-          ageSuggestion: null,
-          trackSplits: [],
-          existingTransfer: null,
-        })
+      if (path === '/api/libraries/items/b1') return json(200, bookDetailResponse())
     }
 
     if (path.startsWith('/api/libraries/library/')) {
