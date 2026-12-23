@@ -23,6 +23,7 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
     private readonly Mock<IAudiobookshelfService> _absService = new();
     private readonly Mock<IYotoService> _yotoService = new();
     private readonly Mock<IIconGenerationService> _iconService = new();
+    private readonly Mock<IPublicIconCatalog> _publicIcons = new();
     private readonly Mock<IChapterExtractor> _chapterExtractor = new();
     private readonly TransferRuns _runs = new();
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
@@ -43,9 +44,13 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
         _yotoService.Setup(s => s.UploadCustomIconAsync(
                 It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(TestData.CreateYotoIconUpload());
-        _iconService.Setup(s => s.GenerateChapterIconAsync(
-                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        _iconService.Setup(s => s.GenerateBookIconAsync(
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        _iconService.Setup(s => s.BuildBookIconPrompt(It.IsAny<string>(), It.IsAny<string?>()))
+            .Returns((string bookTitle, string? genre) => $"book prompt: {bookTitle}");
+        _publicIcons.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<YotoPublicIcon>());
         _absService.Setup(s => s.DownloadAudioFileAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new MemoryStream(new byte[100]));
@@ -53,7 +58,8 @@ public partial class PlaylistTransferOrchestratorTests : IDisposable
 
     private PlaylistTransferOrchestrator CreateSut(string tempDirectory, YotoCardLimits? limits = null) => new(
         _fixture.DbContext, _absService.Object, _yotoService.Object,
-        _iconService.Object, _chapterExtractor.Object,
+        new IconLookup(_fixture.DbContext, _iconService.Object, _yotoService.Object, _publicIcons.Object, Mock.Of<ILogger<IconLookup>>()),
+        _chapterExtractor.Object,
         new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(limits ?? new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
         new TrackPlanner(limits ?? new YotoCardLimits()), new CardCapacityCalculator(limits ?? new YotoCardLimits()),
         new ConfigurationBuilder()

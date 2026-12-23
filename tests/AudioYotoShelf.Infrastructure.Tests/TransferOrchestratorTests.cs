@@ -70,7 +70,8 @@ public partial class TransferOrchestratorTests : IDisposable
 
     private TransferOrchestrator CreateSut(IConfiguration configuration, AudioYotoShelfDbContext? db = null) => new(
         db ?? _db, _absService.Object, _yotoService.Object,
-        _iconService.Object, _publicIcons.Object, _ageService.Object,
+        new IconLookup(db ?? _db, _iconService.Object, _yotoService.Object, _publicIcons.Object, Mock.Of<ILogger<IconLookup>>()),
+        _ageService.Object,
         _chapterExtractor.Object,
         new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
         new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()),

@@ -1,4 +1,3 @@
-using AudioYotoShelf.Core.DTOs.Yoto;
 using AudioYotoShelf.Core.Services;
 using AudioYotoShelf.Infrastructure.Caching;
 using AudioYotoShelf.Infrastructure.Services.IconGeneration;
@@ -21,7 +20,6 @@ public class RateLimitedIconServiceTests
         _innerMock = new Mock<GeminiIconGenerationService>(
             MockBehavior.Loose,
             Mock.Of<System.Net.Http.IHttpClientFactory>(),
-            Mock.Of<Microsoft.Extensions.Caching.Distributed.IDistributedCache>(),
             Mock.Of<Microsoft.Extensions.Configuration.IConfiguration>(),
             Mock.Of<ILogger<GeminiIconGenerationService>>());
 
@@ -137,19 +135,6 @@ public class RateLimitedIconServiceTests
         var result = await _sut.ConvertCoverToIconAsync(stream);
 
         result.Should().BeEquivalentTo(new byte[] { 1, 2 });
-    }
-
-    [Fact]
-    public async Task SearchPublicIcons_AlwaysPassesThrough()
-    {
-        SetupCount(RateLimitedIconService.DailyLimit);
-
-        _innerMock.Setup(s => s.SearchPublicIconsAsync("cat", 5, It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new YotoPublicIcon("1", "Cat", ["animal"], "url")]);
-
-        var result = await _sut.SearchPublicIconsAsync("cat", 5);
-
-        result.Should().HaveCount(1);
     }
 
     [Fact]

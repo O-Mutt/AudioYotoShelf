@@ -22,7 +22,7 @@ public class PlaylistTransferOrchestrator(
     AudioYotoShelfDbContext db,
     IAudiobookshelfService absService,
     IYotoService yotoService,
-    IIconGenerationService iconService,
+    IconLookup icons,
     IChapterExtractor chapterExtractor,
     ITrackSplitter splitter,
     ITrackPlanner planner,
@@ -42,6 +42,7 @@ public class PlaylistTransferOrchestrator(
     private Playlist _playlist = null!;
     private string? _lastStep;
     private string _bookPrefix = "";
+    private IconLookup.IconLookupRun _iconRun = null!;
 
     private sealed record LocalTrack(string Path, double DurationSeconds, string Title);
 
@@ -79,6 +80,7 @@ public class PlaylistTransferOrchestrator(
         await db.SaveChangesAsync(ct);
         _playlist = playlist;
         _lastStep = null;
+        _iconRun = icons.StartRun(user);
 
         // The watchdog fires this run's token when the card makes no progress for too long.
         using var run = runs.Start(playlistId, ct);
@@ -196,8 +198,8 @@ public class PlaylistTransferOrchestrator(
         var baseTracks = item.IsPart
             ? await ProducePartTracksAsync(user, libraryItem, media, item, grouping, temp, ct)
             : await ProduceBaseTracksAsync(user, libraryItem, media, bookTitle, grouping, item.PlaylistId, temp, ct);
-        var iconRef = await GenerateBookIconAsync(yotoToken, bookTitle, media.Metadata.Genres?.FirstOrDefault(), ct);
-        var display = iconRef is not null ? new YotoDisplay(iconRef) : null;
+        var icon = await _iconRun.ForBookAsync(yotoToken, bookTitle, media.Metadata.Genres?.FirstOrDefault(), ct);
+        var display = icon is not null ? new YotoDisplay($"yoto:#{icon.YotoMediaId}") : null;
 
         var yotoTracks = new List<YotoTrack>();
         var trackNumber = 1;
@@ -402,23 +404,6 @@ public class PlaylistTransferOrchestrator(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to upload cover for book {ItemId}", itemId);
-            return null;
-        }
-    }
-
-    /// <summary>Returns a yoto:#{mediaId} display reference for the book, or null if generation fails.</summary>
-    private async Task<string?> GenerateBookIconAsync(string yotoToken, string bookTitle, string? genre, CancellationToken ct)
-    {
-        try
-        {
-            var iconBytes = await iconService.GenerateChapterIconAsync(bookTitle, bookTitle, genre, ct);
-            var safeName = bookTitle[..Math.Min(20, bookTitle.Length)];
-            var upload = await yotoService.UploadCustomIconAsync(yotoToken, iconBytes, $"{safeName}.png", ct);
-            return $"yoto:#{upload.MediaId}";
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Icon generation failed for book '{Title}'", bookTitle);
             return null;
         }
     }

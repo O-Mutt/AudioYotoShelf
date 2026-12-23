@@ -1,10 +1,8 @@
-using AudioYotoShelf.Core.DTOs.Yoto;
-
 namespace AudioYotoShelf.Core.Interfaces;
 
 /// <summary>
 /// Generates 16x16 pixel art icons for Yoto card chapters.
-/// Supports AI generation via Gemini, public library search, and cover art conversion.
+/// Supports AI generation via Gemini and cover art conversion.
 /// </summary>
 public interface IIconGenerationService
 {
@@ -27,11 +25,6 @@ public interface IIconGenerationService
     /// Convert an existing cover image to a 16x16 pixel art icon.
     /// </summary>
     Task<byte[]> ConvertCoverToIconAsync(Stream coverImage, CancellationToken ct = default);
-
-    /// <summary>
-    /// Search the Yoto public icon library for matching icons.
-    /// </summary>
-    Task<YotoPublicIcon[]> SearchPublicIconsAsync(string query, int maxResults = 10, CancellationToken ct = default);
 
     /// <summary>
     /// Build a Gemini prompt for a chapter icon based on metadata.
