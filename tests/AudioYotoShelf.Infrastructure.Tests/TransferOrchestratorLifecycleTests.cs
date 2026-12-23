@@ -399,8 +399,8 @@ public partial class TransferOrchestratorTests
                 await Snapshot("upload");
                 return new YotoTranscodeResult("sha", null, null, null);
             });
-        _iconService.Setup(s => s.GenerateChapterIconAsync(
-                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        // The default test chapter, "Chapter 1", only numbers the track, so its icon is the book's.
+        _iconService.Setup(s => s.GenerateBookIconAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
                 await Snapshot("icons");

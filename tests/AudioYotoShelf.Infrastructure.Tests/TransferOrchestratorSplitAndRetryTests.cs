@@ -222,7 +222,8 @@ public partial class TransferOrchestratorTests
             other.SaveChanges();
         });
         var sut = new TransferOrchestrator(
-            _dbFixture.NewContext(), _absService.Object, _yotoService.Object, _iconService.Object, _ageService.Object,
+            _dbFixture.NewContext(), _absService.Object, _yotoService.Object, _iconService.Object, _publicIcons.Object,
+            _ageService.Object,
             _chapterExtractor.Object,
             new TrackSplitter(_chapterExtractor.Object, new CardCapacityCalculator(new YotoCardLimits()), Mock.Of<ILogger<TrackSplitter>>()),
             new TrackPlanner(new YotoCardLimits()), new CardCapacityCalculator(new YotoCardLimits()),

@@ -109,7 +109,8 @@ public record TrackMappingResponse(
     bool IsUploaded,
     string? IconUrl,
     bool Skipped = false,
-    bool TranscodeFailed = false
+    bool TranscodeFailed = false,
+    string? IconSource = null
 );
 
 /// <summary>Why a book can't go to Yoto as one card: the message to show, and the projected usage behind it.</summary>
