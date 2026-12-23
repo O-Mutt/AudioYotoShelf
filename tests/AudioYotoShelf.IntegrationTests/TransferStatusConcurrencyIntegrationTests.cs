@@ -130,18 +130,35 @@ public sealed class SplitFailedTrackAtomicityIntegrationTests(IntegrationTestFac
             db.UserConnections.Add(new UserConnection { Id = userId, Username = $"user-{userId:N}", AudiobookshelfUrl = "http://abs.test" });
             db.CardTransfers.Add(new CardTransfer
             {
-                Id = transferId, UserConnectionId = userId, AbsLibraryItemId = "item-1", BookTitle = "Book",
-                AgeSuggestionReason = "test", Status = TransferStatus.Failed,
+                Id = transferId,
+                UserConnectionId = userId,
+                AbsLibraryItemId = "item-1",
+                BookTitle = "Book",
+                AgeSuggestionReason = "test",
+                Status = TransferStatus.Failed,
             });
             var sibling = new TrackMapping
             {
-                CardTransferId = transferId, AbsFileIno = "ino-1", ChapterTitle = "Long", StartTime = 0, EndTime = 3000,
-                PartNumber = 1, PartCount = 2, YotoTranscodedSha256 = "sha-1", TranscodedFormat = "opus",
+                CardTransferId = transferId,
+                AbsFileIno = "ino-1",
+                ChapterTitle = "Long",
+                StartTime = 0,
+                EndTime = 3000,
+                PartNumber = 1,
+                PartCount = 2,
+                YotoTranscodedSha256 = "sha-1",
+                TranscodedFormat = "opus",
             };
             var failed = new TrackMapping
             {
-                CardTransferId = transferId, AbsFileIno = "ino-1", ChapterTitle = "Long", StartTime = 3000, EndTime = 6000,
-                PartNumber = 2, PartCount = 2, TranscodeFailed = true,
+                CardTransferId = transferId,
+                AbsFileIno = "ino-1",
+                ChapterTitle = "Long",
+                StartTime = 3000,
+                EndTime = 6000,
+                PartNumber = 2,
+                PartCount = 2,
+                TranscodeFailed = true,
             };
             db.TrackMappings.AddRange(sibling, failed);
             await db.SaveChangesAsync();
